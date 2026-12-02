@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-02
+
 ### Fixed
 
 - NavigatePage wizards: the fields reported after `bc_wizard_navigate` and read with
