@@ -48,4 +48,21 @@ pageextension 50991 "MCP Bank Acc. List FactBox" extends "Bank Account List"
             }
         }
     }
+
+    actions
+    {
+        addlast(processing)
+        {
+            // Runs the step wizard modally, so it reaches the client as a dialog.
+            action(MCPRunStepWizard)
+            {
+                ApplicationArea = All;
+                Caption = 'MCP Run Step Wizard';
+                trigger OnAction()
+                begin
+                    Page.RunModal(Page::"MCP Wizard Step Repro", Rec);
+                end;
+            }
+        }
+    }
 }

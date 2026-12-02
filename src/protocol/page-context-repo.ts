@@ -14,7 +14,6 @@ import type { FormState } from './form-state.js';
 import { SectionResolver, type SectionDescriptor } from './section-resolver.js';
 import { buildFormTree } from './form-tree-builder.js';
 import { isLogicalFormNode, type FormNode } from './form-node.js';
-import { applyPropertyChange } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters } from './form-views.js';
 import { PageContextStore } from './page-context-store.js';
 import { PageEventRouter } from './page-event-router.js';
@@ -57,7 +56,7 @@ export class PageContextRepository {
   create(
     pageContextId: string,
     rootFormId: string,
-    options?: { isModal?: boolean; wizardState?: PageContext['wizardState']; ownerPageContextId?: string },
+    options?: { isModal?: boolean; ownerPageContextId?: string },
   ): PageContext {
     const rootForm = this.reducer.createInitial(rootFormId);
     const headerSection = this.sectionResolver.createHeaderSection(rootFormId);
@@ -72,7 +71,6 @@ export class PageContextRepository {
       dialogs: [],
       ownedFormIds: [rootFormId],
       isModal: options?.isModal ?? false,
-      wizardState: options?.wizardState ?? null,
       ...(options?.ownerPageContextId ? { ownerPageContextId: options.ownerPageContextId } : {}),
       generation: 0,
     };
@@ -80,44 +78,6 @@ export class PageContextRepository {
     this.store.set(pageContextId, ctx);
     this.store.indexFormId(rootFormId, pageContextId);
     return ctx;
-  }
-
-  /**
-   * Mirror a NavigatePage step transition into the root form's groupVisibility
-   * map. Hides every step participating in the wizard except the new active
-   * one. Updates the page's wizardState pointer.
-   *
-   * BC's web client owns the step variable client-side and does not emit
-   * PropertyChanged events when Next/Back is invoked — this method is the
-   * authoritative source of step state on bc-mcp's side.
-   */
-  advanceWizardStep(pageContextId: string, newIndex: number): void {
-    const page = this.store.get(pageContextId);
-    if (!page || !page.wizardState) return;
-    const ws = page.wizardState;
-    if (newIndex < 0 || newIndex >= ws.stepPaths.length) return;
-    if (newIndex === ws.currentStepIndex) return;
-
-    const rootForm = page.forms.get(page.rootFormId);
-    if (!rootForm) return;
-
-    // Apply wizard step visibility directly to the tree: set visible=true on the
-    // active step group and visible=false on all others.
-    let newTreeRoot = rootForm.root;
-    for (let i = 0; i < ws.stepPaths.length; i++) {
-      newTreeRoot = applyPropertyChange(newTreeRoot, ws.stepPaths[i]!, { visible: i === newIndex });
-    }
-
-    const updatedRoot: FormState = { ...rootForm, root: newTreeRoot };
-    const forms = new Map(page.forms);
-    forms.set(page.rootFormId, updatedRoot);
-
-    this.store.set(pageContextId, {
-      ...page,
-      forms,
-      wizardState: { stepPaths: ws.stepPaths, currentStepIndex: newIndex },
-      generation: page.generation + 1,
-    });
   }
 
   applyEvents(events: BCEvent[]): void {

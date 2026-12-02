@@ -10,6 +10,8 @@ import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
 import { UploadFileOperation } from '../../src/operations/upload-file.js';
 import { DataService } from '../../src/services/data-service.js';
+import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
+import { ChildFormHydrationStrategy } from '../../src/services/strategies/child-form-hydration.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ok } from '../../src/core/result.js';
 import { registerDialogs } from '../../src/protocol/mutation-result.js';
@@ -45,6 +47,44 @@ function expectRegistered(repo: PageContextRepository, d: { pageContextId: strin
   expect(ctx.isModal).toBe(true);
   expect(ctx.ownerPageContextId).toBe(owner);
 }
+
+// 2026-12-02 report (live cronus29, fixture page 50993 run by Page.RunModal from the Bank
+// Account List): a NavigatePage opened as a dialog listed only "header", while the same page
+// opened with bc_open_page also had its part as "lines". The dialog's embedded part must be
+// discovered and loaded like an opened page's.
+describe('a page dialog exposes its parts as sections', () => {
+  const wizardWithPart = {
+    t: 'lf', ServerId: 'W', Caption: 'MCP Wizard Step Repro', PageType: 9, MappingHint: 'NAVIGATEPAGE',
+    Children: [{
+      t: 'fhc', DesignName: 'Accounts', Caption: ' ',
+      Children: [{
+        t: 'lf', ServerId: 'P', IsSubForm: true, IsPart: true, Caption: ' ', State: 1,
+        Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.', ColumnBinder: { Name: 'no' } }] }],
+      }],
+    }],
+  };
+
+  it('bc_execute_action: a wizard run modally has its lines section, loaded', async () => {
+    const repo = new PageContextRepository();
+    makePage(repo, 'pc:list', 'LIST');
+    const events = [opened('W', 'LIST', wizardWithPart), done];
+    const session = { invoke: vi.fn(async () => ok([] as BCEvent[])) };
+    const actionService = {
+      executeAction: vi.fn(async () => ok({ success: true, events })),
+      isCurrentRowOnlyAction: () => false,
+      childFormHydration: new ChildFormHydrationStrategy(session as never, repo, logger),
+    } as never;
+    const nav = { selectRow: vi.fn(async () => ok({})) } as never;
+
+    const run = await new ExecuteActionOperation(actionService, repo, nav, downloads, 100)
+      .execute({ pageContextId: 'pc:list', action: 'MCP Run Step Wizard' });
+    expect(run.ok).toBe(true);
+    if (!run.ok) return;
+    const ctx = repo.get(run.value.dialogsOpened[0]!.pageContextId)!;
+    expect([...ctx.sections.keys()]).toEqual(['header', 'lines']);
+    expect(session.invoke).toHaveBeenCalledWith(expect.objectContaining({ type: 'LoadForm', formId: 'P', openForm: true }), expect.anything());
+  });
+});
 
 describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', () => {
   it('bc_wizard_navigate: the dialog a step opens can be filled with bc_write_data', async () => {
@@ -133,10 +173,10 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
 describe('a registered dialog context goes away when its form closes', () => {
   // Live cronus29 2026-11-24: a discard confirm closed by modal reconcile (FormClosed via
   // onReconciledClose -> applyEvents) stayed listed as an open page context.
-  it('removes the dialog context, keeps the owner page', () => {
+  it('removes the dialog context, keeps the owner page', async () => {
     const repo = new PageContextRepository();
     makePage(repo, 'pc:card', 'CARD', 0);
-    const [dlg] = registerDialogs(repo, 'pc:card', [opened('C1', 'CARD', confirmTree)]);
+    const [dlg] = await registerDialogs(repo, 'pc:card', [opened('C1', 'CARD', confirmTree)]);
     expect(repo.get(dlg!.pageContextId)).toBeDefined();
 
     repo.applyEvents([{ type: 'FormClosed', formId: 'C1' } as BCEvent]);

@@ -27,7 +27,7 @@ function makeSession(returnEvents: BCEvent[] = []) {
 
 function makeRepo(): PageContextRepository {
   const repo = new PageContextRepository();
-  repo.create('pc:rc', 'rc-root', { isModal: false, wizardState: null });
+  repo.create('pc:rc', 'rc-root', { isModal: false });
   return repo;
 }
 

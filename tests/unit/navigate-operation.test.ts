@@ -25,7 +25,6 @@ function makeMinimalPageContext() {
     dialogs: [],
     ownedFormIds: ['F2'],
     isModal: false,
-    wizardState: null,
     generation: 0,
   } as any;
 }

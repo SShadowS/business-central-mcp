@@ -59,10 +59,10 @@ describe.sequential('Wizard with a list part on a hidden step (fixture page 5099
     const root = ctx.forms.get(ctx.rootFormId)!.root;
     expect(findField(root, 'Selected Bank Account')?.properties.stringValue).toBe(firstNo);
 
-    // BC's own Close (systemAction 350) closes the wizard: State 0 on the root only.
+    // BC's own Close (systemAction 350) closes the wizard: State 0 on the root only, and a
+    // page context whose root form closes is removed, parts included.
     unwrap(await actions.executeWizardNav(pcId, 'cancel'));
-    const closed = repo.get(pcId)!;
-    expect([...closed.sections.values()].map(s => `${s.sectionId}:${s.valid}`)).toEqual(['header:false', 'lines:false']);
+    expect(repo.get(pcId)).toBeUndefined();
     pcId = undefined;
   }, 90000);
 });

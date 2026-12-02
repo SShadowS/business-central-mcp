@@ -208,7 +208,7 @@ export class DataService {
       }));
     }
 
-    const visible = isEffectivelyVisible(form.root, fieldNode.controlPath, treeGroupVisibility(form.root), ctx.wizardState);
+    const visible = isEffectivelyVisible(form.root, fieldNode.controlPath, treeGroupVisibility(form.root));
     const reasons = unwritableReasons(fieldNode.properties, visible);
     if (reasons.length > 0) return err(notWritableError('Field', fieldName, reasons, { pageContextId, controlPath: fieldNode.controlPath }));
 

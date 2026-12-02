@@ -125,7 +125,7 @@ export class ExecuteActionOperation {
       }
       const bizErr = classifyBusinessError(result.value.events, this.repo);
       if (bizErr !== null) return err(bizErr);
-      const out = this.buildOutput(input.pageContextId, result.value);
+      const out = await this.buildOutput(input.pageContextId, result.value);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -138,7 +138,7 @@ export class ExecuteActionOperation {
       if (!isOk(result)) return result;
       const bizErr = classifyBusinessError(result.value.events, this.repo);
       if (bizErr !== null) return err(bizErr);
-      const out = this.buildOutput(input.pageContextId, result.value);
+      const out = await this.buildOutput(input.pageContextId, result.value);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -158,7 +158,7 @@ export class ExecuteActionOperation {
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo);
     if (bizErr !== null) return err(bizErr);
-    const out = this.buildOutput(input.pageContextId, result.value);
+    const out = await this.buildOutput(input.pageContextId, result.value);
     const captured = await this.downloadService.capture(result.value.events);
     return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
   }
@@ -198,7 +198,7 @@ export class ExecuteActionOperation {
     return ok(undefined);
   }
 
-  private buildOutput(pageContextId: string, ar: ActionResult): Omit<ExecuteActionOutput, 'downloads' | 'externalUris'> {
+  private async buildOutput(pageContextId: string, ar: ActionResult): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
     // Only the header fields whose value this action changed (a value PropertyChanged on the
     // root form); listing every visible field cost ~5 KB per action (recorded flow, step 15).
     let updatedFields: Array<{ name: string; value?: string }> | undefined;
@@ -214,7 +214,7 @@ export class ExecuteActionOperation {
         const groupVis = treeGroupVisibility(root);
         const fields = treeFields(root)
           .filter(f => changed.has(f.controlPath) && f.properties.caption
-            && isEffectivelyVisible(root, f.controlPath, groupVis, ar.updatedState!.wizardState))
+            && isEffectivelyVisible(root, f.controlPath, groupVis))
           .map(f => ({ name: f.properties.caption!, value: f.properties.stringValue }));
         if (fields.length > 0) updatedFields = fields;
       }
@@ -222,7 +222,7 @@ export class ExecuteActionOperation {
 
     const ctx = this.repo.get(pageContextId);
     const changedSections = ctx ? detectChangedSections(ctx, ar.events) : [];
-    const dialogsOpened = registerDialogs(this.repo, pageContextId, ar.events);
+    const dialogsOpened = await registerDialogs(this.repo, pageContextId, ar.events, this.actionService.childFormHydration);
 
     // Detect opened pages from FormCreated events (excluding the source page's forms)
     const openedPages: OpenedPage[] = [];

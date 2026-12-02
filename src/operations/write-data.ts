@@ -76,7 +76,7 @@ export class WriteDataOperation {
 
     const ctx = this.repo.get(input.pageContextId);
     const changedSections = ctx ? detectChangedSections(ctx, events) : [];
-    const dialogsOpened = registerDialogs(this.repo, input.pageContextId, events);
+    const dialogsOpened = await registerDialogs(this.repo, input.pageContextId, events);
     const validationWarnings = fieldMessages(extractValidationErrors(events).filter(v => v.Severity !== 'Error'), this.repo);
 
     return ok({

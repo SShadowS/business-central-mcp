@@ -14,7 +14,7 @@ const PC = 'session:page:22:abcd1234';
 
 function listRepo(rows: Array<[string, string, string]>): PageContextRepository {
   const repo = new PageContextRepository();
-  repo.create(PC, 'F1', { isModal: false, wizardState: null });
+  repo.create(PC, 'F1', { isModal: false });
   repo.applyToPage(PC, [{
     type: 'FormCreated', formId: 'F1', isReload: false,
     controlTree: {
@@ -56,7 +56,7 @@ describe('GetOperationOperation', () => {
   const CARD = 'session:page:21:card0001';
   function cardRepo(bookmark: string | undefined, name: string): PageContextRepository {
     const repo = new PageContextRepository();
-    repo.create(CARD, 'C1', { isModal: false, wizardState: null });
+    repo.create(CARD, 'C1', { isModal: false });
     repo.applyToPage(CARD, [{
       type: 'FormCreated', formId: 'C1', isReload: false,
       controlTree: {
@@ -78,7 +78,7 @@ describe('GetOperationOperation', () => {
   const SO_101009 = '1D_JAAAAACLAQAAAAJ7BjEAMAAxADAAMAA5';
   function keyedRepo(no: string, noCaption = 'No.', bookmark = SO_101009): PageContextRepository {
     const repo = new PageContextRepository();
-    repo.create(CARD, 'C1', { isModal: false, wizardState: null });
+    repo.create(CARD, 'C1', { isModal: false });
     repo.applyToPage(CARD, [{
       type: 'FormCreated', formId: 'C1', isReload: false,
       controlTree: {
@@ -109,7 +109,7 @@ describe('GetOperationOperation', () => {
 
   it('keeps the leading-field fallback when the key comes only from the bookmark (no key control)', async () => {
     const repo = new PageContextRepository();
-    repo.create(CARD, 'C1', { isModal: false, wizardState: null });
+    repo.create(CARD, 'C1', { isModal: false });
     repo.applyToPage(CARD, [{
       type: 'FormCreated', formId: 'C1', isReload: false,
       controlTree: {
@@ -180,7 +180,7 @@ describe('GetOperationOperation', () => {
     const DOC = 'session:page:42:doc00001';
     const docRepo = (shipped: string): PageContextRepository => {
       const repo = new PageContextRepository();
-      repo.create(DOC, 'H1', { isModal: false, wizardState: null });
+      repo.create(DOC, 'H1', { isModal: false });
       repo.applyToPage(DOC, [{
         type: 'FormCreated', formId: 'H1', isReload: false,
         controlTree: { t: 'lf', ServerId: 'H1', PageType: 0, Caption: 'Sales Order', Bookmark: 'BMH', Children: [{ t: 'sc', Caption: 'No.', StringValue: '101005' }] },

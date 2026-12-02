@@ -7,52 +7,9 @@ import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
-import { buildFormTree } from '../protocol/form-tree-builder.js';
-import { isGroupNode, isLogicalFormNode } from '../protocol/form-node.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
-import type { WizardState } from '../protocol/types.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
-
-/**
- * Recognise the NavigatePage / multi-step wizard pattern. Returns null for
- * pages that don't qualify — non-wizard PageType, fewer than two participating
- * step gcs, or no initially-visible step.
- *
- * Detection is anchored on `ExpressionProperties.Visible` (stored as
- * `node.properties.hasVisibleExpression` in the FormNode tree) AND
- * `DesignName` starting with "Step" (stored as `node.properties.designName`).
- * This mirrors the legacy `parseControlTree` wizard-step detection and the
- * BC web client's own classification from
- * `NavigatePageActionControlHelper.cs` (decompiled).
- */
-function buildWizardState(controlTree: unknown): WizardState | null {
-  if (!controlTree || typeof controlTree !== 'object') return null;
-  const raw = controlTree as Record<string, unknown>;
-  if (raw.t !== 'lf') return null;
-
-  const tree = buildFormTree(controlTree);
-  if (!isLogicalFormNode(tree)) return null;
-  if (tree.pageType !== 'NavigatePage' && tree.pageType !== 'StandardDialog') return null;
-
-  const dynamicSteps: Array<{ controlPath: string; initiallyVisible: boolean }> = [];
-  for (const child of tree.children) {
-    if (!isGroupNode(child)) continue;
-    if (!child.properties.hasVisibleExpression) continue;
-    const designName = child.properties.designName ?? '';
-    if (!/^Step/i.test(designName)) continue;
-    dynamicSteps.push({
-      controlPath: child.controlPath,
-      initiallyVisible: child.properties.visible ?? true,
-    });
-  }
-
-  if (dynamicSteps.length < 2) return null;
-  const initialIndex = dynamicSteps.findIndex(s => s.initiallyVisible);
-  if (initialIndex < 0) return null;
-
-  return { stepPaths: dynamicSteps.map(s => s.controlPath), currentStepIndex: initialIndex };
-}
 
 export interface ClosePageResult {
   events: BCEvent[];
@@ -125,16 +82,10 @@ export class PageService {
     const formId = root.formId;
     const isModal = root.type === 'DialogOpened';
 
-    // Inspect the root tree once now to decide whether this is a wizard
-    // (NavigatePage with ≥2 dynamic-visibility step gcs). The repo's
-    // applyRootControlTree will re-parse the same tree internally; that's
-    // fine — parsing is cheap and stateless.
-    const wizardState = buildWizardState(root.controlTree);
-
     // Create page context and apply all events. The repo recognises a
     // DialogOpened whose formId equals rootFormId and treats it as the root
     // layout (see applyRootControlTree).
-    this.repo.create(pageContextId, formId, { isModal, wizardState });
+    this.repo.create(pageContextId, formId, { isModal });
     this.repo.applyToPage(pageContextId, events);
 
     // Discover child forms embedded in the root form's control tree (fhc -> lf

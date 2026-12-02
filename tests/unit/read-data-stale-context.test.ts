@@ -20,7 +20,7 @@ function rowsForFormId(formId: string, count: number): RepeaterRow[] {
 }
 
 function makeListPageContext(repo: PageContextRepository, pcId: string, formId: string) {
-  repo.create(pcId, formId, { isModal: false, wizardState: null });
+  repo.create(pcId, formId, { isModal: false });
   // Apply a FormCreated event with a list-shape root (one repeater).
   const controlTree = {
     t: 'lf', ServerId: formId, PageType: 1, Caption: 'Customer List',

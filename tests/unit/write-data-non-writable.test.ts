@@ -285,15 +285,16 @@ describe('document lines subpage after Edit', () => {
 });
 
 describe('wizard step fields', () => {
-  // BC publishes an inactive step's controls as Visible=false and does not
-  // re-publish them when our step machine activates the step (Continia 6175295).
-  it('writes a field of the active step despite its stale Visible=false', async () => {
+  // BC publishes a step change as Visible on the step group and its descendants
+  // (live cronus29 fixture page 50993, 2026-12-02): the shown step's field is
+  // writable, a field of a step BC still hides is refused.
+  it('writes a field of the step BC shows, refuses one it hides', async () => {
     const repo = new PageContextRepository();
-    repo.create('pc:wiz', 'W', { isModal: true, wizardState: { stepPaths: ['server:c[0]', 'server:c[1]'], currentStepIndex: 1 } });
+    repo.create('pc:wiz', 'W', { isModal: true });
     repo.applyToPage('pc:wiz', [{
       type: 'FormCreated', formId: 'W', isReload: false,
       controlTree: {
-        t: 'lf', ServerId: 'W', PageType: 1,
+        t: 'lf', ServerId: 'W', PageType: 9,
         Children: [
           { t: 'gc', DesignName: 'Step1', Children: [{ t: 'sc', Caption: 'Intro' }] },
           { t: 'gc', DesignName: 'Step2', Visible: false, Children: [{ t: 'sc', Caption: 'Company Name', Visible: false }] },
@@ -301,6 +302,14 @@ describe('wizard step fields', () => {
       },
     } as BCEvent]);
     const { data, invoke } = service(repo);
+    expect((await data.writeField('pc:wiz', 'Company Name', 'Acme')).ok).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+
+    repo.applyToPage('pc:wiz', [
+      { type: 'PropertyChanged', formId: 'W', controlPath: 'server:c[0]', changes: { Visible: false } },
+      { type: 'PropertyChanged', formId: 'W', controlPath: 'server:c[1]', changes: { Visible: true } },
+      { type: 'PropertyChanged', formId: 'W', controlPath: 'server:c[1]/c[0]', changes: { Visible: true } },
+    ] as BCEvent[]);
     expect((await data.writeField('pc:wiz', 'Company Name', 'Acme')).ok).toBe(true);
     expect(invoke).toHaveBeenCalledOnce();
   });

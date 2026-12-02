@@ -8,7 +8,7 @@ import type { BCEvent } from '../../src/protocol/types.js';
 describe('ActionService.executeOnCue', () => {
   it('sends DrillDown=120 against the cue field controlPath', async () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'root', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'root', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated',
       formId: 'root',
@@ -59,7 +59,7 @@ describe('ActionService.executeOnCue', () => {
 
   it('returns error for unknown cue name', async () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'root', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'root', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated', formId: 'root',
       controlTree: { t: 'lf', ServerId: 'root', PageType: 2, Children: [] },
@@ -84,7 +84,7 @@ describe('ActionService.executeOnCue', () => {
 
   it('returns error when cue has no drill-down action', async () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'root', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'root', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated', formId: 'root',
       controlTree: { t: 'lf', ServerId: 'root', PageType: 2, Children: [] },
@@ -118,7 +118,7 @@ describe('ActionService.executeOnCue', () => {
 
   it('registers a new pageContextId for the drill-down target form', async () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'root', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'root', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated', formId: 'root',
       controlTree: { t: 'lf', ServerId: 'root', PageType: 2, Children: [] },

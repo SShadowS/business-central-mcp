@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- NavigatePage wizards: the fields reported after `bc_wizard_navigate` and read with
+  `bc_read_data` are the step BC shows. A client-side step counter advanced on a Next that BC
+  refused (and could not follow a Next that skips a step), so the next step's fields were
+  listed and the shown step's field was refused as hidden. Visibility now comes only from
+  BC's own `Visible` changes.
+- A wizard opened with `bc_open_page`: after a refused Next, the next call no longer fails
+  with `MODAL_RECONCILE_ERROR` and resets the session (`SESSION_LOST`). Modal recovery closes
+  the leftover error dialog and stops at the wizard instead of refusing it.
+- A page opened as a dialog by an action or a wizard step (e.g. `Page.RunModal`) lists its
+  parts as sections (`lines`, ...) with rows, like the same page opened with `bc_open_page`.
+
 ## [3.0.0] - 2026-11-24
 
 Breaking output changes from a review of a recorded session (`scripts/record-flow.ts`). Needs

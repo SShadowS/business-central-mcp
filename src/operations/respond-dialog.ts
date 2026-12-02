@@ -86,7 +86,7 @@ export class RespondDialogOperation {
       const closeReportPcId = this.reportPcId(ctx, input);
       const updatedCtx = this.repo.get(closeReportPcId);
       const changedSections = updatedCtx ? detectChangedSections(updatedCtx, closeResult.value) : [];
-      const newDialogs = registerDialogs(this.repo, closeReportPcId, closeResult.value);
+      const newDialogs = await registerDialogs(this.repo, closeReportPcId, closeResult.value);
       const closeCaptured = await this.downloadService.capture(closeResult.value);
       return ok({
         closed: formClosed(closeResult.value, input.dialogFormId),
@@ -147,7 +147,7 @@ export class RespondDialogOperation {
     const reportPcId = this.reportPcId(ctx, input);
     const updatedCtx = this.repo.get(reportPcId);
     const changedSections = updatedCtx ? detectChangedSections(updatedCtx, events) : [];
-    const newDialogs = registerDialogs(this.repo, reportPcId, events);
+    const newDialogs = await registerDialogs(this.repo, reportPcId, events);
 
     // Check for new pages opened (e.g., posting creates a Posted Invoice)
     const openedPages: OpenedPage[] = [];

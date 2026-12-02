@@ -65,7 +65,7 @@ export class RunReportOperation {
       this.repo.create(pcId, first.formId);
       this.repo.applyToPage(pcId, events);
       dialogsOpened.push({ pageContextId: pcId, ...first },
-        ...registerDialogs(this.repo, pcId, events.filter(e => !(e.type === 'DialogOpened' && e.formId === first.formId))));
+        ...await registerDialogs(this.repo, pcId, events.filter(e => !(e.type === 'DialogOpened' && e.formId === first.formId))));
     }
 
     return ok({

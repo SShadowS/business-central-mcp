@@ -22,7 +22,6 @@ function makeFakeCtx(pageType: string, treeChildren: unknown[]) {
     forms: new Map([['root', { formId: 'root', root, rows: new Map() }]]),
     dialogs: [],
     ownedFormIds: ['root'],
-    wizardState: null,
     rootFormId: 'root',
   };
 }

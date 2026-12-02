@@ -16,7 +16,7 @@ const PC = 'session:page:22:abcd1234';
 
 function listRepo(): PageContextRepository {
   const repo = new PageContextRepository();
-  repo.create(PC, 'F1', { isModal: false, wizardState: null });
+  repo.create(PC, 'F1', { isModal: false });
   repo.applyToPage(PC, [{
     type: 'FormCreated', formId: 'F1', isReload: false,
     controlTree: {
@@ -50,7 +50,7 @@ describe('createTargetDescriber', () => {
   it('takes pageId from the form Metadata, so an action-opened page is identified', () => {
     const repo = new PageContextRepository();
     const pc = 'session:page:action:ab12cd34';
-    repo.create(pc, 'F9', { isModal: false, wizardState: null });
+    repo.create(pc, 'F9', { isModal: false });
     repo.applyToPage(pc, [{
       type: 'FormCreated', formId: 'F9', isReload: false,
       controlTree: { t: 'lf', ServerId: 'F9', PageType: 0, Caption: 'Sales Order', Metadata: { id: 42, sourceTableId: 36 }, Children: [] },
@@ -61,7 +61,7 @@ describe('createTargetDescriber', () => {
   it('identifies a card by Metadata.primaryKeyIds joined to TableFieldNo, in key order, skipping repeater templates', () => {
     const repo = new PageContextRepository();
     const pc = 'session:page:42:pk000001';
-    repo.create(pc, 'F7', { isModal: false, wizardState: null });
+    repo.create(pc, 'F7', { isModal: false });
     repo.applyToPage(pc, [{
       type: 'FormCreated', formId: 'F7', isReload: false,
       controlTree: {
@@ -82,7 +82,7 @@ describe('createTargetDescriber', () => {
   it('falls back to the leading card fields on an unbound form', () => {
     const repo = new PageContextRepository();
     const pc = 'session:page:1310:unb00001';
-    repo.create(pc, 'F8', { isModal: false, wizardState: null });
+    repo.create(pc, 'F8', { isModal: false });
     repo.applyToPage(pc, [{
       type: 'FormCreated', formId: 'F8', isReload: false,
       controlTree: { t: 'lf', ServerId: 'F8', PageType: 0, Caption: 'Headline', Metadata: { id: 1310, sourceTableId: 0 },

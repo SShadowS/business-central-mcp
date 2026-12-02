@@ -59,7 +59,7 @@ export class WizardNavigateOperation {
     const captured = await this.downloadService.capture(ar.events);
 
     const ctx = this.repo.get(input.pageContextId);
-    const dialogsOpened = registerDialogs(this.repo, input.pageContextId, ar.events);
+    const dialogsOpened = await registerDialogs(this.repo, input.pageContextId, ar.events, this.actionService.childFormHydration);
     const changedSections = ctx ? detectChangedSections(ctx, ar.events) : [];
 
     let caption = ctx?.caption ?? '';
@@ -70,19 +70,18 @@ export class WizardNavigateOperation {
     if (ctx) {
       const resolved = resolveSection(ctx, 'header');
       const root = 'error' in resolved ? undefined : resolved.form.root;
-      const ws = ctx.wizardState;
       caption = ctx.caption || caption;
       if (root) {
         const groupVis = treeGroupVisibility(root);
         fieldsOut = treeFields(root)
-          .filter(f => fieldName(f) && isEffectivelyVisible(root, f.controlPath, groupVis, ws))
+          .filter(f => fieldName(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
           .map(f => ({
             name: fieldName(f),
             value: f.properties.stringValue,
             editable: f.properties.editable !== false,
           }));
         availableNav = treeActions(root)
-          .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(root, a.controlPath, groupVis, ws))
+          .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(root, a.controlPath, groupVis))
           .map(a => classifyWizardNav(a, ctx.pageType))
           .filter((v): v is WizardNav => !!v);
       }

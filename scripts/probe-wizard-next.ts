@@ -56,6 +56,8 @@ async function main(): Promise<void> {
     console.log(`  act ${a.controlPath} sa=${a.systemAction} icon=${a.iconIdentifier ?? '-'} en=${a.properties.enabled ?? '(unset)'} vis=${a.properties.visible ?? '(unset)'} nav=${classifyWizardNav(a) ?? '-'} "${a.properties.caption ?? ''}"`);
   }
 
+  // argv[3]: how many Nexts to send before the one whose events are dumped (default 0).
+  for (let i = 0; i < Number(process.argv[3] ?? 0); i++) unwrap(await actions.executeWizardNav(pcId, 'next'));
   const res = await actions.executeWizardNav(pcId, 'next');
   if (isErr(res)) { console.log('NEXT ERR', res.error.message, res.error.context); }
   else {

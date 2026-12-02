@@ -354,7 +354,7 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
   // control tree so treeActions/treeRepeaters have a proper root to walk.
   function makeRepo() {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'root', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'root', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated',
       formId: 'root',
@@ -430,7 +430,7 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
   it('targets the repeater cr/c[0] controlPath for Delete+selection (row-scoped, not the raw repeater or default path)', async () => {
     const session = makeSession();
     const repo = new PageContextRepository();
-    repo.create('pc:2', 'F1', { isModal: false, wizardState: null });
+    repo.create('pc:2', 'F1', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated',
       formId: 'F1',
@@ -481,7 +481,7 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
   // returns no further changes, so the seeded flag is what the gate reads.
   function makeRepoWithDelete(enabled: boolean) {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'F1', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'F1', { isModal: false });
     repo.applyEvents([{
       type: 'FormCreated',
       formId: 'F1',

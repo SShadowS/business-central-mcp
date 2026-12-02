@@ -24,7 +24,7 @@ function ctxFor(lf: unknown): PageContext {
     pageContextId: 'pc:1', rootFormId: 'F', pageType: 'CardPart', caption: 'Part',
     forms: new Map([['F', { formId: 'F', root, rows: new Map() }]]),
     sections: new Map([['header', { sectionId: 'header', kind: 'header', caption: 'Header', formId: 'F', valid: true }]]),
-    dialogs: [], ownedFormIds: ['F'], generation: 1, isModal: false, wizardState: null,
+    dialogs: [], ownedFormIds: ['F'], generation: 1, isModal: false,
   } as unknown as PageContext;
 }
 

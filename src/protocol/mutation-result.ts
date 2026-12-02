@@ -207,18 +207,27 @@ export interface OpenedDialog extends DialogInfo {
  * dialog goes through this (#52: bc_wizard_navigate returned dialogs without one).
  * Only the dialog's own events are applied to its context: a sibling dialog or a
  * host-form event in the same batch must not leak in.
+ *
+ * `childForms` (ChildFormHydrationStrategy) discovers and loads the parts embedded in a
+ * page dialog, so a NavigatePage run by Page.RunModal lists its part as `lines` like the
+ * same page opened with bc_open_page (live cronus29, fixture page 50993).
  */
-export function registerDialogs(
+export async function registerDialogs(
   repo: PageContextRepository,
   ownerPageContextId: string,
   events: BCEvent[],
-): OpenedDialog[] {
-  return detectDialogs(events).map(d => {
+  childForms?: { hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<void> },
+): Promise<OpenedDialog[]> {
+  const out: OpenedDialog[] = [];
+  for (const d of detectDialogs(events)) {
     const pageContextId = `session:page:dialog:${uuid().substring(0, 8)}`;
+    const own = events.flatMap(e => eventForDialog(e, d.formId));
     repo.create(pageContextId, d.formId, { isModal: true, ownerPageContextId });
-    repo.applyToPage(pageContextId, events.flatMap(e => eventForDialog(e, d.formId)));
-    return { pageContextId, ...d };
-  });
+    repo.applyToPage(pageContextId, own);
+    await childForms?.hydrate(pageContextId, own);
+    out.push({ pageContextId, ...d });
+  }
+  return out;
 }
 
 function eventForDialog(event: BCEvent, formId: string): BCEvent[] {

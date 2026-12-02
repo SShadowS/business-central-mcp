@@ -524,22 +524,6 @@ export interface ActionInfo {
  */
 export type GroupVisibility = ReadonlyMap<string, boolean>;
 
-/**
- * Tracks the active step on a NavigatePage / wizard. BC's web client owns the
- * step variable entirely client-side; the wire only carries the initial
- * visibility and the `ExpressionProperties.Visible` membership flag that marks
- * which groups participate. We mirror the same state machine here.
- */
-export interface WizardState {
-  /**
-   * controlPaths of the participating step groups in document order. Always
-   * length ≥ 2; otherwise the page isn't treated as a wizard.
-   */
-  readonly stepPaths: readonly string[];
-  /** Index into `stepPaths` of the currently visible step. */
-  readonly currentStepIndex: number;
-}
-
 export enum ControlContainerType {
   ContentArea = 0,
   FactBoxArea = 1,

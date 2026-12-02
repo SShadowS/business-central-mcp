@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { ok, err, isOk, isErr, type Result } from '../core/result.js';
+import { ok, err, isErr, type Result } from '../core/result.js';
 import {
   ProtocolError,
   MultiRowActionUnavailableError,
@@ -76,7 +76,8 @@ export interface RowSelection {
 }
 
 export class ActionService {
-  private readonly childFormHydration: ChildFormHydrationStrategy;
+  /** Also hydrates page dialogs an action or wizard step opens (registerDialogs). */
+  readonly childFormHydration: ChildFormHydrationStrategy;
 
   constructor(
     private readonly session: BCSession,
@@ -133,7 +134,7 @@ export class ActionService {
       const groupVis = treeGroupVisibility(form.root);
       return err(new ActionNotFoundError(`Action not found: ${actionName}`, {
         availableActions: allActions
-          .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(form.root, a.controlPath, groupVis, ctx.wizardState))
+          .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(form.root, a.controlPath, groupVis))
           .map(a => plainCaption(a.properties.caption ?? ''))
           .filter(Boolean),
       }));
@@ -216,7 +217,7 @@ export class ActionService {
     // visible one. Verified live cronus28, page 1803 (issue #41).
     const groupVis = treeGroupVisibility(root.root);
     const allActions = treeActions(root.root)
-      .filter(a => isEffectivelyVisible(root.root, a.controlPath, groupVis, ctx.wizardState));
+      .filter(a => isEffectivelyVisible(root.root, a.controlPath, groupVis));
     const actionNode = allActions.find(a => classifyWizardNav(a, ctx.pageType) === nav);
     if (!actionNode) {
       const available = allActions.map(a => classifyWizardNav(a, ctx.pageType)).filter(Boolean);
@@ -229,29 +230,9 @@ export class ActionService {
       return err(new ProtocolError(`Wizard action '${nav}' is disabled at this step`));
     }
 
-    const result = await this.invokeAction(pageContextId, root, actionNode.controlPath, actionNode.systemAction);
-
-    // BC's web client owns the step variable client-side and emits no
-    // PropertyChanged events when Next/Back fires. Mirror the step transition
-    // ourselves so subsequent reads see the right step's fields. Only nudge on
-    // forward/back; finish & cancel close the wizard server-side.
-    if (isOk(result) && (nav === 'next' || nav === 'back')) {
-      const ws = this.repo.get(pageContextId)?.wizardState;
-      if (ws) {
-        const delta = nav === 'next' ? 1 : -1;
-        const target = ws.currentStepIndex + delta;
-        if (target >= 0 && target < ws.stepPaths.length) {
-          this.repo.advanceWizardStep(pageContextId, target);
-          // Refresh updatedState so the caller sees post-bump visibility.
-          const refreshed = this.repo.get(pageContextId);
-          if (refreshed) {
-            return ok({ ...result.value, updatedState: refreshed });
-          }
-        }
-      }
-    }
-
-    return result;
+    // BC sends the step change itself (PropertyChanged Visible on the step groups
+    // and their descendants), which invokeAction applies; a refused Next sends none.
+    return this.invokeAction(pageContextId, root, actionNode.controlPath, actionNode.systemAction);
   }
 
   async executeSystemAction(pageContextId: string, systemAction: number, sectionId?: string): Promise<Result<ActionResult, ProtocolError>> {

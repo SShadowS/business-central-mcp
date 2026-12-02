@@ -28,7 +28,6 @@ function makeCtx(opts: {
     ownedFormIds: [opts.rootFormId],
     generation: 0,
     isModal: false,
-    wizardState: null,
   };
 }
 

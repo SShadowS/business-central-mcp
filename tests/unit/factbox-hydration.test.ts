@@ -26,7 +26,7 @@ import type { BCEvent } from '../../src/protocol/types.js';
 /** Create a repo seeded with a Card-like page that has one repeater ('server:c[0]'). */
 function makePageWithRepeater(pcId: string, rootFormId: string): PageContextRepository {
   const repo = new PageContextRepository();
-  repo.create(pcId, rootFormId, { isModal: false, wizardState: null });
+  repo.create(pcId, rootFormId, { isModal: false });
 
   // FormCreated gives the root form a repeater child.
   const controlTree = {
@@ -114,7 +114,7 @@ describe('FactboxHydrationStrategy — early-exit', () => {
   it('does not invoke when rootForm is missing from ctx.forms', async () => {
     // Create a page context but point rootFormId at a form that was never applied.
     const repo = new PageContextRepository();
-    repo.create('pc:orphan', 'ghost-root', { isModal: false, wizardState: null });
+    repo.create('pc:orphan', 'ghost-root', { isModal: false });
     // Do NOT apply a FormCreated event — the store has rootFormId 'ghost-root'
     // in ctx.forms (createInitial creates it), so test that no repeater → no invoke.
     // Actually createInitial does create a blank FormState; we test the no-repeater branch below.
@@ -135,7 +135,7 @@ describe('FactboxHydrationStrategy — no repeater in root form', () => {
   it('skips invoke when root form has no repeater', async () => {
     // Root form tree has fields but no rc node.
     const repo = new PageContextRepository();
-    repo.create('pc:norc', 'root-norc', { isModal: false, wizardState: null });
+    repo.create('pc:norc', 'root-norc', { isModal: false });
     repo.applyToPage('pc:norc', [{
       type: 'FormCreated',
       formId: 'root-norc',
@@ -163,7 +163,7 @@ describe('FactboxHydrationStrategy — repeater exists but has no rows', () => {
   it('skips invoke when repeater has zero rows', async () => {
     // Repeater tree exists but no DataLoaded event → rows map is empty.
     const repo = new PageContextRepository();
-    repo.create('pc:norows', 'root-norows', { isModal: false, wizardState: null });
+    repo.create('pc:norows', 'root-norows', { isModal: false });
     repo.applyToPage('pc:norows', [{
       type: 'FormCreated',
       formId: 'root-norows',
@@ -187,7 +187,7 @@ describe('FactboxHydrationStrategy — repeater exists but has no rows', () => {
   it('skips invoke when first row has no bookmark', async () => {
     // DataLoaded with an empty bookmark string — `firstRow.bookmark` is falsy.
     const repo = new PageContextRepository();
-    repo.create('pc:nobk', 'root-nobk', { isModal: false, wizardState: null });
+    repo.create('pc:nobk', 'root-nobk', { isModal: false });
     repo.applyToPage('pc:nobk', [{
       type: 'FormCreated', formId: 'root-nobk', isReload: false,
       controlTree: { t: 'lf', ServerId: 'root-nobk', PageType: 0, Children: [
@@ -360,7 +360,7 @@ describe('FactboxHydrationStrategy — break after first repeater', () => {
     // Construct a root form with TWO repeaters (rc at c[0] and c[1]).
     // Both have rows. Only the FIRST repeater should drive SetCurrentRow.
     const repo = new PageContextRepository();
-    repo.create('pc:tworc', 'root-tworc', { isModal: false, wizardState: null });
+    repo.create('pc:tworc', 'root-tworc', { isModal: false });
     repo.applyToPage('pc:tworc', [{
       type: 'FormCreated', formId: 'root-tworc', isReload: false,
       controlTree: {

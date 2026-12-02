@@ -16,7 +16,7 @@ const msg = (text: string, messageType: string): BCEvent =>
 
 function makeRepoWithEmptyRepeater() {
   const repo = new PageContextRepository();
-  repo.create('pc:1', 'F1', { isModal: false, wizardState: null });
+  repo.create('pc:1', 'F1', { isModal: false });
   repo.applyEvents([{
     type: 'FormCreated',
     formId: 'F1',

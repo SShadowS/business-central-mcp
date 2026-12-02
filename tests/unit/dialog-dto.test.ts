@@ -98,7 +98,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       type: 'FormCreated', formId: 'CARD', isReload: false,
       controlTree: { t: 'lf', ServerId: 'CARD', PageType: 0, Children: [{ t: 'sc', Caption: 'Name', Visible: true }] },
     } as BCEvent]);
-    const [dlg] = registerDialogs(repo, 'pc:card', [{ ...confirm, ownerFormId: 'CARD' } as BCEvent]);
+    const [dlg] = await registerDialogs(repo, 'pc:card', [{ ...confirm, ownerFormId: 'CARD' } as BCEvent]);
     // As BCSession delivers it: BC's State 0 per closed form, each followed by the derived FormClosed.
     const closedState = (formId: string) => [
       { type: 'PropertyChanged', formId, controlPath: 'server:', changes: { State: 0 } },
@@ -115,10 +115,10 @@ describe('bc_respond_dialog when the answer closes the page', () => {
 });
 
 describe('registerDialogs', () => {
-  it('returns the dialog shape with its own pageContextId', () => {
+  it('returns the dialog shape with its own pageContextId', async () => {
     const repo = new PageContextRepository();
     repo.create('pc:card', 'CARD');
-    const [d] = registerDialogs(repo, 'pc:card', [{ ...confirm, ownerFormId: 'CARD' } as BCEvent]);
+    const [d] = await registerDialogs(repo, 'pc:card', [{ ...confirm, ownerFormId: 'CARD' } as BCEvent]);
     expect(d).toMatchObject({ formId: confirm.formId, kind: 'confirm', responses: ['yes', 'no'] });
     expect(d!.pageContextId).toMatch(/^session:page:dialog:/);
   });

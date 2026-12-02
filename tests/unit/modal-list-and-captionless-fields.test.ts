@@ -54,7 +54,7 @@ describe('a RunModal list page shows its inline rows (#59)', () => {
   it('the dialog page context reads the rows and writes a row cell by bookmark', async () => {
     const repo = new PageContextRepository();
     hostPage(repo);
-    const [dlg] = registerDialogs(repo, 'pc:host', [...decoded, done]);
+    const [dlg] = await registerDialogs(repo, 'pc:host', [...decoded, done]);
     const invoke = vi.fn(async (_i: unknown) => ok([done]));
     const data = new DataService({ invoke, invokeSequence: invoke } as never, repo, logger);
 

@@ -92,7 +92,7 @@ describe('PageContextRepository — modal-rooted pages', () => {
 
   it('invalidateSection marks the named section invalid', () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'F1', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'F1', { isModal: false });
     // Use the repo's existing factbox-section path -- simulate a discovered child form
     repo.registerDiscoveredChildForm('pc:1', {
       serverId: 'fb1',
@@ -113,7 +113,7 @@ describe('PageContextRepository — modal-rooted pages', () => {
 
   it('invalidateSection is a no-op for an unknown section', () => {
     const repo = new PageContextRepository();
-    repo.create('pc:1', 'F1', { isModal: false, wizardState: null });
+    repo.create('pc:1', 'F1', { isModal: false });
     // Should not throw
     expect(() => repo.invalidateSection('pc:1', 'nonexistent')).not.toThrow();
     expect(() => repo.invalidateSection('nonexistent-page', 'header')).not.toThrow();

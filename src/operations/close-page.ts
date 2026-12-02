@@ -1,4 +1,4 @@
-import { err, mapResult, type Result } from '../core/result.js';
+import { ok, err, isErr, type Result } from '../core/result.js';
 import { InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import type { FilterService } from '../services/filter-service.js';
@@ -53,18 +53,17 @@ export class ClosePageOperation {
     }
 
     const result = await this.pageService.closePage(input.pageContextId);
-    return mapResult(result, (r) => {
-      // A blocking dialog keeps the page context (PageService.closePage); a removed one means
-      // every dialog was already answered, so there is nothing left to register.
-      const dialogsOpened = this.repo.get(input.pageContextId)
-        ? registerDialogs(this.repo, input.pageContextId, r.events)
-        : [];
-      return {
-        closed: this.repo.get(input.pageContextId) === undefined,
-        dialogsOpened,
-        requiresDialogResponse: dialogsOpened.length > 0,
-        replaySafe: dialogsOpened.length === 0,
-      };
+    if (isErr(result)) return result;
+    // A blocking dialog keeps the page context (PageService.closePage); a removed one means
+    // every dialog was already answered, so there is nothing left to register.
+    const dialogsOpened = this.repo.get(input.pageContextId)
+      ? await registerDialogs(this.repo, input.pageContextId, result.value.events)
+      : [];
+    return ok({
+      closed: this.repo.get(input.pageContextId) === undefined,
+      dialogsOpened,
+      requiresDialogResponse: dialogsOpened.length > 0,
+      replaySafe: dialogsOpened.length === 0,
     });
   }
 }

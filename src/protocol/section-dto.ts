@@ -184,7 +184,6 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
 
   const root = form.root;
   const groupVis = treeGroupVisibility(root);
-  const ws = ctx.wizardState;
 
   const out: {
     sectionId: string;
@@ -231,7 +230,7 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     // write. Captionless inputs stay (some dialogs only name their fields that way).
     const addInHost = (f: FieldNode) => !f.properties.caption && f.properties.editable === false && !f.properties.stringValue;
     out.fields = treeFields(root)
-      .filter(f => fieldName(f) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis, ws))
+      .filter(f => fieldName(f) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
       .map(f => {
         const tab = tabOf(f.controlPath);
         return tab ? { ...toSectionField(f), tab } : toSectionField(f);
@@ -242,7 +241,7 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
   if (isHeader) {
     out.actions = treeActions(root)
       .filter(a => (a.properties.enabled ?? true) && a.properties.caption
-        && isEffectivelyVisible(root, a.controlPath, groupVis, ws))
+        && isEffectivelyVisible(root, a.controlPath, groupVis))
       .map(a => {
         const wn = classifyWizardNav(a, ctx.pageType);
         // The name bc_execute_action matches (access keys stripped there too); systemAction 0

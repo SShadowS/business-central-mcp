@@ -80,7 +80,7 @@ export class UploadFileOperation {
     if (isErr(result)) return result;
 
     const events: BCEvent[] = result.value.events;
-    const dialogsOpened = registerDialogs(this.repo, input.pageContextId, events)
+    const dialogsOpened = (await registerDialogs(this.repo, input.pageContextId, events))
       .map((d) => ({ pageContextId: d.pageContextId, formId: d.formId, message: d.message }));
 
     return ok({
