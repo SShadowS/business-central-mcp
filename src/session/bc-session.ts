@@ -617,9 +617,12 @@ export class BCSession {
    * the page closes as Cancel instead of the reconcile running out of attempts.
    *
    * Only dialogs whose close is proven to read as a refusal are closed
-   * (`SAFE_RECONCILE_HINTS`). Any other modal (an AL `Page.RunModal` page, a
-   * lookup, a StrMenu) fails the reconcile, so the caller resets the session
-   * and BC rolls the pending work back. Closing one would resume the suspended
+   * (`SAFE_RECONCILE_HINTS`). At any other modal (an AL `Page.RunModal` page, a
+   * NavigatePage, a lookup, a StrMenu) the reconcile stops and the caller retries:
+   * BC accepts the retry when that modal is on the target form's owner chain
+   * (`LogicalModalityVerifier.IsUnderModalForm`), e.g. a wizard behind the error
+   * dialog of its own failed Next; otherwise the retry violates again, the caller
+   * resets the session and BC rolls the pending work back. Closing one would resume the suspended
    * AL with an accept-style result: `NavFormCloseHandler.ExecuteCloseCore` sets
    * `DialogResult ??= FindExitActionFormResult(form)`, which is OK with no
    * action bar or a single OK exit action (LookupOK on a lookup), even for
@@ -644,8 +647,13 @@ export class BCSession {
     for (let i = 0; i < MAX_ATTEMPTS && this.modalStack.size > 0; i++) {
       const top = this.modalStack.peek()!;
       const hint = this.modalStack.mappingHintOf(top);
+      // Never close it (that could accept it). Stop here: if the retried interaction
+      // targets this form or a form it owns, BC allows it now (live cronus29: a wizard
+      // opened directly, behind the error dialog of a failed Next); otherwise the retry
+      // violates modality again and the caller resets the session.
       if (!hint || !SAFE_RECONCILE_HINTS.has(hint)) {
-        return err(new ProtocolError(`reconcileModalStack: formId=${top} (MappingHint=${hint ?? 'none'}) is not a dialog whose close is a refusal; closing it could accept it`));
+        this.logger.warn(`reconcileModalStack: stopping at formId=${top} (MappingHint=${hint ?? 'none'}), not a dialog whose close is a refusal`);
+        return ok(undefined);
       }
       // A request page with errors asks Message_DiscardChanges before it closes,
       // and that confirm read as No cancels the close (see below).

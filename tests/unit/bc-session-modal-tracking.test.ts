@@ -226,11 +226,12 @@ describe('BCSession.reconcileModalStack', () => {
 
   // Review #35: closing a Page.RunModal page or lookup fills DialogResult from
   // its exit actions (OK / LookupOK), so the suspended AL would continue as if
-  // accepted. Such a modal must fail the reconcile (-> session reset), unclosed.
+  // accepted. Such a modal is never closed: reconcile stops there and the retry
+  // decides (a second violation still resets the session).
   it.each([
     ['a RunModal page (no MappingHint)', {}],
     ['a StrMenu', { MappingHint: 'SelectionMenuDialog' }],
-  ])('refuses to close %s and sends nothing', async (_label, tree) => {
+  ])('stops at %s and sends nothing', async (_label, tree) => {
     const s = new ReconcileProbe();
     s.feed([
       { type: 'DialogOpened', formId: 'M1', controlTree: CONFIRM },
@@ -238,9 +239,30 @@ describe('BCSession.reconcileModalStack', () => {
     ]);
     (s as any).invokeUnqueued = vi.fn();
     const result = await s.reconcile();
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
     expect((s as any).invokeUnqueued).not.toHaveBeenCalled();
     expect(s.stack()).toEqual(['M1', 'P1']);
+  });
+
+  // 2026-12-02 report (live cronus29, fixture page 50993): a failed Next on a wizard opened
+  // directly leaves BC's error dialog above the modal wizard. The next call on the wizard
+  // violates modality; BC allows it again once the wizard is the top modal form
+  // (LogicalModalityVerifier.IsUnderModalForm walks the target's owner chain to the top
+  // modal form), so reconcile closes the error dialog and leaves the wizard open.
+  it('closes the error dialog above a wizard and leaves the wizard open', async () => {
+    const s = new ReconcileProbe();
+    s.feed([
+      { type: 'DialogOpened', formId: 'W1', controlTree: { MappingHint: 'NAVIGATEPAGE' } },
+      { type: 'DialogOpened', formId: 'E1', controlTree: { MappingHint: 'ErrorDialog' } },
+    ]);
+    (s as any).invokeUnqueued = vi.fn(async (interaction: any) => {
+      s.feed([closed(interaction.formId)]);
+      return ok([]);
+    });
+    const result = await s.reconcile();
+    expect(result.ok).toBe(true);
+    expect((s as any).invokeUnqueued.mock.calls.map((c: any[]) => c[0].formId)).toEqual(['E1']);
+    expect(s.stack()).toEqual(['W1']);
   });
 
   it('closes request pages and message dialogs', async () => {
