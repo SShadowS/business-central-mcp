@@ -26,12 +26,21 @@ const FILTER_VALUE_TYPES = new Set(['fvc', 'fsec']);
 type InsertedFilterLine =
   | { kind: 'none' }
   | { kind: 'no-value-control' }
+  | { kind: 'unchanged' }
   | { kind: 'line'; valuePath: string; empty: boolean };
 
 /**
  * The filter line AddLine inserted into `filcPath`. A filter line (flc) holds a column
  * selector (sec) and a value control (fvc or fsec), whose StringValue may be set in the
  * insert or by a PropertyChanged in the same response.
+ *
+ * On a column that already has a filter line, BC replaces that line's value instead
+ * (`FilterLinesController.UpdateTargetFilterExpression`: one expression for the column, so
+ * its literal is replaced). Live cronus29 (#65, Payment Terms "Code" COD then CM): the
+ * inserted line comes with no column selected (sec `CurrentIndex: -1`) and no value
+ * control, is removed again in the same response, and the existing line's value control
+ * echoes the new value. No echo means the value did not change (BC echoes only a changed
+ * value), so the column was already filtered on it.
  */
 function insertedFilterLine(events: readonly BCEvent[], filcPath: string, formId: string): InsertedFilterLine {
   const inserted = events.find((e): e is ControlInsertedEvent =>
@@ -39,7 +48,18 @@ function insertedFilterLine(events: readonly BCEvent[], filcPath: string, formId
   if (!inserted) return { kind: 'none' };
   const children = (inserted.control['Children'] as Array<Record<string, unknown>> | undefined) ?? [];
   const valueIndex = children.findIndex(c => FILTER_VALUE_TYPES.has(c['t'] as string));
-  if (valueIndex < 0) return { kind: 'no-value-control' };
+  if (valueIndex < 0) {
+    const selector = children.find(c => c['t'] === 'sec');
+    if (children.length !== 1 || selector?.['CurrentIndex'] !== -1) return { kind: 'no-value-control' };
+    const linePath = new RegExp(`^${filcPath.replace(/[[\]]/g, '\\$&')}/c\\[(\\d+)\\]/c\\[\\d+\\]$`);
+    let merged: { valuePath: string; value: unknown } | undefined;
+    for (const e of events) {
+      if (e.type !== 'PropertyChanged' || ownForm(e) !== formId || !('StringValue' in e.changes)) continue;
+      const m = linePath.exec(e.controlPath);
+      if (m && Number(m[1]) !== inserted.index) merged = { valuePath: e.controlPath, value: e.changes['StringValue'] };
+    }
+    return merged ? { kind: 'line', valuePath: merged.valuePath, empty: !merged.value } : { kind: 'unchanged' };
+  }
   const valuePath = `${filcPath}/c[${inserted.index}]/c[${valueIndex}]`;
   let value = children[valueIndex]!['StringValue'];
   for (const e of events) {
@@ -166,7 +186,7 @@ export class FilterService {
       if (line.kind === 'no-value-control') {
         return err(new ProtocolError(`BC's filter line for '${filter.column}' has no value control this server recognises (fvc or fsec), so the filter was not applied.`));
       }
-      if (line.empty) {
+      if (line.kind === 'line' && line.empty) {
         const valuePath = line.valuePath;
         this.logger.info(`[Filter] AddLine left ${valuePath} empty; SaveValue "${filter.value}"`);
         const saveResult = await this.session.invoke(
@@ -179,8 +199,10 @@ export class FilterService {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
       }
+      // A column has one filter line: a filter on a filtered column replaces its value.
       const key = activeKey(pageContextId, sectionId);
-      this.active.set(key, [...(this.active.get(key) ?? []), { column: filter.column, value: filter.value }]);
+      const others = (this.active.get(key) ?? []).filter(f => f.column.toLowerCase() !== filter.column.toLowerCase());
+      this.active.set(key, [...others, { column: filter.column, value: filter.value }]);
     }
 
     const updatedCtx = this.repo.get(pageContextId);

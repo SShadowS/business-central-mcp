@@ -49,16 +49,19 @@ async function main(): Promise<void> {
       if (h.handlerType !== 'DN.LogicalClientChangeHandler') continue;
       for (const ch of (h.parameters[1] as Array<Record<string, unknown>>) ?? []) {
         const path = (ch['ControlReference'] as { controlPath?: string } | undefined)?.controlPath ?? '';
-        if (path.startsWith(fpath)) console.log(`   ${String(ch['t'])} ${path} ${JSON.stringify(ch).slice(0, 260)}`);
+        if (path.startsWith(fpath)) console.log(`   ${String(ch['t'])} ${path} ${JSON.stringify(ch).slice(0, Number(process.env['PROBE_WIDTH'] ?? 260))}`);
       }
     }
   });
 
   on = true;
-  console.log(`--- AddLine ${column}=${value}`);
-  unwrap(await filters.applyFilters(page.pageContextId, [{ column, value }]));
-  console.log('--- AddLine Name=A*');
-  unwrap(await filters.applyFilters(page.pageContextId, [{ column: 'Name', value: 'A*' }]));
+  // Extra args are more steps, `Column=Value` each (issue #65: the same column twice).
+  const steps = process.argv.length > 5 ? process.argv.slice(5) : ['Name=A*'];
+  for (const [c, v] of [[column, value], ...steps.map(s => s.split('='))] as Array<[string, string]>) {
+    console.log(`--- AddLine ${c}=${v}`);
+    const r = await filters.applyFilters(page.pageContextId, [{ column: c, value: v }]);
+    if (isErr(r)) console.log('   ERROR', r.error.message);
+  }
   console.log('--- Reset');
   unwrap(await filters.clearFilters(page.pageContextId));
   on = false;

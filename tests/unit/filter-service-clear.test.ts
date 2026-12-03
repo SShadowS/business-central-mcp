@@ -301,6 +301,49 @@ describe('FilterService.clearFilters with a filter control (#57)', () => {
     expect(session.invoke).toHaveBeenCalledOnce();
   });
 
+  // #65, live cronus29 (BC 29, Payment Terms 4): AddLine on a column that already has a
+  // filter line inserts a line with no column and no value control, removes it again
+  // (ChildRemoved), and sets the value on the column's existing line instead
+  // (FilterLinesController.UpdateTargetFilterExpression replaces the column's expression).
+  const unselectedLine: BCEvent = {
+    type: 'ControlInserted', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]', index: 2,
+    control: { t: 'flc', Caption: 'Show results:', StringValue: '', Children: [
+      { t: 'sec', StringValue: '', Items: [{ Text: 'No.', Value: '1' }], CurrentIndex: -1 },
+    ] },
+  };
+  const existingLineEcho = (value: string): BCEvent => ({
+    type: 'PropertyChanged', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]/c[1]/c[1]',
+    changes: { ResolvedFilterValue: value, UserTypedFilterValue: value, Editable: true, StringValue: value, ObjectValue: value },
+  });
+
+  it('a second filter on a filtered column replaces it on the existing line (#65)', async () => {
+    const repo = new PageContextRepository();
+    makeFilteredList(repo);
+    const session = makeSession();
+    session.invoke
+      .mockResolvedValueOnce(ok([{ ...insertedLine('COD'), index: 1 } as BCEvent]))
+      .mockResolvedValueOnce(ok([unselectedLine, existingLineEcho('CM')]));
+    const filters = new FilterService(session as any, repo, createNullLogger());
+    expect((await filters.applyFilters('pc:list', [{ column: 'No.', value: 'COD' }])).ok).toBe(true);
+    const second = await filters.applyFilters('pc:list', [{ column: 'no.', value: 'CM' }]);
+    expect(second.ok).toBe(true);
+    expect(session.invoke).toHaveBeenCalledTimes(2);
+    expect(filters.activeFilters('pc:list')).toEqual([{ column: 'no.', value: 'CM' }]);
+  });
+
+  it('the same filter again on a filtered column is a success with nothing echoed (#65)', async () => {
+    const repo = new PageContextRepository();
+    makeFilteredList(repo);
+    const session = makeSession();
+    session.invoke
+      .mockResolvedValueOnce(ok([{ ...insertedLine('COD'), index: 1 } as BCEvent]))
+      .mockResolvedValueOnce(ok([unselectedLine]));
+    const filters = new FilterService(session as any, repo, createNullLogger());
+    expect((await filters.applyFilters('pc:list', [{ column: 'No.', value: 'COD' }])).ok).toBe(true);
+    expect((await filters.applyFilters('pc:list', [{ column: 'No.', value: 'COD' }])).ok).toBe(true);
+    expect(filters.activeFilters('pc:list')).toEqual([{ column: 'No.', value: 'COD' }]);
+  });
+
   it('bc_close_page clears the filters this session added before closing', async () => {
     const repo = new PageContextRepository();
     makeFilteredList(repo);
