@@ -148,7 +148,13 @@ export class ChildFormHydrationStrategy {
       // Step 2: Refresh the child form's repeater to trigger DataLoaded.
       // BC sends lines data as DataLoaded on the ROOT formId with the child's controlPath.
       // LoadForm alone doesn't trigger DataLoaded for subpage repeaters.
-      if (section.repeaterControlPath) {
+      // Not on a draft record (a card a New opened: root `Bookmark` DraftRecordN): the
+      // Refresh activates the repeater (InvokeActionInteraction.TryActivateControl), and
+      // AutoInsertPattern.HostedForm_ActiveControlChanged then inserts the draft, taking a
+      // number and leaving an empty document behind (#64, live cronus29: Sales Orders New).
+      // A draft header has no lines to load; the browser inserts it on the first validate.
+      const rootBookmark = ctxForKind?.forms.get(ctxForKind.rootFormId)?.root.properties.bookmark;
+      if (section.repeaterControlPath && !rootBookmark?.startsWith('DraftRecord')) {
         const refreshInteraction: InvokeActionInteraction = {
           type: 'InvokeAction',
           formId: childFormId,

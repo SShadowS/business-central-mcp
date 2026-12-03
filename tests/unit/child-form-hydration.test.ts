@@ -41,6 +41,34 @@ describe('ChildFormHydrationStrategy', () => {
     expect(col.properties.enabled).toBe(true);
   });
 
+  // #64, live cronus29: New on Sales Orders 9305 opens page 42 on a draft record (root lf
+  // `Draft: true`, `Bookmark: 'DraftRecord93'`). An InvokeAction on the lines repeater
+  // activates a control in the hosted form (InvokeActionInteraction.TryActivateControl), and
+  // AutoInsertPattern.HostedForm_ActiveControlChanged then inserts the draft header.
+  it('does not refresh a subpage of a draft record (that would insert it)', async () => {
+    const card = (bookmark: string) => [{
+      type: 'FormCreated', formId: 'R', isReload: false,
+      controlTree: {
+        t: 'lf', ServerId: 'R', PageType: 5, Bookmark: bookmark,
+        Children: [{ t: 'fhc', Children: [{
+          t: 'lf', ServerId: 'L', IsSubForm: true, Caption: 'Lines',
+          Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.', ColumnBinder: { Name: 'no' } }] }],
+        }] }],
+      },
+    }] as BCEvent[];
+    const sent = async (bookmark: string) => {
+      const repo = new PageContextRepository();
+      repo.create('pc', 'R');
+      const events = card(bookmark);
+      repo.applyToPage('pc', events);
+      const session = { invoke: vi.fn(async () => ok([])) };
+      await new ChildFormHydrationStrategy(session as never, repo, logger).hydrate('pc', events);
+      return session.invoke.mock.calls.map(c => (c as unknown as [{ type: string }])[0].type);
+    };
+    expect(await sent('DraftRecord93')).toEqual(['LoadForm']);
+    expect(await sent('1D_JAAAAACLAQAAAAJ7BjEAMAAxADAAMAA5')).toEqual(['LoadForm', 'InvokeAction']);
+  });
+
   it('keeps ListPart FactBoxes valid and routes each part\'s rows by refFormId', async () => {
     // Live cronus28 Bank Account Card 370 + fixture page 50992: an extension ListPart FactBox and
     // the Notes system part, both repeater-only; BC sends both parts' rows as formId=root server:c[0].
