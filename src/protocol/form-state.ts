@@ -95,7 +95,7 @@ export class FormProjection {
       if (!existing.some(r => r.bookmark === event.bookmark)) return form;
       next = existing.filter(r => r.bookmark !== event.bookmark);
     } else {
-      const row: RepeaterRow = { bookmark: event.bookmark, cells: event.cells ?? {} };
+      const row: RepeaterRow = { bookmark: event.bookmark, cells: rowCells(event.cells) };
       const idx = existing.findIndex(r => r.bookmark === event.bookmark);
       if (idx >= 0) {
         const copy = existing.slice();
@@ -162,6 +162,25 @@ export class FormProjection {
   }
 }
 
+/**
+ * A row's cells keyed by column binder name. The column a list page names in
+ * IndentationControls rides inside a `treenode` cell (`TreeNodeControlSerializer`,
+ * `{ type: 'treeNode', children: { <binder>: <cell> } }`; live cronus29 Chart of Accounts 16
+ * "Name"), so its cell is lifted out to its own key.
+ */
+export function rowCells(raw: unknown): Record<string, unknown> {
+  const cells: Record<string, unknown> = {};
+  for (const [key, cell] of Object.entries((raw ?? {}) as Record<string, unknown>)) {
+    const tree = cell as { type?: unknown; children?: unknown } | null;
+    if (tree && typeof tree === 'object' && tree.type === 'treeNode' && tree.children && typeof tree.children === 'object') {
+      Object.assign(cells, rowCells(tree.children));
+    } else {
+      cells[key] = cell;
+    }
+  }
+  return cells;
+}
+
 /** The rows of a DataLoaded event's `rows` (DataRowInserted / DataRowUpdated changes). */
 export function extractRows(rawRows: unknown[]): RepeaterRow[] {
   const rows: RepeaterRow[] = [];
@@ -177,7 +196,7 @@ export function extractRows(rawRows: unknown[]): RepeaterRow[] {
       const payload = rowData[1] as Record<string, unknown>;
       rows.push({
         bookmark: (payload['bookmark'] ?? payload['Bookmark'] ?? '') as string,
-        cells: (payload['cells'] ?? payload['Cells'] ?? {}) as Record<string, unknown>,
+        cells: rowCells(payload['cells'] ?? payload['Cells']),
       });
     }
   }
