@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `bc_execute_action` "New" on a list whose card has a lines subpage (Sales Orders) no longer
+  inserts the record before anything is written (#64). Loading the subpage's rows activated
+  it, and BC inserts a draft header when its subpage is activated, taking a number from the
+  series and leaving an empty document behind. A draft record's subpage is no longer
+  refreshed; BC inserts the record on the first field written, as in the browser, so a
+  chosen "No." is no longer a rename.
+- A filter on a column that already has one (from an earlier call, or inherited from the
+  page that opened it) no longer fails with "the filter was not applied" (#65). BC replaces
+  the value on the column's existing filter line, and the result's `filters` now list the
+  new value instead of the old one.
+- The column a list page indents (`IndentationControls`, e.g. Name on Chart of Accounts and
+  Dimension Values) reads its value instead of null on every row (#66). BC sends that cell
+  inside a tree-node cell.
+
 ## [3.0.1] - 2026-12-02
 
 ### Fixed
