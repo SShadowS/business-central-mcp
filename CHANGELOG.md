@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-12-06
+
 ### Fixed
 
 - BC Online: a second sign-in attempt in the same login window no longer fails with "no $Config
