@@ -136,6 +136,28 @@ describe('EstsLoginClient', () => {
     expect(jar.hasPortalAuth()).toBe(true);
   });
 
+  // #67: a retry in the same LoginWindow reuses the jar, which already holds an
+  // ESTS session from the failed attempt, so authorize answers the form_post to
+  // /remote-sign-in instead of the login page. No password is sent.
+  it('completes sign-in when authorize answers the form_post (existing ESTS session)', async () => {
+    const fetchFn = scriptedFetch([
+      { urlMatch: PORTAL, status: 302, location: AUTHORIZE },
+      { urlMatch: AUTHORIZE, status: 200, body: formPostHtml() },
+      {
+        urlMatch: 'remote-sign-in',
+        method: 'POST',
+        status: 302,
+        location: PORTAL,
+        setCookie: [`${TENANT}.auth=ok; Path=/; Secure`],
+      },
+      { urlMatch: PORTAL, status: 200, body: 'ok' },
+    ]);
+    const { ests, jar } = client(fetchFn);
+    const result = await ests.login({ username: 'u@t.com', password: PASSWORD, portalUrl: PORTAL });
+    expect(isOk(result)).toBe(true);
+    expect(jar.hasPortalAuth()).toBe(true);
+  });
+
   it('MFA number matching: BeginAuth entropy then EndAuth success', async () => {
     const steps: Step[] = [
       { urlMatch: PORTAL, status: 302, location: AUTHORIZE },

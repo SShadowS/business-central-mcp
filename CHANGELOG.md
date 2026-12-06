@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- BC Online: a second sign-in attempt in the same login window no longer fails with "no $Config
+  on Entra login page" (#67, reported with the cause by mplanzer). An attempt that got past the
+  password left an Entra session in the window's cookies, so Entra skipped the login page and
+  answered with the form that posts to `/remote-sign-in`. That form is now posted straight away.
+
 ## [3.0.2] - 2026-12-03
 
 ### Fixed

@@ -108,6 +108,33 @@ export class EstsLoginClient {
   ): Promise<void> {
     let page = await this.request(portalUrl);
     page = await this.followRedirects(page);
+    // An ESTS session already in the jar (a LoginWindow retry after an attempt that got
+    // past the password, #67): authorize answers the form_post to /remote-sign-in, not
+    // the login page. Skip the password flow; the finish below posts it.
+    const sso = extractForm(page.html);
+    if (!sso || !isRemoteSignIn(sso)) page = await this.signInWithPassword(page, username, password, waitForOtp);
+
+    const signed = extractForm(page.html);
+    if (signed && isRemoteSignIn(signed)) {
+      this.onStatus({ phase: 'finishing', message: 'Opening Business Central…' });
+      page = await this.finishOidc(page);
+    }
+
+    const leftover = pageInfo(page.html);
+    if (leftover.err) {
+      throw new Error(leftover.err);
+    }
+    if (page.url.includes('login.microsoftonline.com') && parseConfig(page.html) && !extractForm(page.html)?.fields['code']) {
+      throw new Error(`still on Entra (${leftover.pgid || 'unknown page'})`);
+    }
+  }
+
+  private async signInWithPassword(
+    page: Page,
+    username: string,
+    password: string,
+    waitForOtp?: () => Promise<string>,
+  ): Promise<Page> {
     if (!page.url.includes('login.microsoftonline.com') && !parseConfig(page.html)) {
       throw new Error('portal did not redirect to Entra authorize');
     }
@@ -166,21 +193,7 @@ export class EstsLoginClient {
       }).toString(),
     });
     page = await this.followRedirects(page);
-    page = await this.drainInterrupts(page, username, waitForOtp);
-
-    const signed = extractForm(page.html);
-    if (signed && isRemoteSignIn(signed)) {
-      this.onStatus({ phase: 'finishing', message: 'Opening Business Central…' });
-      page = await this.finishOidc(page);
-    }
-
-    const leftover = pageInfo(page.html);
-    if (leftover.err) {
-      throw new Error(leftover.err);
-    }
-    if (page.url.includes('login.microsoftonline.com') && parseConfig(page.html) && !extractForm(page.html)?.fields['code']) {
-      throw new Error(`still on Entra (${leftover.pgid || 'unknown page'})`);
-    }
+    return this.drainInterrupts(page, username, waitForOtp);
   }
 
   private async drainInterrupts(
