@@ -7,7 +7,7 @@ import type { FormNode } from './form-node.js';
 import type { NodeProperties } from './form-node.js';
 import { buildFormTree } from './form-tree-builder.js';
 import { applyPropertyChange } from './form-tree-mutator.js';
-import { repeaters as treeRepeaters } from './form-views.js';
+import { repeaters as treeRepeaters, addIns as treeAddIns } from './form-views.js';
 
 export interface FormState {
   readonly formId: string;
@@ -18,7 +18,20 @@ export interface FormState {
   /** Repeater rows keyed by repeater controlPath. */
   readonly rows: ReadonlyMap<string, readonly RepeaterRow[]>;
   readonly containerType?: ControlContainerType;
+  /**
+   * What AL sent each control add-in (`MethodInvoked`), keyed by add-in controlPath, oldest first,
+   * the last `MAX_ADDIN_CALLS`. Never cleared on `ControlAddInRefresh`: BC re-sends that on every
+   * form refresh, and the AL that filled the add-in usually does not run again.
+   */
+  readonly addInCalls?: ReadonlyMap<string, readonly AddInCall[]>;
 }
+
+export interface AddInCall {
+  readonly method: string;
+  readonly args: readonly unknown[];
+}
+
+export const MAX_ADDIN_CALLS = 20;
 
 export class FormProjection {
   /** Creates an empty FormState for the given formId. */
@@ -43,6 +56,14 @@ export class FormProjection {
         return this.applyPropertyChanged(form, event);
       case 'BookmarkChanged':
         return this.applyBookmarkChanged(form, event);
+      case 'AddInCalled': {
+        // No-op unless the add-in is this form's, so the repo can try the part that owns it.
+        if (!treeAddIns(form.root).some(a => a.controlPath === event.controlPath)) return form;
+        const calls = [...(form.addInCalls?.get(event.controlPath) ?? []), { method: event.method, args: event.args }];
+        const addInCalls = new Map(form.addInCalls);
+        addInCalls.set(event.controlPath, calls.slice(-MAX_ADDIN_CALLS));
+        return { ...form, addInCalls };
+      }
       default:
         return form;
     }

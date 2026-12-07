@@ -3,7 +3,7 @@ import { resolveChangeType, SESSION_EVENTS } from './wire-types.js';
 import type {
   BCEvent, FormCreatedEvent, DialogOpenedEvent, MessageToShowEvent,
   DataLoadedEvent, RowDeltaEvent, PropertyChangedEvent, BookmarkChangedEvent, ControlInsertedEvent, InvokeCompletedEvent,
-  SessionInfoEvent, FileDownloadReadyEvent,
+  SessionInfoEvent, FileDownloadReadyEvent, AddInCalledEvent,
 } from './types.js';
 
 const MESSAGE_TYPES: readonly MessageToShowEvent['messageType'][] =
@@ -51,6 +51,12 @@ function inlineRows(formId: string, tree: Record<string, unknown>): DataLoadedEv
   };
   visit(tree, 'server:');
   return out;
+}
+
+/** An add-in argument's `Value` is JSON text; anything that does not parse is kept as is. */
+function parseJsonText(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return value; }
 }
 
 export class EventDecoder {
@@ -155,6 +161,12 @@ export class EventDecoder {
           }
           break;
         }
+        case 'MethodInvoked':
+          if (typeof c.MethodName === 'string') {
+            const args = Array.isArray(c.Arguments) ? c.Arguments.map(a => parseJsonText((a as { Value?: unknown })?.Value)) : [];
+            events.push({ type: 'AddInCalled', formId, controlPath, method: c.MethodName, args, ...refFormId } satisfies AddInCalledEvent);
+          }
+          break;
       }
     }
     return events;

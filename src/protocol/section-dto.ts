@@ -15,6 +15,7 @@ import {
   actions as treeActions,
   groupVisibility as treeGroupVisibility,
   cues as treeCues,
+  addIns as treeAddIns,
   tabs as treeTabs,
   plainCaption,
   fieldName,
@@ -90,6 +91,31 @@ export interface SectionCue {
  * type — cells keyed by `columnBinderName` (e.g. "1165569367_c2"), not by
  * caption.
  */
+/**
+ * A control add-in (JavaScript the browser renders) and what AL sent it. The calls are the whole
+ * server-to-add-in channel, not the add-in's state: edits live in the JS until an event carries
+ * them back, and some add-ins fetch their content elsewhere.
+ */
+export interface SectionAddIn {
+  /** The AL control name (DesignName), else its caption. */
+  readonly name: string;
+  /** The add-in's AL name. */
+  readonly addIn: string;
+  /** AL's procedure calls, oldest first; long strings cut at MAX_ADDIN_ARG_CHARS. */
+  readonly calls: ReadonlyArray<{ readonly method: string; readonly args: readonly unknown[] }>;
+}
+
+export const MAX_ADDIN_ARG_CHARS = 20_000;
+
+function cutLongStrings(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.length > MAX_ADDIN_ARG_CHARS ? `${value.slice(0, MAX_ADDIN_ARG_CHARS)}…[${value.length - MAX_ADDIN_ARG_CHARS} more chars]` : value;
+  }
+  if (Array.isArray(value)) return value.map(cutLongStrings);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cutLongStrings(v)]));
+  return value;
+}
+
 export interface SectionRow {
   readonly bookmark: string;
   /** Caption -> BC's display string, or null when empty. */
@@ -123,6 +149,8 @@ export interface Section {
   readonly actions?: readonly SectionAction[];
   /** Populated when the section's form contains cuegroup tiles. */
   readonly cues?: readonly SectionCue[];
+  /** The section's control add-ins. */
+  readonly addIns?: readonly SectionAddIn[];
 }
 
 /** Readable field types for the wire control aliases (decompiled Client*Control TypeAlias attributes). */
@@ -195,6 +223,7 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     newRowBookmark?: string;
     actions?: SectionAction[];
     cues?: SectionCue[];
+    addIns?: SectionAddIn[];
   } = {
     sectionId: section.sectionId,
     kind: section.kind,
@@ -264,6 +293,15 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
       ...(c.groupCaption && !/^Control\d+$/.test(c.groupCaption) ? { groupCaption: c.groupCaption } : {}),
       ...(c.synopsis ? { synopsis: c.synopsis } : {}),
       hasAction: c.hasAction,
+    }));
+  }
+
+  const addInList = treeAddIns(root);
+  if (addInList.length > 0) {
+    out.addIns = addInList.map(a => ({
+      name: a.properties.designName || a.properties.caption || a.addInName,
+      addIn: a.addInName,
+      calls: (form.addInCalls?.get(a.controlPath) ?? []).map(c => ({ method: c.method, args: c.args.map(cutLongStrings) })),
     }));
   }
 

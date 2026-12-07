@@ -10,6 +10,7 @@ export type BCEvent =
   | PropertyChangedEvent
   | BookmarkChangedEvent
   | ControlInsertedEvent
+  | AddInCalledEvent
   | InvokeCompletedEvent
   | SessionInfoEvent
   | FileDownloadReadyEvent;
@@ -176,6 +177,22 @@ export interface ControlInsertedEvent {
   /** Child index of the new control, so its path is `${controlPath}/c[${index}]`. */
   readonly index: number;
   readonly control: Record<string, unknown>;
+  /** `ControlReference.formId` (see PropertyChangedEvent.refFormId). */
+  readonly refFormId?: string;
+}
+
+/**
+ * AL called a control add-in procedure (`CurrPage.<control>.<Method>(args)`): wire `MethodInvoked`
+ * with `Arguments: [{TypeName, Value: <JSON text>}]` (decompiled `ObservingAutomationHandler.
+ * InvokeAutomationMethodCore`; live Continia CDO editor, BC 29). `args` are the parsed values,
+ * a raw string when a Value is not JSON.
+ */
+export interface AddInCalledEvent {
+  readonly type: 'AddInCalled';
+  readonly formId: string;
+  readonly controlPath: string;
+  readonly method: string;
+  readonly args: readonly unknown[];
   /** `ControlReference.formId` (see PropertyChangedEvent.refFormId). */
   readonly refFormId?: string;
 }

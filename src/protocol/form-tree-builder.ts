@@ -93,6 +93,9 @@ function buildNode(obj: Record<string, unknown>, controlPath: string, insideRepe
   if (t === 'filc') return buildFilter(obj, controlPath);
   if (t === 'stackgc') return buildStackGroup(obj, controlPath, insideRepeater);
   if (t === 'stackc') return buildCueField(obj, controlPath);
+  if (t === 'ssc' && typeof obj.ControlAddIn === 'string') {
+    return { type: 'addin', controlPath, properties: readProperties(obj), addInName: obj.ControlAddIn.split(';')[0]! };
+  }
   if (FIELD_TYPES.has(t as FieldType)) return buildField(obj, t as FieldType, controlPath);
   return makeUnknown(controlPath, t, readProperties(obj), buildChildren(obj.Children, controlPath, insideRepeater));
 }

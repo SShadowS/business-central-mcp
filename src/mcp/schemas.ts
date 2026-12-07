@@ -301,6 +301,11 @@ const Section = z.strictObject({
   sort: z.object({ column: z.string(), direction: z.enum(['asc', 'desc']) }).nullable().optional(),
   actions: z.array(SectionAction).optional(),
   cues: z.array(SectionCue).optional(),
+  addIns: z.array(z.strictObject({
+    name: z.string(),
+    addIn: z.string(),
+    calls: z.array(z.strictObject({ method: z.string(), args: z.array(z.unknown()) })),
+  })).optional(),
 });
 const FieldMessage = z.strictObject({
   field: z.string().optional(),

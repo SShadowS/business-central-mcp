@@ -172,6 +172,16 @@ export interface CueFieldNode extends NodeBase<'stackc'> {
 }
 
 /**
+ * A control add-in (AL `usercontrol`): wire `ssc` with `ControlAddIn` (`<name>;PublicKeyToken=…`)
+ * and `ControlAddInManifest`. Its content is JavaScript in the browser; what AL sends it arrives as
+ * `MethodInvoked` changes (`FormState.addInCalls`). Live: Continia `CDOa46Editor`, `BusinessChart`.
+ */
+export interface AddInNode extends NodeBase<'addin'> {
+  /** The add-in's AL name, `ControlAddIn` before the `;`. */
+  readonly addInName: string;
+}
+
+/**
  * Catch-all for protocol nodes the parser does not specifically model. The
  * `__unknown` brand keeps the discriminated union disjoint from the named
  * node types, so `switch (node.type)` statements get exhaustive narrowing
@@ -194,6 +204,7 @@ export type FormNode =
   | FilterNode
   | StackGroupNode
   | CueFieldNode
+  | AddInNode
   | UnknownNode;
 
 export const FIELD_TYPES: ReadonlySet<FieldType> = new Set<FieldType>([
@@ -234,6 +245,10 @@ export function isStackGroupNode(node: FormNode): node is StackGroupNode {
 
 export function isCueFieldNode(node: FormNode): node is CueFieldNode {
   return node.type === 'stackc';
+}
+
+export function isAddInNode(node: FormNode): node is AddInNode {
+  return node.type === 'addin';
 }
 
 /**

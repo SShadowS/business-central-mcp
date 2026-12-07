@@ -5,8 +5,8 @@
 
 import {
   isFieldNode, isActionNode, isRepeaterNode, isGroupNode, isLogicalFormNode,
-  isStackGroupNode, isCueFieldNode,
-  type ActionNode, type FieldNode, type FormNode, type RepeaterNode,
+  isStackGroupNode, isCueFieldNode, isAddInNode,
+  type ActionNode, type AddInNode, type FieldNode, type FormNode, type RepeaterNode,
 } from './form-node.js';
 import { walkTree } from './form-tree-walk.js';
 
@@ -197,5 +197,17 @@ export function cues(root: FormNode): readonly CueView[] {
 
   visit(root, null);
   cuesCache.set(root, result);
+  return result;
+}
+
+const addInsCache = new WeakMap<FormNode, AddInNode[]>();
+
+/** The form's control add-ins (AL `usercontrol`s), in tree order. */
+export function addIns(root: FormNode): readonly AddInNode[] {
+  const cached = addInsCache.get(root);
+  if (cached) return cached;
+  const result: AddInNode[] = [];
+  for (const n of walkTree(root)) if (isAddInNode(n)) result.push(n);
+  addInsCache.set(root, result);
   return result;
 }

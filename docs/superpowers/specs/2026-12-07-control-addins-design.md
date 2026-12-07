@@ -62,24 +62,24 @@ pixels are ever needed, a real web-client screenshot is the honest route, and is
 
 ### 1. Add-in node and section output (read-only)
 
-- `form-tree-builder.ts`: an `ssc` with `ControlAddIn` becomes an `AddInNode`
-  (`kind: 'addin'`, `controlPath`, `designName`, `caption?`, `addInName` = text before `;`,
-  `manifest` kept for step 2). It is checked before the spacer rule.
+Built 2026-12-07 (`tests/unit/control-addin.test.ts`):
+
+- `form-tree-builder.ts`: an `ssc` with `ControlAddIn` becomes an `AddInNode` (`type: 'addin'`,
+  `addInName` = text before `;`), checked before the field and spacer rules. The manifest is not
+  kept yet; step 2 adds it.
 - `form-views.ts`: memoised `addIns(root)` view.
-- Decoder: `MethodInvoked` -> `AddInMethodInvokedEvent { formId, refFormId?, controlPath,
-  method, args: unknown[] }` (each `Value` `JSON.parse`d, falling back to the raw string).
-  `EventRaisedChange` -> `AddInEventRaisedEvent { …, eventName }`, used only to note
-  `ControlAddInRefresh`.
-- `FormState.addInCalls: Map<controlPath, AddInCall[]>`, routed like other control changes
-  (refFormId for hosted parts). A `ControlAddInRefresh` does not clear it: BC re-sends it on every
-  form refresh (`ControlAddInRefresher.TryRefresh`), and the AL that fills the add-in usually does
-  not re-run without the ready event, so clearing would lose the only data. Keep the last 20 calls
-  per control.
-- Section DTO: `addIns: [{ name, controlPath, addIn, ready: boolean, calls: [{ method, args }],
-  events?: [...] }]` on header/lines/factbox sections, with `ready` true once any call arrived.
-  Arguments are truncated per string at `BC_MAX_ADDIN_ARG_CHARS` (default 20000) with a
-  `truncated` marker; full values are never written to the operation ledger (the target descriptor
-  and `settle` strip `addIns[].calls`).
+- Decoder: `MethodInvoked` -> `AddInCalledEvent { formId, refFormId?, controlPath, method,
+  args }` (each `Value` `JSON.parse`d, else the raw string). `EventRaisedChange` stays undecoded:
+  nothing reads `ControlAddInRefresh`.
+- `FormState.addInCalls: Map<controlPath, AddInCall[]>`, the last 20 per add-in. A hosted part's
+  call routes by refFormId like its PropertyChanged. A `ControlAddInRefresh` does not clear it: BC
+  re-sends it on every form refresh (`ControlAddInRefresher.TryRefresh`), and the AL that fills the
+  add-in usually does not re-run without the ready event, so clearing would lose the only data.
+- Section DTO: `addIns: [{ name, addIn, calls: [{ method, args }] }]` on any section, `name` the
+  DesignName. Empty `calls` means AL sent nothing yet (no separate `ready` flag). Strings longer
+  than 20000 chars (`MAX_ADDIN_ARG_CHARS`, a constant until someone needs it tunable) are cut with
+  a `…[N more chars]` suffix. The operation ledger never sees them: the target descriptor and the
+  `bc_get_operation` read-back copy fields and rows only.
 - `section-dto.ts`: the `addInHost` filter stays for non-add-in captionless fields only.
 
 ### 2. Event discovery from the add-in's scripts (read-only)
