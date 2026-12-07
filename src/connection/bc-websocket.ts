@@ -4,6 +4,7 @@ import { ok, err, isErr, type Result } from '../core/result.js';
 import { ConnectionError, ProtocolError, TimeoutError } from '../core/errors.js';
 import { composeWithTimeout } from '../core/abort.js';
 import { decompressIfNeeded } from '../protocol/decompression.js';
+import { traceFrame } from './frame-trace.js';
 import type { Logger } from '../core/logger.js';
 
 let wireSends = 0;
@@ -278,6 +279,7 @@ export class BCWebSocket {
 
   private routeMessage(parsed: unknown): void {
     if (!parsed || typeof parsed !== 'object') return;
+    traceFrame('in', parsed);
     const msg = parsed as Record<string, unknown>;
 
     // Forward to all message handlers (copy array to prevent mutation during iteration)
@@ -406,6 +408,7 @@ export class BCWebSocket {
 
     const id = uuid();
     const rpc = { jsonrpc: '2.0', id, method, params };
+    traceFrame('out', rpc);
     let payload = JSON.stringify(rpc);
     if (this.framing === 'signalr') {
       const invocationId = String(this.invocationSeq++);

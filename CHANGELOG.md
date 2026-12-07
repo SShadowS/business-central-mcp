@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BusinessChart (the Role Center charts) reads as a chart: its data call shows as
   `{ x, z?, measures: [{ name, type }], rows }` instead of 4.8 KB of chart JSON with resource
   strings and a repeated column dump.
+- `BC_TRACE_FRAMES=<file>` writes every frame sent to and received from BC as one JSON line
+  (responses decompressed, session keys and download session ids redacted). Record data stays
+  in, so read the file before you share it.
+
+### Fixed
+
+- A page part whose form BC replaces after the page opened (it sends the part's host a
+  remove + insert) now shows up as its section with the new form; before, the section stayed
+  on the old form, or was missing when the part had no form at open (#68).
 
 ## [3.0.3] - 2026-12-06
 
