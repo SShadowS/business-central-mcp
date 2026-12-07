@@ -22,6 +22,7 @@ import { createToolDefinition as openPageTool } from '../operations/open-page.to
 import { createToolDefinition as readDataTool } from '../operations/read-data.tool.js';
 import { createToolDefinition as writeDataTool } from '../operations/write-data.tool.js';
 import { createToolDefinition as executeActionTool } from '../operations/execute-action.tool.js';
+import { createToolDefinition as addInEventTool } from '../operations/addin-event.tool.js';
 import { createToolDefinition as closePageTool } from '../operations/close-page.tool.js';
 import { createToolDefinition as searchPagesTool } from '../operations/search-pages.tool.js';
 import { createToolDefinition as navigateTool } from '../operations/navigate.tool.js';
@@ -108,6 +109,7 @@ export function buildToolRegistry(ops: Operations): ToolDefinition[] {
     readDataTool(ops),
     writeDataTool(ops),
     executeActionTool(ops),
+    addInEventTool(ops),
     closePageTool(ops),
     searchPagesTool(ops),
     navigateTool(ops),

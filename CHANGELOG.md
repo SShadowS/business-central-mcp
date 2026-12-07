@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Control add-ins (AL `usercontrol`s such as charts, HTML editors and document viewers). Sections
+  list them in `addIns: [{ name, addIn, calls }]`, where `calls` is what AL has sent the add-in
+  (procedure name and parsed arguments, strings cut at 20000 chars). Before, an add-in was dropped
+  or showed as an empty field.
+- `bc_addin_event` raises an add-in event the way its script would (most add-ins wait for a ready
+  event before AL sends them anything) and returns the calls AL made in response. It is a gated
+  write tool and never replay-safe.
+
 ## [3.0.3] - 2026-12-06
 
 ### Fixed

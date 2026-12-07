@@ -64,6 +64,14 @@ export const ExecuteActionSchema = z.object({
   }
 });
 
+export const AddInEventSchema = z.object({
+  pageContextId: z.string().min(1).describe('Page context ID returned by bc_open_page.'),
+  section: z.string().optional().describe('Section that holds the add-in, as bc_open_page lists it (e.g. "factbox:Chart"). Omit for the page itself.'),
+  addIn: z.string().min(1).describe('The add-in to raise the event on: its name from the section\'s addIns[].name (case-insensitive), its addIns[].addIn, or its controlPath.'),
+  event: z.string().min(1).describe('The add-in event name as the AL controladdin declares it (e.g. "Ready", "ControlAddInReady"). Case matters.'),
+  args: z.array(z.unknown()).optional().describe('The event\'s arguments in order, as JSON values (strings, numbers, objects). Omit for an event without parameters.'),
+});
+
 export const ClosePageSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID returned by bc_open_page. Becomes invalid after closing.'),
 });
@@ -363,6 +371,10 @@ export const ExecuteActionOutputSchema = z.object({
   downloads: z.array(Download),
   externalUris: z.array(ExternalUri),
   replaySafe: z.boolean(),
+});
+
+export const AddInEventOutputSchema = ExecuteActionOutputSchema.extend({
+  calls: z.array(z.object({ method: z.string(), args: z.array(z.unknown()) })),
 });
 
 export const ClosePageOutputSchema = z.object({

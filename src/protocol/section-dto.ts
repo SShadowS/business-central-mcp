@@ -107,7 +107,7 @@ export interface SectionAddIn {
 
 export const MAX_ADDIN_ARG_CHARS = 20_000;
 
-function cutLongStrings(value: unknown): unknown {
+export function cutLongStrings(value: unknown): unknown {
   if (typeof value === 'string') {
     return value.length > MAX_ADDIN_ARG_CHARS ? `${value.slice(0, MAX_ADDIN_ARG_CHARS)}…[${value.length - MAX_ADDIN_ARG_CHARS} more chars]` : value;
   }

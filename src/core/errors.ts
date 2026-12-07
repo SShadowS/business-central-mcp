@@ -200,6 +200,13 @@ export class FieldNotFoundError extends ProtocolError {
   }
 }
 
+/** No control add-in in the section matches the name. */
+export class AddInNotFoundError extends ProtocolError {
+  constructor(message: string, public readonly availableAddIns: string[]) {
+    super(message, undefined, 'ADDIN_NOT_FOUND');
+  }
+}
+
 /** OpenForm answered NavPageBuildErrorException "The metadata object Page N was not found". */
 export class PageNotFoundError extends ProtocolError {
   constructor(public readonly pageId: string, detail?: string) {

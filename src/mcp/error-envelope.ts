@@ -25,6 +25,7 @@ import {
   TabNotFoundError,
   PageNotFoundError,
   FieldNotFoundError,
+  AddInNotFoundError,
 } from '../core/errors.js';
 
 /**
@@ -58,6 +59,7 @@ export const BC_EXTENSION_CODES = [
   'TAB_NOT_FOUND',
   'PAGE_NOT_FOUND',
   'FIELD_NOT_FOUND',
+  'ADDIN_NOT_FOUND',
 ] as const;
 
 interface Rule {
@@ -91,6 +93,7 @@ const RULES: Record<string, Rule> = {
   TAB_NOT_FOUND: { code: 'TAB_NOT_FOUND', category: 'validation', retryable: false },
   PAGE_NOT_FOUND: { code: 'PAGE_NOT_FOUND', category: 'validation', retryable: false },
   FIELD_NOT_FOUND: { code: 'FIELD_NOT_FOUND', category: 'validation', retryable: false },
+  ADDIN_NOT_FOUND: { code: 'ADDIN_NOT_FOUND', category: 'validation', retryable: false },
   MODAL_RECONCILE_ERROR: { code: 'MODAL_RECONCILE_ERROR', category: 'state', retryable: true },
   CARDPART_STUB: { code: 'CARDPART_STUB', category: 'state', retryable: false },
   STALE_CONTEXT: { code: 'STALE_CONTEXT', category: 'state', retryable: true },
@@ -179,6 +182,8 @@ function detailsFor(e: unknown): ErrorDetails {
   } else if (e instanceof FieldNotFoundError) {
     if (e.availableFields) d.availableFields = e.availableFields;
     if (e.availableColumns) d.availableColumns = e.availableColumns;
+  } else if (e instanceof AddInNotFoundError) {
+    d.availableAddIns = e.availableAddIns;
   } else if (e instanceof ConnectionError && e.status != null) {
     d.status = e.status;
   }

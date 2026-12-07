@@ -7,7 +7,8 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Download, DownloadService } from '../services/download-service.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import { visibleRows } from '../protocol/row-mapping.js';
-import type { PropertyChangedEvent } from '../protocol/types.js';
+import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
+import { cutLongStrings } from '../protocol/section-dto.js';
 import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility } from '../protocol/form-views.js';
@@ -59,6 +60,21 @@ export interface ExecuteActionOutput {
   externalUris: Array<{ uri: string; style: string }>;
   /** True only for Refresh, or when BC closed the form the action ran on (a re-run is rejected). */
   replaySafe: boolean;
+}
+
+export interface AddInEventInput {
+  pageContextId: string;
+  section?: string;
+  /** The add-in control's name (as `addIns[].name` lists it), the add-in's name, or its controlPath. */
+  addIn: string;
+  event: string;
+  /** The event's arguments, each sent as JSON text. */
+  args?: unknown[];
+}
+
+export interface AddInEventOutput extends ExecuteActionOutput {
+  /** What AL sent the add-in while handling the event, oldest first. */
+  calls: Array<{ method: string; args: unknown[] }>;
 }
 
 export class ExecuteActionOperation {
@@ -161,6 +177,25 @@ export class ExecuteActionOperation {
     const out = await this.buildOutput(input.pageContextId, result.value);
     const captured = await this.downloadService.capture(result.value.events);
     return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+  }
+
+  /**
+   * bc_addin_event: raise a control add-in event. Output is bc_execute_action's plus `calls`, what
+   * AL sent the add-in in response. Never replay-safe: the event runs arbitrary AL and nothing in
+   * BC's answer proves a re-run cannot apply twice.
+   */
+  async raiseAddInEvent(input: AddInEventInput): Promise<Result<AddInEventOutput, BCError>> {
+    const result = await this.actionService.raiseAddInEvent(input.pageContextId, input.section, input.addIn, input.event, input.args ?? []);
+    if (!isOk(result)) return result;
+    const bizErr = classifyBusinessError(result.value.events, this.repo);
+    if (bizErr !== null) return err(bizErr);
+    const out = await this.buildOutput(input.pageContextId, result.value);
+    const captured = await this.downloadService.capture(result.value.events);
+    const calls = result.value.events
+      .filter((e): e is AddInCalledEvent => e.type === 'AddInCalled' && e.controlPath === result.value.addInPath
+        && (e.refFormId ?? e.formId) === result.value.formId)
+      .map(e => ({ method: e.method, args: e.args.map(cutLongStrings) }));
+    return ok({ ...out, replaySafe: false, calls, downloads: captured.downloads, externalUris: captured.externalUris });
   }
 
   /**

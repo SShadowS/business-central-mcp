@@ -97,6 +97,14 @@ Built 2026-12-07 (`tests/unit/control-addin.test.ts`):
 
 ### 3. `bc_addin_event` (write, gated)
 
+Built 2026-12-07 (`ActionService.raiseAddInEvent`, `ExecuteActionOperation.raiseAddInEvent`,
+`src/operations/addin-event.tool.ts`), verified live on Cronus29 against fixture page 50996
+("MCP Echo AddIn", `tests/integration/addin-event.test.ts`): Ready brings back `Init({greeting,
+n})`, Echo returns `Show` with the value sent, Fail's AL error comes back as an error, an unknown
+add-in is `ADDIN_NOT_FOUND` with `availableAddIns`. The wire add-in name replaces spaces with
+underscores (`MCP_Echo_AddIn`). The output's `calls` are cut like the section's and do land in the
+operation ledger with the rest of the output.
+
 - Input: `pageContextId`, `section?`, `addIn` (design name, add-in name or controlPath), `event`,
   `args?: unknown[]` (each sent as JSON text), `operationId?`.
 - Sends one `InvokeExtensibilityMethod`; returns the calls it produced (`calls`), changed fields,
@@ -128,8 +136,9 @@ track app versions we do not control, and an agent can read the parsed JSON itse
 
 ## Open questions
 
-- Do calls made in `OnOpenPage` arrive in the OpenForm response? (Probably, `MethodInvoked` is
-  queued per form until changes are collected; no example seen yet.)
+- ~~Do calls made in `OnOpenPage` arrive in the OpenForm response?~~ There are none: BC 29 refuses
+  them with "The control add-in on control Echo on page MCP AddIn Host has not been instantiated."
+  (live Cronus29, an error dialog on open). AL can call an add-in only after its JS is up.
 - Extension objects (`DN.ExtensionObjectChangeHandler`: Tour, Camera, PageNotifier) are a separate
   channel; out of scope, ignored as today.
 - #68: if TapBoard is an add-in, this design exposes its data once the caller raises its ready

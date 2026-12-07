@@ -7,6 +7,7 @@ import {
   SectionNotFoundError,
   ActionNotFoundError,
   ActionDisabledError,
+  AddInNotFoundError,
 } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
@@ -17,7 +18,7 @@ import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
 import type { RepeaterNode } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { actions as treeActions, groupVisibility as treeGroupVisibility, cues as treeCues, plainCaption } from '../protocol/form-views.js';
+import { actions as treeActions, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
@@ -335,6 +336,51 @@ export class ActionService {
       }
     }
 
+    return this.finishInvoke(pageContextId, form, events, systemAction, openedPagePrefix, controlPath);
+  }
+
+  /**
+   * Raise a control add-in event (the add-in JS's `InvokeExtensibilityMethod`), running the AL
+   * trigger for it. `addIn` is the control's name, the add-in's name or its controlPath. Each arg
+   * goes as JSON text (live BC 29: Continia CDO editor, fixture page 50996).
+   */
+  async raiseAddInEvent(
+    pageContextId: string,
+    sectionId: string | undefined,
+    addIn: string,
+    event: string,
+    args: readonly unknown[],
+  ): Promise<Result<ActionResult & { addInPath: string }, ProtocolError>> {
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    const resolved = resolveSection(ctx, sectionId, 'header');
+    if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
+    const { form } = resolved;
+    const all = treeAddIns(form.root);
+    const want = addIn.toLowerCase();
+    const node = all.find(a => [a.properties.designName, a.addInName, a.controlPath].some(n => n?.toLowerCase() === want));
+    if (!node) {
+      return err(new AddInNotFoundError(`Add-in not found: ${addIn}`, all.map(a => a.properties.designName || a.addInName)));
+    }
+    const result = await this.session.invoke(
+      { type: 'InvokeExtensibilityMethod', formId: form.formId, controlPath: node.controlPath, methodName: event, args },
+      (e: BCEvent) => e.type === 'InvokeCompleted',
+    );
+    if (isErr(result)) return result;
+    this.repo.applyToPage(pageContextId, result.value);
+    const done = await this.finishInvoke(pageContextId, form, result.value, 0, 'addin', node.controlPath);
+    return isErr(done) ? done : ok({ ...done.value, addInPath: node.controlPath });
+  }
+
+  /** After an invoke whose events are applied: register opened pages, find the dialog. */
+  private async finishInvoke(
+    pageContextId: string,
+    form: FormState,
+    events: BCEvent[],
+    systemAction: number,
+    openedPagePrefix: string,
+    controlPath: string,
+  ): Promise<Result<ActionResult, ProtocolError>> {
     // Register any newly-opened ownerless forms as their own page contexts.
     // Actions like "Dimensions" / "Ledger Entries" / "New" open a page as a
     // top-level FormCreated (no parentFormId). The event router deliberately
