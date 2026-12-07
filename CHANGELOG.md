@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_addin_event` raises an add-in event the way its script would (most add-ins wait for a ready
   event before AL sends them anything) and returns the calls AL made in response. It is a gated
   write tool and never replay-safe.
+- `bc_read_data { includeAddInEvents: true }` lists each add-in's events, found by reading the
+  add-in's own scripts from BC (same origin only, never a CDN), with `startup: true` on its ready
+  event (BusinessChart: `AddInReady`).
 
 ## [3.0.3] - 2026-12-06
 

@@ -103,6 +103,8 @@ export interface SectionAddIn {
   readonly addIn: string;
   /** AL's procedure calls, oldest first; long strings cut at MAX_ADDIN_ARG_CHARS. */
   readonly calls: ReadonlyArray<{ readonly method: string; readonly args: readonly unknown[] }>;
+  /** bc_read_data includeAddInEvents: the events its scripts raise (AddInScriptScanner). */
+  readonly events?: ReadonlyArray<{ readonly name: string; readonly startup?: true }>;
 }
 
 export const MAX_ADDIN_ARG_CHARS = 20_000;

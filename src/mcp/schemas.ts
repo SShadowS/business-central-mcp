@@ -35,6 +35,7 @@ export const ReadDataSchema = z.object({
     limit: z.number().int().min(1).describe('Maximum number of rows to return.'),
   }).optional().describe('Slice a subset of repeater rows. Returns rows[offset..offset+limit]; the section then says hasMore: true when rows exist past the range (read on with offset + limit).'),
   includeActions: z.boolean().optional().describe('Also return the section\'s actions. Off by default: bc_open_page already returned them; ask again only when they may have changed (e.g. after a write).'),
+  includeAddInEvents: z.boolean().optional().describe('Also list each control add-in\'s events (addIns[].events), found by reading the add-in\'s scripts; startup: true marks the event it raises when it starts (its ready event). A heuristic: an event raised indirectly is missed. For bc_addin_event.'),
 });
 
 export const WriteDataSchema = z.object({
@@ -313,6 +314,7 @@ const Section = z.strictObject({
     name: z.string(),
     addIn: z.string(),
     calls: z.array(z.strictObject({ method: z.string(), args: z.array(z.unknown()) })),
+    events: z.array(z.strictObject({ name: z.string(), startup: z.literal(true).optional() })).optional(),
   })).optional(),
 });
 const FieldMessage = z.strictObject({

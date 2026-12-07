@@ -42,7 +42,7 @@ skabelon" action).
 
 Not verified: Document Capture's viewer ("CDC Capture UI AddIn": `AddInReady`, `OnControlAddIn(index,
 data)`, procedure `SourceValueChanged(data)`), no environment with DC installed; BusinessChart's
-payload; how the manifest's `ScriptUrls` are served (path base, auth).
+payload.
 
 ## What the representation is, and is not
 
@@ -84,16 +84,28 @@ Built 2026-12-07 (`tests/unit/control-addin.test.ts`):
 
 ### 2. Event discovery from the add-in's scripts (read-only)
 
-- On first need (a `bc_read_data` with `includeAddInEvents`, or an `bc_addin_event` call without a
-  known event), fetch the manifest's `ScriptUrls` and `Script`/`RefreshScript` text with the
-  session's HTTP client, same-origin only, through the same guard as downloads
-  (`collectDownloads`/`BCHttpClient`, extended with the add-in resource path once verified live),
-  capped at 2 MB per add-in.
-- Scan for `InvokeExtensibilityMethod\(\s*['"]([^'"]+)['"]\s*,\s*\[([^\]]*)\]` -> event name plus
-  argument count (best effort), and for the event raised from `Script` (the startup script), marked
-  `startup: true`, since that is the usual ready event.
-- Cache per add-in name + script hash for the session. Output `events: [{ name, args?, startup? }]`
-  with `source: 'script-scan'`, so the caller knows it is a heuristic.
+Built 2026-12-07 (`src/services/addin-scripts.ts`, `tests/unit/addin-scripts.test.ts`, live in
+`tests/integration/addin-event.test.ts`).
+
+How BC serves the scripts (live Cronus29, `scripts/probe-addins.ts` with `PROBE_FETCH=1`):
+`ScriptUrls` are one-element arrays. Relative ones (`Resources/ExtractedResources/<hash>/…`) load
+from the web client base (`ConnectionFactory.httpBaseUrl`) over the session's HTTP client, 200
+`text/javascript`. Every manifest starts with the platform shim `js/ScriptControlAddIn.js`;
+BusinessChart also names Highcharts on `https://bc-cdn.dynamics.com`. `Script` is the startup
+script's text inline (the fixture's whole `echo.js`; Microsoft's `Initialize();`). `Version`
+changes with the add-in's app.
+
+- `bc_read_data { includeAddInEvents: true }` adds `events: [{ name, startup? }]` to each
+  `addIns` entry (`AddInScriptScanner`, built in both server entry points). The tool description
+  says it is a heuristic; there is no `source` field.
+- Fetch: same origin as `httpBaseUrl` only (no CDN, no third party), platform shim skipped,
+  `BCHttpClient.get` (no redirects), 2 MB per add-in in total, a failed file logged and skipped.
+  Cached per add-in name + manifest `Version`.
+- Scan: `InvokeExtensibilityMethod\(\s*(['"])([^'"]+)\1`, names in order of first appearance.
+  `startup: true` for events raised by `Script` or by the functions it calls, up to 3 calls deep
+  (live BusinessChart: `Initialize` -> `raiseAddInReady` -> `AddInReady`). No argument count:
+  the JS passes variables, the count would mislead.
+- Not done: scanning on an unknown event in `bc_addin_event`; the caller reads first.
 
 ### 3. `bc_addin_event` (write, gated)
 
@@ -131,7 +143,7 @@ track app versions we do not control, and an agent can read the parsed JSON itse
 3. `bc_addin_event`, integration-tested on a fixture add-in in the wizard-part app (a tiny
    `controladdin` whose ready event makes AL call a method with a known payload), so Cronus29
    covers it without Continia.
-4. Step 2 script scan, after verifying how `ScriptUrls` are served.
+4. Step 2 script scan (done 2026-12-07).
 5. BusinessChart adapter, after a live capture of its payload.
 
 ## Open questions

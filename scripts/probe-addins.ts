@@ -114,6 +114,33 @@ async function main(): Promise<void> {
     console.log('ADD-IN CONTROLS:\n  ' + (trees.join('\n  ') || '(none)'));
     console.log('ADD-IN CHANGES (open):\n  ' + addInChanges().join('\n  '));
 
+    // PROBE_FETCH=1: fetch each add-in manifest's script URLs over the session's HTTP client.
+    if (process.env.PROBE_FETCH) {
+      const http = conn.createHttpClient();
+      const manifests = new Map<string, Record<string, unknown>>();
+      const collect = (v: unknown): void => {
+        if (Array.isArray(v)) { v.forEach(collect); return; }
+        if (!v || typeof v !== 'object') return;
+        const o = v as Record<string, unknown>;
+        if (typeof o['ControlAddIn'] === 'string' && o['ControlAddInManifest']) manifests.set(o['ControlAddIn'], o['ControlAddInManifest'] as Record<string, unknown>);
+        Object.values(o).forEach(collect);
+      };
+      collect(raw);
+      console.log('httpBaseUrl', conn.httpBaseUrl);
+      for (const [name, m] of manifests) {
+        console.log(`MANIFEST ${name}: Script=${JSON.stringify(m['Script'])} keys=${Object.keys(m).join(',')}`);
+        for (const entry of (m['ScriptUrls'] as unknown[][] | undefined) ?? []) {
+          const url = String(entry[0]);
+          try {
+            const p = await http.get(url, { maxBytes: 2_000_000, timeoutMs: 20_000 });
+            const text = p.bytes.toString('utf8');
+            const raises = [...text.matchAll(/InvokeExtensibilityMethod\(\s*['"]([^'"]+)['"]/g)].map(x => x[1]);
+            console.log(`  ${url.slice(0, 110)} -> ${p.contentType} ${p.bytes.length}B raises=${JSON.stringify([...new Set(raises)])}`);
+          } catch (e) { console.log(`  ${url.slice(0, 110)} -> ERR ${(e as Error).message.slice(0, 160)}`); }
+        }
+      }
+    }
+
     // PROBE_RAISE="Event1;Event2=[args]": raise those add-in events, in order, on the last add-in found.
     const target = found.at(-1);
     // An entry may carry its arguments as a JSON array: Echo=["hi"]. Entries split on ';'.

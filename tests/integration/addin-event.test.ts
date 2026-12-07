@@ -6,7 +6,14 @@ import { PageService } from '../../src/services/page-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
-import { buildSection } from '../../src/protocol/section-dto.js';
+import { buildSection, buildAllSections } from '../../src/protocol/section-dto.js';
+import { loadConfig } from '../../src/core/config.js';
+import { BCHttpClient } from '../../src/connection/bc-http.js';
+import { DataService } from '../../src/services/data-service.js';
+import { FilterService } from '../../src/services/filter-service.js';
+import { SortService } from '../../src/services/sort-service.js';
+import { ReadDataOperation } from '../../src/operations/read-data.js';
+import { AddInScriptScanner } from '../../src/services/addin-scripts.js';
 import { isOk, isErr } from '../../src/core/result.js';
 import type { AddInNotFoundError } from '../../src/core/errors.js';
 import { stubDownloadService } from './helpers/download-service.js';
@@ -21,6 +28,7 @@ describe.sequential('bc_addin_event (fixture page 50996)', () => {
   let repo: PageContextRepository;
   let pages: PageService;
   let op: ExecuteActionOperation;
+  let readData: ReadDataOperation;
   let pcId: string | undefined;
 
   beforeAll(async () => {
@@ -29,6 +37,10 @@ describe.sequential('bc_addin_event (fixture page 50996)', () => {
     repo = new PageContextRepository();
     const logger = createNullLogger();
     pages = new PageService(session, repo, logger);
+    const cfg = loadConfig();
+    const http = new BCHttpClient(cfg.bc.baseUrl, () => lease.auth.getWebSocketHeaders(), logger);
+    readData = new ReadDataOperation(new DataService(session, repo, logger), new FilterService(session, repo, logger),
+      new SortService(session, repo, logger), repo, new AddInScriptScanner(http, cfg.bc.baseUrl, logger));
     op = new ExecuteActionOperation(new ActionService(session, repo, logger), repo, new NavigationService(session, repo, logger), stubDownloadService(logger), 100);
     const open = await pages.openPage('50996');
     if (isOk(open)) pcId = open.value.pageContextId;
@@ -66,6 +78,31 @@ describe.sequential('bc_addin_event (fixture page 50996)', () => {
     const r = await op.raiseAddInEvent({ pageContextId: pcId, addIn: 'Echo', event: 'Fail' });
     expect(isErr(r) && r.error.message).toContain('Add-in fixture error');
   }, 60000);
+
+  it('bc_read_data includeAddInEvents finds the ready event in the startup script', async () => {
+    if (!pcId) return;
+    const r = await readData.execute({ pageContextId: pcId, includeAddInEvents: true });
+    if (isErr(r)) throw new Error(r.error.message);
+    expect(r.value.section.addIns![0]!.events).toEqual([{ name: 'Ready', startup: true }]);
+  }, 60000);
+
+  it('bc_read_data includeAddInEvents reads BusinessChart\'s script from BC (Role Center 9022)', async () => {
+    const open = await pages.openPage('9022');
+    if (!isOk(open)) throw new Error(open.error.message);
+    try {
+      const ctx = repo.get(open.value.pageContextId)!;
+      const sectionId = buildAllSections(ctx).find(s => s.addIns?.some(a => a.addIn === 'BusinessChart'))?.sectionId;
+      expect(sectionId).toBeDefined();
+      const r = await readData.execute({ pageContextId: open.value.pageContextId, section: sectionId, includeAddInEvents: true });
+      if (isErr(r)) throw new Error(r.error.message);
+      const events = r.value.section.addIns!.find(a => a.addIn === 'BusinessChart')!.events;
+      // Live Cronus29: Initialize() in BusinessChartAddIn.js raises AddInReady.
+      expect(events).toContainEqual({ name: 'AddInReady', startup: true });
+      expect(events).toContainEqual({ name: 'DataPointClicked' });
+    } finally {
+      await pages.closePage(open.value.pageContextId, { discardChanges: true });
+    }
+  }, 120000);
 
   it('an unknown add-in names the ones the section has, sending nothing', async () => {
     if (!pcId) return;

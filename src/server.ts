@@ -34,6 +34,7 @@ import { RunReportOperation } from './operations/run-report.js';
 import { RunTestsOperation } from './operations/run-tests.js';
 import { WizardNavigateOperation } from './operations/wizard-navigate.js';
 import { DownloadService } from './services/download-service.js';
+import { AddInScriptScanner } from './services/addin-scripts.js';
 import { UploadService } from './services/upload-service.js';
 import { UploadFileOperation } from './operations/upload-file.js';
 import { LookupService } from './services/lookup-service.js';
@@ -144,7 +145,7 @@ async function main() {
 
     const operations: Operations = {
       openPage: new OpenPageOperation(pageService),
-      readData: new ReadDataOperation(dataService, filterService, sortService, pageContextRepo),
+      readData: new ReadDataOperation(dataService, filterService, sortService, pageContextRepo, new AddInScriptScanner(httpClient, connectionFactory.httpBaseUrl, logger)),
       writeData: new WriteDataOperation(dataService, pageContextRepo),
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),
       closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),

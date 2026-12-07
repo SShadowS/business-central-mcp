@@ -179,6 +179,12 @@ export interface CueFieldNode extends NodeBase<'stackc'> {
 export interface AddInNode extends NodeBase<'addin'> {
   /** The add-in's AL name, `ControlAddIn` before the `;`. */
   readonly addInName: string;
+  /**
+   * From `ControlAddInManifest`: `scriptUrls` (wire one-element arrays, flattened; relative ones are
+   * served from the web client base), `script` the startup script's text inline, `version` changes
+   * with the add-in's app. Live Cronus29 BusinessChart: script "Initialize();".
+   */
+  readonly manifest?: { readonly scriptUrls: readonly string[]; readonly script: string; readonly version: string };
 }
 
 /**

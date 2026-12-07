@@ -94,7 +94,12 @@ function buildNode(obj: Record<string, unknown>, controlPath: string, insideRepe
   if (t === 'stackgc') return buildStackGroup(obj, controlPath, insideRepeater);
   if (t === 'stackc') return buildCueField(obj, controlPath);
   if (t === 'ssc' && typeof obj.ControlAddIn === 'string') {
-    return { type: 'addin', controlPath, properties: readProperties(obj), addInName: obj.ControlAddIn.split(';')[0]! };
+    const m = obj.ControlAddInManifest as { ScriptUrls?: unknown; Script?: unknown; Version?: unknown } | undefined;
+    const scriptUrls = Array.isArray(m?.ScriptUrls) ? m.ScriptUrls.flat().filter((u): u is string => typeof u === 'string') : [];
+    return {
+      type: 'addin', controlPath, properties: readProperties(obj), addInName: obj.ControlAddIn.split(';')[0]!,
+      ...(m ? { manifest: { scriptUrls, script: typeof m.Script === 'string' ? m.Script : '', version: String(m.Version ?? '') } } : {}),
+    };
   }
   if (FIELD_TYPES.has(t as FieldType)) return buildField(obj, t as FieldType, controlPath);
   return makeUnknown(controlPath, t, readProperties(obj), buildChildren(obj.Children, controlPath, insideRepeater));

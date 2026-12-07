@@ -5,6 +5,9 @@ import type { FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { buildSection, type Section } from '../protocol/section-dto.js';
+import { resolveSection } from '../protocol/section-resolver.js';
+import { addIns as treeAddIns } from '../protocol/form-views.js';
+import type { AddInScriptScanner } from '../services/addin-scripts.js';
 
 export interface ReadDataInput {
   pageContextId: string;
@@ -17,6 +20,8 @@ export interface ReadDataInput {
   range?: { offset: number; limit: number };
   /** Include the section's actions (bc_open_page already returned them). */
   includeActions?: boolean;
+  /** List each add-in's events, scanned from its scripts. */
+  includeAddInEvents?: boolean;
 }
 
 export interface ReadDataOutput {
@@ -36,6 +41,7 @@ export class ReadDataOperation {
     private readonly filterService: FilterService,
     private readonly sortService: SortService,
     private readonly repo: PageContextRepository,
+    private readonly addInScripts?: AddInScriptScanner,
   ) {}
 
   async execute(input: ReadDataInput): Promise<Result<ReadDataOutput, ProtocolError>> {
@@ -158,6 +164,17 @@ export class ReadDataOperation {
         ...materialized,
         rows: materialized.rows.slice(input.range.offset, end),
         hasMore: materialized.rows.length > end,
+      };
+    }
+
+    if (input.includeAddInEvents && this.addInScripts && materialized.addIns) {
+      // addIns follow the section form's add-in nodes in tree order (buildSection).
+      const resolved = resolveSection(ctx, sectionId);
+      const nodes = 'error' in resolved ? [] : treeAddIns(resolved.form.root);
+      const scanner = this.addInScripts;
+      materialized = {
+        ...materialized,
+        addIns: await Promise.all(materialized.addIns.map(async (a, i) => (nodes[i] ? { ...a, events: await scanner.events(nodes[i]) } : a))),
       };
     }
 
