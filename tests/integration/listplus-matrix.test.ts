@@ -9,10 +9,11 @@ import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 
 // #68: a ListPlus page (fixture app tests/integration/fixtures/al/wizard-part 1.3.1+) whose content
 // ListPart is a temporary table the parent fills in OnAfterGetCurrRecord (3 rows `<No.>-<i>`).
-// 50994 shows the part from the start, 50998 hides it until a record loads. BC sends the part's lf
+// 50994 shows the part from the start, 50998 hides it until a record loads, 50997 (1.5.0.0) fills
+// it from OnAfterGetRecord via CurrPage.Matrix.Page.Load + Update(false), the reporter's shape. BC sends the part's lf
 // inside its fhc either way (FormHostControlSerializer), as IsSubForm + IsPart, so it is `lines`.
 // Skips when the fixture is missing.
-describe.sequential('ListPlus page with a temporary matrix ListPart (fixture pages 50994, 50998)', () => {
+describe.sequential('ListPlus page with a temporary matrix ListPart (fixture pages 50994, 50997, 50998)', () => {
   let lease: PooledLease;
   let session: BCSession;
   let repo: PageContextRepository;
@@ -31,7 +32,7 @@ describe.sequential('ListPlus page with a temporary matrix ListPart (fixture pag
     if (lease) await integrationPool.checkIn(lease, { poisoned: !session?.isAlive });
   });
 
-  for (const pageId of ['50994', '50998']) {
+  for (const pageId of ['50994', '50997', '50998']) {
     it(`page ${pageId} exposes the matrix as a lines section with the parent's rows`, async () => {
       const open = await pages.openPage(pageId);
       if (!isOk(open)) { console.error(`Skip: fixture page ${pageId} not installed`); return; }
