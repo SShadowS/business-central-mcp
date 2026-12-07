@@ -135,4 +135,44 @@ describe('ChildFormHydrationStrategy', () => {
     expect(ctx.sections.get('lines')).toMatchObject({ formId: 'P', caption: 'SetupBankAccountList' });
     expect(session.invoke).toHaveBeenCalledWith(expect.objectContaining({ type: 'LoadForm', formId: 'P', openForm: true }), expect.anything());
   });
+
+  // #68: BC reports a part whose form changes after the fhc was built as fhc ChildRemoved
+  // (old form) + ChildInserted (new lf), decompiled FormHostControlObserver.GetChangesCore.
+  const linesLf = (id: string) => ({
+    t: 'lf', ServerId: id, IsSubForm: true, Caption: 'Matrix',
+    Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'Name', ColumnBinder: { Name: 'name' } }] }],
+  });
+
+  it('registers and loads a part BC inserts into an empty fhc in the open response', async () => {
+    const openEvents = [
+      { type: 'FormCreated', formId: 'R', isReload: false, controlTree: { t: 'lf', ServerId: 'R', PageType: 3, Children: [{ t: 'fhc', Children: [] }] } },
+      { type: 'ControlInserted', formId: 'R', refFormId: 'R', controlPath: 'server:c[0]', index: 0, control: linesLf('M') },
+    ] as BCEvent[];
+    const repo = new PageContextRepository();
+    repo.create('pc', 'R');
+    repo.applyToPage('pc', openEvents);
+    const session = { invoke: vi.fn(async () => ok([])) };
+    await new ChildFormHydrationStrategy(session as never, repo, logger).hydrate('pc', openEvents);
+
+    expect(repo.get('pc')!.sections.get('lines')).toMatchObject({ formId: 'M', valid: true });
+    expect(session.invoke).toHaveBeenCalledWith(expect.objectContaining({ type: 'LoadForm', formId: 'M' }), expect.anything());
+  });
+
+  it('swaps the part form when BC removes and inserts the fhc child', () => {
+    const repo = new PageContextRepository();
+    repo.create('pc', 'R');
+    repo.applyToPage('pc', [
+      { type: 'FormCreated', formId: 'R', isReload: false, controlTree: { t: 'lf', ServerId: 'R', PageType: 3, Children: [{ t: 'fhc', Children: [linesLf('OLD')] }] } },
+    ] as BCEvent[]);
+    repo.registerDiscoveredChildForm('pc', { serverId: 'OLD', caption: 'Matrix', controlTree: linesLf('OLD'), isSubForm: true, isPart: false });
+
+    repo.applyToPage('pc', [
+      { type: 'ControlRemoved', formId: 'R', refFormId: 'R', controlPath: 'server:c[0]', index: 0 },
+      { type: 'ControlInserted', formId: 'R', refFormId: 'R', controlPath: 'server:c[0]', index: 0, control: linesLf('NEW') },
+    ] as BCEvent[]);
+
+    const ctx = repo.get('pc')!;
+    expect(ctx.forms.has('OLD')).toBe(false);
+    expect(ctx.sections.get('lines')).toMatchObject({ formId: 'NEW', valid: true });
+  });
 });

@@ -4,7 +4,6 @@ import type { BCSession } from '../../session/bc-session.js';
 import type { PageContextRepository } from '../../protocol/page-context-repo.js';
 import type { Logger } from '../../core/logger.js';
 import type { BCEvent, LoadFormInteraction, InvokeActionInteraction } from '../../protocol/types.js';
-import { buildFormTree } from '../../protocol/form-tree-builder.js';
 import { walkTree } from '../../protocol/form-tree-walk.js';
 import { isFormHostNode } from '../../protocol/form-node.js';
 import { fields as treeFields, cues as treeCues, repeaters as treeRepeaters } from '../../protocol/form-views.js';
@@ -55,10 +54,12 @@ export class ChildFormHydrationStrategy {
     // A modal-rooted page (NavigatePage wizard, request page) arrives as an ownerless
     // DialogOpened, not FormCreated; its parts are embedded the same way (live cronus28:
     // fixture page 50990, a ListPart on step 2 as fhc -> lf IsSubForm=true IsPart=true).
-    const rootEvent = openEvents.find(e => (e.type === 'FormCreated' || e.type === 'DialogOpened') && e.formId === ctx.rootFormId);
-    if ((rootEvent?.type === 'FormCreated' || rootEvent?.type === 'DialogOpened') && rootEvent.controlTree) {
+    // Walk the root tree as the open events left it: a part BC inserted into an fhc in
+    // the same response (ChildInserted, #68) is in the tree the repo built, not in the
+    // FormCreated control tree.
+    const rootTree = ctx.forms.get(ctx.rootFormId)?.root;
+    if (rootTree) {
       try {
-        const rootTree = buildFormTree(rootEvent.controlTree);
         for (const node of walkTree(rootTree)) {
           if (!isFormHostNode(node) || !node.hostedFormServerId) continue;
           this.repo.registerDiscoveredChildForm(pageContextId, {

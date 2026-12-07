@@ -13,7 +13,8 @@ import type { PageContext } from './page-context.js';
 import type { FormState } from './form-state.js';
 import { SectionResolver, type SectionDescriptor } from './section-resolver.js';
 import { buildFormTree } from './form-tree-builder.js';
-import { isLogicalFormNode, type FormNode } from './form-node.js';
+import { isLogicalFormNode, isFormHostNode, type FormNode, type FormHostNode } from './form-node.js';
+import { buildPathIndex, replaceNode } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters } from './form-views.js';
 import { PageContextStore } from './page-context-store.js';
 import { PageEventRouter } from './page-event-router.js';
@@ -113,6 +114,10 @@ export class PageContextRepository {
    * unmatched events. Callers use the return value to bump generation counters.
    */
   private applyEvent(event: BCEvent, targetPcId?: string): string | undefined {
+    if (event.type === 'ControlInserted' || event.type === 'ControlRemoved') {
+      const swapped = this.swapHostedPart(event);
+      if (swapped !== null) return swapped;
+    }
     const decision = this.router.route(event, this.store, targetPcId);
 
     switch (decision.kind) {
@@ -392,6 +397,55 @@ export class PageContextRepository {
     });
 
     this.store.indexFormId(event.formId, pcId);
+  }
+
+  /**
+   * A part whose form changes after its fhc was built (#68): BC sends ChildRemoved for
+   * the old hosted form and ChildInserted with the new `lf` on the fhc (decompiled
+   * `FormHostControlObserver.GetChangesCore`). Drops the old part, points the host's
+   * fhc node at the new form and registers it. Returns null when the event is not on
+   * a known fhc (a filter line insert, say), so normal routing handles it.
+   */
+  private swapHostedPart(event: BCEvent & { type: 'ControlInserted' | 'ControlRemoved' }): string | undefined | null {
+    const hostFormId = event.refFormId ?? event.formId;
+    const pcId = this.store.lookupPcId(hostFormId);
+    const host = pcId ? this.store.get(pcId)?.forms.get(hostFormId) : undefined;
+    const node = host ? buildPathIndex(host.root).get(event.controlPath) : undefined;
+    if (!pcId || !host || !node || !isFormHostNode(node)) return null;
+
+    const lf = event.type === 'ControlInserted' ? event.control : undefined;
+    const serverId = typeof lf?.ServerId === 'string' ? lf.ServerId : '';
+    if (serverId && serverId === node.hostedFormServerId) return undefined;
+    if (node.hostedFormServerId) {
+      // Drop the old part's sections outright so the new form takes over their ids
+      // (`lines`, not `lines#2`): callers keep addressing the part the same way.
+      const oldId = node.hostedFormServerId;
+      this.markFormClosed(pcId, oldId);
+      const p = this.store.get(pcId)!;
+      this.store.set(pcId, { ...p, sections: new Map([...p.sections].filter(([, s]) => s.formId !== oldId)) });
+    }
+
+    const caption = [lf?.Caption, node.properties.caption, node.properties.designName]
+      .map(v => (typeof v === 'string' ? v.trim() : '')).find(Boolean) ?? '';
+    const swapped: FormHostNode = {
+      ...node,
+      hostedFormServerId: serverId,
+      hostedFormCaption: caption,
+      hostedFormIsSubForm: lf?.IsSubForm === true,
+      hostedFormIsPart: lf?.IsPart === true,
+      hostedFormControlTree: lf,
+    };
+    const page = this.store.get(pcId)!;
+    const forms = new Map(page.forms);
+    forms.set(hostFormId, { ...host, root: replaceNode(host.root, event.controlPath, swapped) });
+    this.store.set(pcId, { ...page, forms });
+
+    if (serverId) {
+      this.registerDiscoveredChildForm(pcId, {
+        serverId, caption, controlTree: lf, isSubForm: swapped.hostedFormIsSubForm, isPart: swapped.hostedFormIsPart,
+      });
+    }
+    return pcId;
   }
 
   /** Register a child form discovered from fhc/lf nodes in the control tree. */

@@ -40,6 +40,14 @@ describe('EventDecoder', () => {
     expect(events).toEqual([{ type: 'ControlInserted', formId: '3F6', controlPath: 'server:c[2]', index: 2, control: line, refFormId: '3F6' }]);
   });
 
+  it('decodes ChildRemoved into ControlRemoved (decompiled LogicalChangeSetSerializer shape)', () => {
+    const events = decoder.decode([{
+      handlerType: HANDLER_TYPES.LogicalClientChange,
+      parameters: ['3F6', [{ t: 'ChildRemoved', ControlReference: { controlPath: 'server:c[1]', formId: '3F6' }, PropertyName: 'Children', Index: 0 }]],
+    }]);
+    expect(events).toEqual([{ type: 'ControlRemoved', formId: '3F6', controlPath: 'server:c[1]', index: 0, refFormId: '3F6' }]);
+  });
+
   it('decodes a top-level DataRowInserted into a RowDelta insert', () => {
     const handlers = [{
       handlerType: HANDLER_TYPES.LogicalClientChange,

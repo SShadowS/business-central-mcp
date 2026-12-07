@@ -44,6 +44,18 @@ export function applyPropertyChange(
   return root;  // path not in this subtree
 }
 
+/** Returns a new tree with the node at `controlPath` (children only, not repeater
+ * columns) replaced by `node`; unchanged root if the path is not found. */
+export function replaceNode(root: FormNode, controlPath: string, node: FormNode): FormNode {
+  if (root.controlPath === controlPath) return node;
+  const kids = childrenOf(root);
+  for (let i = 0; i < kids.length; i++) {
+    const updated = replaceNode(kids[i]!, controlPath, node);
+    if (updated !== kids[i]) return replaceChild(root, i, updated);
+  }
+  return root;
+}
+
 function mergeProps(node: FormNode, changes: NodeProperties): FormNode {
   return { ...node, properties: { ...node.properties, ...changes } } as FormNode;
 }

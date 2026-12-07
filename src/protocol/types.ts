@@ -10,6 +10,7 @@ export type BCEvent =
   | PropertyChangedEvent
   | BookmarkChangedEvent
   | ControlInsertedEvent
+  | ControlRemovedEvent
   | AddInCalledEvent
   | InvokeCompletedEvent
   | SessionInfoEvent
@@ -166,8 +167,8 @@ export interface BookmarkChangedEvent {
  * the filter line `Filter(AddLine)` adds to a filter control (filc).
  * Wire: { t: 'ChildInserted', ControlReference: { controlPath: <parent>, formId },
  * PropertyName: 'Children', ControlInserted: <control json>, Index: <child index> }.
- * The form tree does not track runtime children; consumers read this event from
- * the invoke result instead.
+ * The form tree does not track runtime children (consumers read this event from
+ * the invoke result), except a new part form on an fhc, which the repo registers.
  */
 export interface ControlInsertedEvent {
   readonly type: 'ControlInserted';
@@ -178,6 +179,19 @@ export interface ControlInsertedEvent {
   readonly index: number;
   readonly control: Record<string, unknown>;
   /** `ControlReference.formId` (see PropertyChangedEvent.refFormId). */
+  readonly refFormId?: string;
+}
+
+/**
+ * BC removed a child from a container (`ChildRemoved` change: ControlReference,
+ * PropertyName, Index; decompiled `LogicalChangeSetSerializer`). On an fhc it
+ * means the hosted part form went away (`FormHostControlObserver`).
+ */
+export interface ControlRemovedEvent {
+  readonly type: 'ControlRemoved';
+  readonly formId: string;
+  readonly controlPath: string;
+  readonly index: number;
   readonly refFormId?: string;
 }
 

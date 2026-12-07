@@ -2,7 +2,7 @@ import { HANDLER_TYPES } from './handler-types.js';
 import { resolveChangeType, SESSION_EVENTS } from './wire-types.js';
 import type {
   BCEvent, FormCreatedEvent, DialogOpenedEvent, MessageToShowEvent,
-  DataLoadedEvent, RowDeltaEvent, PropertyChangedEvent, BookmarkChangedEvent, ControlInsertedEvent, InvokeCompletedEvent,
+  DataLoadedEvent, RowDeltaEvent, PropertyChangedEvent, BookmarkChangedEvent, ControlInsertedEvent, ControlRemovedEvent, InvokeCompletedEvent,
   SessionInfoEvent, FileDownloadReadyEvent, AddInCalledEvent,
 } from './types.js';
 
@@ -161,6 +161,11 @@ export class EventDecoder {
           }
           break;
         }
+        case 'ChildRemoved':
+          if (typeof c.Index === 'number') {
+            events.push({ type: 'ControlRemoved', formId, controlPath, index: c.Index, ...refFormId } satisfies ControlRemovedEvent);
+          }
+          break;
         case 'MethodInvoked':
           if (typeof c.MethodName === 'string') {
             const args = Array.isArray(c.Arguments) ? c.Arguments.map(a => parseJsonText((a as { Value?: unknown })?.Value)) : [];
