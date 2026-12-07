@@ -114,13 +114,15 @@ async function main(): Promise<void> {
     console.log('ADD-IN CONTROLS:\n  ' + (trees.join('\n  ') || '(none)'));
     console.log('ADD-IN CHANGES (open):\n  ' + addInChanges().join('\n  '));
 
-    // PROBE_RAISE="Event1,Event2": raise those add-in events, in order, on the last add-in found.
+    // PROBE_RAISE="Event1;Event2=[args]": raise those add-in events, in order, on the last add-in found.
     const target = found.at(-1);
-    for (const event of (process.env.PROBE_RAISE ?? '').split(',').filter(Boolean)) {
+    // An entry may carry its arguments as a JSON array: Echo=["hi"]. Entries split on ';'.
+    for (const spec of (process.env.PROBE_RAISE ?? '').split(';').filter(Boolean)) {
       if (!target) { console.log('no add-in to raise on'); break; }
+      const [event, argsJson] = spec.split(/=(.*)/s) as [string, string | undefined];
       raw.length = 0;
       const r = await session.invoke(
-        { type: 'InvokeExtensibilityMethod', formId: target.formId, controlPath: target.path, methodName: event, args: [] },
+        { type: 'InvokeExtensibilityMethod', formId: target.formId, controlPath: target.path, methodName: event, args: argsJson ? JSON.parse(argsJson) as unknown[] : [] },
         (e: BCEvent) => e.type === 'InvokeCompleted',
       );
       console.log(`raise ${event} on ${target.formId} ${target.path}:`, isErr(r) ? `ERR ${r.error.message}` : r.value.map(e => e.type).join(','));

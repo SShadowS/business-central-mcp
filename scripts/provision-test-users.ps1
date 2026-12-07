@@ -1,13 +1,14 @@
 #requires -Version 7
-# Provisions the integration-test user pool on the Cronus28 BC container.
+# Provisions the integration-test user pool on a BC container (default Cronus28).
 # Idempotent: existing users are skipped. Safe to re-run.
 #
-# Usage:  pwsh ./scripts/provision-test-users.ps1
-# Requires: bccontainerhelper module, Cronus28 container running.
+# Usage:  pwsh ./scripts/provision-test-users.ps1 [-ContainerName Cronus29]
+# Requires: bccontainerhelper module, the container running.
+
+param([string]$ContainerName = 'Cronus28')
 
 $ErrorActionPreference = 'Stop'
 
-$ContainerName = 'Cronus28'
 $Tenant        = 'default'
 $Password      = '1234'
 $Users         = @('sshadows', 'bcmcp_test1', 'bcmcp_test2')
@@ -33,7 +34,7 @@ foreach ($name in $Users) {
 }
 
 Write-Host ''
-Write-Host 'Pool users present on Cronus28:'
+Write-Host "Pool users present on ${ContainerName}:"
 Get-BcContainerBcUser -containerName $ContainerName -tenant $Tenant |
     Where-Object { $_.UserName -in $Users } |
     Select-Object UserName, State, LicenseType | Format-Table -AutoSize
