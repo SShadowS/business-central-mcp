@@ -235,7 +235,21 @@ export type BCInteraction =
   | SessionActionInteraction
   | SortColumnInteraction
   | FileUploadActionInteraction
-  | IsExecutingInteraction;
+  | IsExecutingInteraction
+  | InvokeExtensibilityMethodInteraction;
+
+/**
+ * Raise a control add-in event (the JS add-in's `InvokeExtensibilityMethod`), running the page's
+ * AL trigger for it. `args` are the event's arguments, each sent as JSON text
+ * (WebCommon `InvokeExtensibilityMethodInteractionExecutionStrategy`: `Arguments: string[]`).
+ */
+export interface InvokeExtensibilityMethodInteraction extends BaseInteraction {
+  readonly type: 'InvokeExtensibilityMethod';
+  readonly formId: string;
+  readonly controlPath: string;
+  readonly methodName: string;
+  readonly args: readonly unknown[];
+}
 
 interface BaseInteraction {
   readonly formId?: string;

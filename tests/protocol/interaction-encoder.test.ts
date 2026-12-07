@@ -134,6 +134,30 @@ describe('InteractionEncoder', () => {
     expect(namedParams.files).toEqual([{ FileName: 'ext.app', FileToken: 'TEMP\\abc123' }]);
   });
 
+  it('encodes InvokeExtensibilityMethod with each argument as JSON text (live BC 29, CDO editor)', () => {
+    const result = encoder.encode({
+      type: 'InvokeExtensibilityMethod' as const,
+      formId: 'f7',
+      controlPath: 'server:c[3]/c[0]',
+      methodName: 'StartupCompleted',
+      args: ['x', { a: 1 }, 2],
+    }, {
+      callbackId: 'cb-ext',
+      sequenceNo: 'spa1#11',
+      lastClientAckSequenceNumber: 10,
+      openFormIds: new Set(['f7']),
+      session: testSession,
+    });
+    const params = result.params[0] as Record<string, unknown>;
+    const inv = (params.interactionsToInvoke as Record<string, unknown>[])[0]!;
+    expect(inv.interactionName).toBe('InvokeExtensibilityMethod');
+    expect(inv.formId).toBe('f7');
+    expect(inv.controlPath).toBe('server:c[3]/c[0]');
+    expect(JSON.parse(inv.namedParameters as string)).toEqual({
+      MethodName: 'StartupCompleted', Arguments: ['"x"', '{"a":1}', '2'], RefreshData: false,
+    });
+  });
+
   it('encodes IsExecuting exactly as the Gate A probe sent it (no form, SuppressInvalidSession)', () => {
     const result = encoder.encode({ type: 'IsExecuting' }, {
       callbackId: 'cb-10',
