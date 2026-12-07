@@ -99,6 +99,16 @@ describe.sequential('bc_addin_event (fixture page 50996)', () => {
       // Live Cronus29: Initialize() in BusinessChartAddIn.js raises AddInReady.
       expect(events).toContainEqual({ name: 'AddInReady', startup: true });
       expect(events).toContainEqual({ name: 'DataPointClicked' });
+
+      // AddInReady makes AL send the chart data; Update comes back decoded (business-chart.ts).
+      const raised = await op.raiseAddInEvent({ pageContextId: open.value.pageContextId, section: sectionId, addIn: 'BusinessChart', event: 'AddInReady' });
+      if (isErr(raised)) throw new Error(raised.error.message);
+      const chart = raised.value.calls.find(c => c.method === 'Update')!.args[0] as { x: string; measures: Array<{ name: string; type: unknown }>; rows: unknown[] };
+      expect(Object.keys(chart).sort()).toEqual(expect.arrayContaining(['measures', 'rows', 'x']));
+      expect(typeof chart.x).toBe('string');
+      expect(chart.measures.length).toBeGreaterThan(0);
+      expect(chart.rows.length).toBeGreaterThan(0);
+      expect(JSON.stringify(chart)).not.toContain('MonthNames');
     } finally {
       await pages.closePage(open.value.pageContextId, { discardChanges: true });
     }

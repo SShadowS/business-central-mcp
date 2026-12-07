@@ -350,7 +350,7 @@ export class ActionService {
     addIn: string,
     event: string,
     args: readonly unknown[],
-  ): Promise<Result<ActionResult & { addInPath: string }, ProtocolError>> {
+  ): Promise<Result<ActionResult & { addInPath: string; addInName: string }, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
@@ -369,7 +369,7 @@ export class ActionService {
     if (isErr(result)) return result;
     this.repo.applyToPage(pageContextId, result.value);
     const done = await this.finishInvoke(pageContextId, form, result.value, 0, 'addin', node.controlPath);
-    return isErr(done) ? done : ok({ ...done.value, addInPath: node.controlPath });
+    return isErr(done) ? done : ok({ ...done.value, addInPath: node.controlPath, addInName: node.addInName });
   }
 
   /** After an invoke whose events are applied: register opened pages, find the dialog. */

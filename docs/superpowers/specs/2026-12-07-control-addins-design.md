@@ -41,8 +41,7 @@ skabelon" action).
    '<Event>', [...])` and define its procedures as globals, and the manifest names those scripts.
 
 Not verified: Document Capture's viewer ("CDC Capture UI AddIn": `AddInReady`, `OnControlAddIn(index,
-data)`, procedure `SourceValueChanged(data)`), no environment with DC installed; BusinessChart's
-payload.
+data)`, procedure `SourceValueChanged(data)`), no environment with DC installed.
 
 ## What the representation is, and is not
 
@@ -130,9 +129,20 @@ operation ledger with the rest of the output.
 
 ### 4. One adapter: BusinessChart
 
-Microsoft-owned, stable, on every Role Center. Decode its update call into
-`chart: { type, series: [{ name, points: [{ x, y }] }] }` on the add-in entry. Payload shape to be
-captured live first. No adapters for third-party add-ins (CDO, Document Capture, SwissSalary): they
+Microsoft-owned, stable, on every Role Center. Built 2026-12-07 (`src/protocol/business-chart.ts`,
+`tests/unit/business-chart.test.ts`, live in `tests/integration/addin-event.test.ts`).
+
+Live Cronus29: raising `AddInReady` on Role Center 9022's "Business Performance" part makes AL call
+`Update(<JSON>)`, 4.8 KB for five rows: `DataTable` (rows keyed by column name), `XDimension`,
+`ZDimension`, `Measures`, `MeasureTypes` (name -> number), `DefaultType`, `YAxisMinimum/Maximum`
+(`"NaN"` when unset), plus `Resources` (month and weekday names, UI strings) and
+`XDimensionColumn` (a .NET DataColumn dump that repeats the whole table).
+
+`decodeAddInCall` rewrites that call's argument, wherever calls are shown (section `addIns` and
+`bc_addin_event`), to `{ x, z?, yAxis?, measures: [{ name, type }], rows }`. Type names come from
+the comments in BusinessChartAddIn.js (10 Column, 17 Pie, 18 Doughnut, ...); an unknown number
+stays a number. The rows stay as BC sent them rather than being pivoted into series: with a z
+dimension that is one row per x/z pair, which an agent reads as easily. No adapters for third-party add-ins (CDO, Document Capture, SwissSalary): they
 track app versions we do not control, and an agent can read the parsed JSON itself.
 
 ## Order of work
@@ -144,7 +154,7 @@ track app versions we do not control, and an agent can read the parsed JSON itse
    `controladdin` whose ready event makes AL call a method with a known payload), so Cronus29
    covers it without Continia.
 4. Step 2 script scan (done 2026-12-07).
-5. BusinessChart adapter, after a live capture of its payload.
+5. BusinessChart adapter (done 2026-12-07).
 
 ## Open questions
 

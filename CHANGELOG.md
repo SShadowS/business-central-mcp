@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_read_data { includeAddInEvents: true }` lists each add-in's events, found by reading the
   add-in's own scripts from BC (same origin only, never a CDN), with `startup: true` on its ready
   event (BusinessChart: `AddInReady`).
+- BusinessChart (the Role Center charts) reads as a chart: its data call shows as
+  `{ x, z?, measures: [{ name, type }], rows }` instead of 4.8 KB of chart JSON with resource
+  strings and a repeated column dump.
 
 ## [3.0.3] - 2026-12-06
 

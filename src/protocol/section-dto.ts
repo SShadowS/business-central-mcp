@@ -23,6 +23,7 @@ import {
 import { isEffectivelyVisible } from './visibility.js';
 import { mapRowCellKeys, isEmptyDraftRow, visibleRows } from './row-mapping.js';
 import { classifyWizardNav } from './wizard-classify.js';
+import { decodeAddInCall } from './business-chart.js';
 import type { PageContext } from './page-context.js';
 
 export interface SectionField {
@@ -303,7 +304,7 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     out.addIns = addInList.map(a => ({
       name: a.properties.designName || a.properties.caption || a.addInName,
       addIn: a.addInName,
-      calls: (form.addInCalls?.get(a.controlPath) ?? []).map(c => ({ method: c.method, args: c.args.map(cutLongStrings) })),
+      calls: (form.addInCalls?.get(a.controlPath) ?? []).map(c => decodeAddInCall(a.addInName, c)).map(c => ({ method: c.method, args: c.args.map(cutLongStrings) })),
     }));
   }
 

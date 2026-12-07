@@ -9,6 +9,7 @@ import { resolveSection } from '../protocol/section-resolver.js';
 import { visibleRows } from '../protocol/row-mapping.js';
 import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
 import { cutLongStrings } from '../protocol/section-dto.js';
+import { decodeAddInCall } from '../protocol/business-chart.js';
 import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility } from '../protocol/form-views.js';
@@ -194,7 +195,8 @@ export class ExecuteActionOperation {
     const calls = result.value.events
       .filter((e): e is AddInCalledEvent => e.type === 'AddInCalled' && e.controlPath === result.value.addInPath
         && (e.refFormId ?? e.formId) === result.value.formId)
-      .map(e => ({ method: e.method, args: e.args.map(cutLongStrings) }));
+      .map(e => decodeAddInCall(result.value.addInName, { method: e.method, args: e.args }))
+      .map(c => ({ method: c.method, args: c.args.map(cutLongStrings) }));
     return ok({ ...out, replaySafe: false, calls, downloads: captured.downloads, externalUris: captured.externalUris });
   }
 

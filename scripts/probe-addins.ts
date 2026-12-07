@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     const rows = [...page.forms.get(page.rootFormId)!.rows.values()][0] ?? [];
     console.log('first rows:', rows.slice(0, 3).map(r => r.bookmark).join(' '));
     const trees: string[] = [];
-    const found: { formId: string; path: string }[] = [];
+    const found: { formId: string; path: string; addIn: string }[] = [];
     const visitTrees = (v: unknown): void => {
       if (Array.isArray(v)) { v.forEach(visitTrees); return; }
       if (!v || typeof v !== 'object') return;
@@ -105,7 +105,7 @@ async function main(): Promise<void> {
       if (o['t'] === 'lf' && o['ServerId']) {
         const out: string[] = [];
         addIns(o, '', out);
-        for (const line of out) { const p = line.split(' ')[0]!; if (p.startsWith('server:')) found.push({ formId: String(o['ServerId']), path: p }); }
+        for (const line of out) { const p = line.split(' ')[0]!; if (p.startsWith('server:')) found.push({ formId: String(o['ServerId']), path: p, addIn: /addin=(\S+)/.exec(line)?.[1] ?? '' }); }
         if (out.length) trees.push(`lf ${o['ServerId']} ${o['Caption'] ?? ''}\n    ${out.join('\n    ')}`);
       }
       Object.values(o).forEach(visitTrees);
@@ -142,7 +142,8 @@ async function main(): Promise<void> {
     }
 
     // PROBE_RAISE="Event1;Event2=[args]": raise those add-in events, in order, on the last add-in found.
-    const target = found.at(-1);
+    // PROBE_TARGET=<add-in name>: raise on the last add-in of that name (a hosted part's own form).
+    const target = process.env.PROBE_TARGET ? found.filter(f => f.addIn === process.env.PROBE_TARGET).at(-1) : found.at(-1);
     // An entry may carry its arguments as a JSON array: Echo=["hi"]. Entries split on ';'.
     for (const spec of (process.env.PROBE_RAISE ?? '').split(';').filter(Boolean)) {
       if (!target) { console.log('no add-in to raise on'); break; }
