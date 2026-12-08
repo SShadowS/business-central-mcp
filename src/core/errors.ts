@@ -416,7 +416,7 @@ const ERROR_HINTS: Record<string, string> = {
   MULTI_ROW_ACTION_UNAVAILABLE: 'This page disables the action for multiple selected rows. Retry with a single bookmark, or repeat the action per row.',
   COMPANY_NOT_FOUND: 'The target company does not exist or is not accessible. List valid names with bc_list_companies and retry with the exact (case-sensitive) name.',
   SIGN_IN_REQUIRED: 'Complete Microsoft sign-in in the window that opened (Authenticator number matching), then retry this tool. If no window appeared, run the MCP on a machine with a display or run `npx business-central-mcp login` with the same `STATE_DIR`.',
-  OAUTH_NOT_CONFIGURED: 'bc_query on BC Online needs BC_CLIENT_ID set to a multi-tenant public Entra app (delegated user_impersonation). If it is set, check the server logs. UI tools do not need this.',
+  OAUTH_NOT_CONFIGURED: 'On BC Online, bc_query, bc_data_* and bc_api_* need BC_CLIENT_ID set to a multi-tenant public Entra app (delegated user_impersonation); see docs/saas.md. If it is set, check the server logs. The page tools (bc_open_page, bc_read_data, bc_write_data, ...) use the web sign-in and do not need it.',
   DEVICE_LOGIN_REQUIRED: 'Show the user the sign-in URL and code from this message. After they complete sign-in, retry this tool — it picks up the pending sign-in automatically.',
   URL_ELICITATION_REQUIRED: 'The host must open the sign-in page. Retry the tool after completing sign-in.',
   BC_MCP_UNAVAILABLE: 'These tools need BC 29+ with the MCP Server enabled (Copilot & agent capabilities) and, in MCP Server Configuration, "Data Query Tools (Preview)" for bc_data_* or the API tools for bc_api_*. An admin has to change that in BC; bc_query still works for Standard API entities.',
