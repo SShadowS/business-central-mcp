@@ -68,7 +68,7 @@ describe('a page dialog exposes its parts as sections', () => {
     const repo = new PageContextRepository();
     makePage(repo, 'pc:list', 'LIST');
     const events = [opened('W', 'LIST', wizardWithPart), done];
-    const session = { invoke: vi.fn(async () => ok([] as BCEvent[])) };
+    const session = { invoke: vi.fn(async () => ok([] as BCEvent[])), modalStackSnapshot: () => [] };
     const actionService = {
       executeAction: vi.fn(async () => ok({ success: true, events })),
       isCurrentRowOnlyAction: () => false,
@@ -128,7 +128,7 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
     makePage(repo, 'pc:host', 'HOST');
     repo.create('pc:dlg1', 'D1', { isModal: true, ownerPageContextId: 'pc:host' });
     repo.applyToPage('pc:dlg1', [opened('D1', 'HOST', confirmTree)]);
-    const session = { invoke: vi.fn(async () => ok([
+    const session = { modalStackSnapshot: () => [], invoke: vi.fn(async () => ok([
       { type: 'PropertyChanged', formId: 'D1', controlPath: 'server:', changes: { State: 0 } },
       { type: 'FormClosed', formId: 'D1' },
       opened('D2', 'HOST', confirmTree), done,

@@ -93,7 +93,7 @@ export function collectMessages(events: BCEvent[]): ShownMessage[] {
 /** What a dialog is, from its `MappingHint` (MessageForm kinds, NavRequestPage), else a modal page. */
 export type DialogKind = 'confirm' | 'message' | 'error' | 'requestPage' | 'page';
 /** A `bc_respond_dialog` response. */
-export type DialogResponse = 'ok' | 'cancel' | 'yes' | 'no' | 'abort' | 'print' | 'preview';
+export type DialogResponse = 'ok' | 'cancel' | 'yes' | 'no' | 'abort' | 'close' | 'print' | 'preview';
 
 const KIND_BY_HINT: Record<string, DialogKind> = {
   ConfirmDialog: 'confirm',
@@ -168,12 +168,20 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   // A request page opened with OpenForm(report=N) has Print/Preview/Cancel buttons but no OK
   // (live cronus29, report 6); OK on server:c[0] still runs it (CLAUDE.md "Report Execution Protocol").
   if (kind === 'requestPage' && responses.length > 0 && !responses.includes('ok')) responses.unshift('ok');
+  if (responses.length === 0) responses = [...DEFAULT_RESPONSES[kind]];
+  // A modal page closes the way the web client's close button does it: CloseForm. That saves
+  // the page's record changes and sets DialogResult ??= FindExitActionFormResult (decompiled
+  // NavFormCloseHandler.ExecuteCloseCore): with one visible exit action, that action's result,
+  // so a Cancel-only page returns Cancel and AL such as `if Page.RunModal(...) = Action::LookupOK`
+  // applies nothing. "close" is still the only way out of such a page that keeps its edits
+  // (live, SaaS sandbox: an AssistEdit page with only a Cancel button).
+  if (kind === 'page' && !responses.includes('close')) responses.push('close');
   return {
     formId,
     kind,
     ...(title ? { title } : {}),
     ...(message ? { message } : {}),
-    responses: responses.length > 0 ? responses : DEFAULT_RESPONSES[kind],
+    responses,
     ...(fields.length > 0 ? { fields } : {}),
   };
 }

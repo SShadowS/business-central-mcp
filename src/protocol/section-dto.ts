@@ -8,7 +8,7 @@
 // form-views.ts; this DTO is the shape exposed to MCP callers.
 
 import type { SectionKind } from './section-resolver.js';
-import type { FieldType, FieldNode } from './form-node.js';
+import { fieldActionFlags, type FieldType, type FieldNode, type RepeaterNode } from './form-node.js';
 import { resolveSection } from './section-resolver.js';
 import {
   fields as treeFields,
@@ -36,15 +36,25 @@ export interface SectionField {
   readonly type: FieldTypeName;
   /** True if BC marked the field as mandatory. */
   readonly showMandatory?: boolean;
-  /** True if the field has an AssistEdit/Lookup action attached. */
+  /** True if the field has a Lookup action (browse it with bc_lookup). */
   readonly isLookup?: boolean;
   /**
    * True when the field's lookup is driven by a custom AL OnLookup trigger
    * (LookupAction.CanShowSimpleLookup=false). Such fields have isLookup=true
    * but are NOT browseable via bc_lookup — BC does not emit an enumerable
-   * lookup form. Use the field's own UI / AssistEdit instead.
+   * lookup form.
    */
   readonly lookupCustom?: boolean;
+  /**
+   * Present when the field has an AssistEdit action (the `...` button, AL OnAssistEdit):
+   * true when enabled, false when BC disabled it. Run it with bc_execute_action { field, fieldAction: "assistEdit" }.
+   */
+  readonly assistEdit?: boolean;
+  /**
+   * Present when the field drills down (a FlowField, or AL OnDrillDown): true when enabled,
+   * false when BC disabled it. Run it with bc_execute_action { field, fieldAction: "drillDown" }.
+   */
+  readonly drillDown?: boolean;
   /**
    * For option/enum fields (`sec`) and boolean fields (`bc`): the allowed
    * choices. Use the `value` string as the SaveValue payload when writing
@@ -125,6 +135,14 @@ export interface SectionRow {
   readonly cells: Record<string, string | null>;
 }
 
+/** A list column whose cells carry field actions (see SectionField.assistEdit / drillDown). */
+export interface SectionCellAction {
+  /** The column caption, as rows' cells name it. */
+  readonly column: string;
+  readonly assistEdit?: boolean;
+  readonly drillDown?: boolean;
+}
+
 export interface Section {
   readonly sectionId: string;
   readonly kind: SectionKind;
@@ -143,6 +161,12 @@ export interface Section {
   readonly rows?: readonly SectionRow[];
   /** An empty new-row bookmark (BC's DraftRecordN): pass it to bc_write_data to add a line. */
   readonly newRowBookmark?: string;
+  /**
+   * List-shape sections: the columns whose cells can be drilled down / assist-edited, with
+   * the action's Enabled. Run one on a row with bc_execute_action { field: <column>,
+   * fieldAction, section, bookmark | rowIndex }.
+   */
+  readonly cellActions?: readonly SectionCellAction[];
   /** bc_read_data with range: true when rows exist past the range (read on with a higher offset). */
   readonly hasMore?: boolean;
   /** bc_read_data on a list: the filters this session applied that are active now. */
@@ -190,8 +214,7 @@ export function toSectionField(f: FieldNode): SectionField {
     editable: f.properties.editable !== false,
     type: FIELD_TYPE_NAMES[f.type],
     ...(f.properties.showMandatory ? { showMandatory: true as const } : {}),
-    ...(f.hasLookup ? { isLookup: true as const } : {}),
-    ...(f.hasLookup && f.canShowSimpleLookup === false ? { lookupCustom: true as const } : {}),
+    ...fieldActionFlags(f.properties, f.canShowSimpleLookup),
     ...(opts && opts.length > 0 ? { options: opts } : {}),
     ...(selectedOption ? { selectedOption } : {}),
   };
@@ -224,6 +247,7 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     tabs?: string[];
     rows?: SectionRow[];
     newRowBookmark?: string;
+    cellActions?: SectionCellAction[];
     actions?: SectionAction[];
     cues?: SectionCue[];
     addIns?: SectionAddIn[];
@@ -251,6 +275,8 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     const draft = out.rows.find(isEmptyDraftRow);
     out.rows = visibleRows(out.rows);
     if (draft) out.newRowBookmark = draft.bookmark;
+    const cellActions = columnCellActions(repeater);
+    if (cellActions.length > 0) out.cellActions = cellActions;
   } else {
     // Tabs (FastTabs) are the captioned top-level groups; bc_read_data { tab } filters by them.
     // Only the page itself has FastTabs: a part's top-level groups carry design names
@@ -309,6 +335,23 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
   }
 
   return out as Section;
+}
+
+/** The repeater's visible captioned columns that carry an AssistEdit or DrillDown, in column order. */
+export function columnCellActions(repeater: RepeaterNode): SectionCellAction[] {
+  const out: SectionCellAction[] = [];
+  for (const col of repeater.columns) {
+    const caption = col.properties.caption;
+    if (!caption || col.properties.visible === false) continue;
+    const { assistEdit, drillDown } = fieldActionFlags(col.properties);
+    if (assistEdit === undefined && drillDown === undefined) continue;
+    out.push({
+      column: caption,
+      ...(assistEdit !== undefined ? { assistEdit } : {}),
+      ...(drillDown !== undefined ? { drillDown } : {}),
+    });
+  }
+  return out;
 }
 
 const SECTION_KIND_ORDER: Record<SectionKind, number> = {

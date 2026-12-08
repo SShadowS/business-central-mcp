@@ -9,9 +9,9 @@
 import type {
   FormNode, LogicalFormNode, GroupNode, FieldNode, ActionNode, RepeaterNode,
   RepeaterColumnNode, FormHostNode, FilterNode, StackGroupNode, CueFieldNode,
-  UnknownNode, NodeProperties, FieldType,
+  UnknownNode, NodeProperties, FieldType, FieldActions,
 } from './form-node.js';
-import { FIELD_TYPES } from './form-node.js';
+import { FIELD_TYPES, readFieldActions, mergeFieldActions } from './form-node.js';
 import type { PageType } from './types.js';
 
 const PAGE_TYPE_MAP: Record<number, PageType> = {
@@ -130,7 +130,8 @@ function buildField(obj: Record<string, unknown>, t: FieldType, controlPath: str
     if (typeof expr.Visible === 'boolean') (props as Record<string, unknown>).visible = expr.Visible;
   }
   const binder = obj.ColumnBinder as { Name?: string } | undefined;
-  const hasLookup = !!(obj.AssistEditAction || obj.LookupAction);
+  const fieldActions = fieldActionsOf(obj);
+  if (fieldActions) (props as Record<string, unknown>).fieldActions = fieldActions;
   const lookupAction = obj.LookupAction as { CanShowSimpleLookup?: boolean } | undefined;
   const canShowSimpleLookup = lookupAction?.CanShowSimpleLookup;
 
@@ -141,7 +142,6 @@ function buildField(obj: Record<string, unknown>, t: FieldType, controlPath: str
     // LogicalControlSerializer writes TableFieldNo with default -1, so presence = bound control.
     ...(typeof obj.TableFieldNo === 'number' ? { tableFieldNo: obj.TableFieldNo } : {}),
     ...(binder?.Name ? { columnBinder: { name: binder.Name } } : {}),
-    ...(hasLookup ? { hasLookup: true } : {}),
     ...(canShowSimpleLookup === false ? { canShowSimpleLookup: false } : {}),
   };
 }
@@ -174,6 +174,10 @@ function buildAction(obj: Record<string, unknown>, controlPath: string, insideRe
 function buildRepeater(obj: Record<string, unknown>, controlPath: string): RepeaterNode {
   const columns: RepeaterColumnNode[] = [];
   const rawCols = obj.Columns;
+  const currentRow = obj.CurrentRow as { Children?: unknown } | undefined;
+  const cellTemplates: Array<Record<string, unknown> | undefined> = Array.isArray(currentRow?.Children)
+    ? currentRow.Children.map(t => (t && typeof t === 'object' ? t as Record<string, unknown> : undefined))
+    : [];
   if (Array.isArray(rawCols)) {
     for (let j = 0; j < rawCols.length; j++) {
       const col = rawCols[j];
@@ -186,10 +190,16 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
       // not ColumnBinder.Path: LogicalControlSerializer.WriteColumnBinder writes that as
       // [parent cell name] (page 42's attachment tree column sends Path: ["treenode"]).
       const path = typeof c.ColumnBinderPath === 'string' ? c.ColumnBinderPath : undefined;
+      // The cell template at the same index (`CurrentRow` is the `cr` viewport: its
+      // Children align 1:1 with Columns, live cronus28 pages 22 and 42) carries the
+      // cell's field actions; the rcc header only counts them (SystemActionCount).
+      const template = cellTemplates[j];
+      const fieldActions = template ? fieldActionsOf(template) : undefined;
+      const colProps = readProperties(c);
       columns.push({
         type: 'rcc',
         controlPath: `${controlPath}/co[${j}]`,
-        properties: readProperties(c),
+        properties: fieldActions ? { ...colProps, fieldActions } : colProps,
         ...(binder?.Name ? { columnBinder: { name: binder.Name, ...(path ? { path } : {}) } } : {}),
       });
     }
@@ -291,6 +301,12 @@ function buildCueField(obj: Record<string, unknown>, controlPath: string): CueFi
     ...(hasAction ? { hasAction: true as const } : {}),
     ...(synopsis ? { synopsis } : {}),
   };
+}
+
+/** The control's field actions (Lookup / AssistEdit / DrillDown), or undefined when it has none. */
+function fieldActionsOf(obj: Record<string, unknown>): FieldActions | undefined {
+  const { actions } = readFieldActions(obj);
+  return mergeFieldActions(undefined, actions);
 }
 
 function makeUnknown(controlPath: string, type: string, properties: NodeProperties, children: FormNode[] = []): UnknownNode {

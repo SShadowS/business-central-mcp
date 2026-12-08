@@ -58,6 +58,76 @@ export interface NodeProperties {
    * against option texts when absent (PropertyChanged echoes may omit it).
    */
   readonly optionIndex?: number;
+  /**
+   * The field-scoped actions BC attached to an edit control, each mapped to its
+   * `Enabled` (absent key = the control has no such action). Wire: the action
+   * objects `LookupAction` (`lookac`, SystemAction 110), `AssistEditAction`
+   * (`clact`, 100, the AL OnAssistEdit trigger) and `DrillDownAction` (`ofact`,
+   * 120, a FlowField or the AL OnDrillDown trigger); `Enabled` is written only
+   * when false. On a repeater column it comes from the column's cell template
+   * (`rc.CurrentRow.Children[N]`), the `rcc` header carries none.
+   * Live cronus28 recordings: Sales Order 42 header "No." AssistEdit, lines
+   * "Quantity Shipped" DrillDown; Customer List 22 "Balance (LCY)" DrillDown.
+   */
+  readonly fieldActions?: FieldActions;
+}
+
+export interface FieldActions {
+  readonly lookup?: boolean;
+  readonly assistEdit?: boolean;
+  readonly drillDown?: boolean;
+}
+
+export type FieldActionKind = keyof FieldActions;
+
+/** The wire property carrying each field action (EditLogicalControlSerializer). */
+export const FIELD_ACTION_WIRE_NAMES: Readonly<Record<FieldActionKind, string>> = {
+  lookup: 'LookupAction',
+  assistEdit: 'AssistEditAction',
+  drillDown: 'DrillDownAction',
+};
+
+/**
+ * Reads the field actions from a wire control (or a PropertyChanged change set).
+ * `actions` holds only the actions the object mentions: an action object means the
+ * action exists with its `Enabled` (default true); `null` means BC removed it (the
+ * key is present with value undefined). `mentioned` is false when it names none.
+ */
+export function readFieldActions(obj: Record<string, unknown>): { actions: FieldActions; mentioned: boolean } {
+  const out: Record<string, boolean | undefined> = {};
+  let mentioned = false;
+  for (const [kind, wire] of Object.entries(FIELD_ACTION_WIRE_NAMES)) {
+    if (!(wire in obj)) continue;
+    mentioned = true;
+    const a = obj[wire];
+    out[kind] = a && typeof a === 'object' ? (a as { Enabled?: unknown }).Enabled !== false : undefined;
+  }
+  return { actions: out as FieldActions, mentioned };
+}
+
+/**
+ * The MCP flags for a control's field actions: `isLookup` (+ `lookupCustom` for an AL
+ * OnLookup that opens no enumerable lookup form), and `assistEdit` / `drillDown` set to
+ * the action's Enabled (absent when the control has no such action).
+ */
+export function fieldActionFlags(props: NodeProperties, canShowSimpleLookup?: boolean): {
+  isLookup?: true; lookupCustom?: true; assistEdit?: boolean; drillDown?: boolean;
+} {
+  const a = props.fieldActions;
+  if (!a) return {};
+  return {
+    ...(a.lookup !== undefined ? { isLookup: true as const } : {}),
+    ...(a.lookup !== undefined && canShowSimpleLookup === false ? { lookupCustom: true as const } : {}),
+    ...(a.assistEdit !== undefined ? { assistEdit: a.assistEdit } : {}),
+    ...(a.drillDown !== undefined ? { drillDown: a.drillDown } : {}),
+  };
+}
+
+/** Merges a change into existing field actions; a key set to undefined removes the action. */
+export function mergeFieldActions(base: FieldActions | undefined, change: FieldActions): FieldActions | undefined {
+  const merged: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries({ ...base, ...change })) if (typeof v === 'boolean') merged[k] = v;
+  return Object.keys(merged).length > 0 ? merged as FieldActions : undefined;
 }
 
 interface NodeBase<T extends string> {
@@ -91,7 +161,6 @@ export interface FieldNode extends NodeBase<FieldType> {
   /** Source table field number (wire `TableFieldNo`, decompiled `LogicalControlSerializer`); absent on unbound controls. */
   readonly tableFieldNo?: number;
   readonly columnBinder?: { readonly name: string };
-  readonly hasLookup?: boolean;
   /** False when the field uses an AL OnLookup trigger (LookupAction.CanShowSimpleLookup=false).
    * Invoking Lookup=110 on such a field will not emit LookupFormReady. */
   readonly canShowSimpleLookup?: boolean;

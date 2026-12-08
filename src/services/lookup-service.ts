@@ -4,7 +4,7 @@
 // Non-mutating: always cancels with LookupCancel=340 even on error.
 //
 // Protocol flow (live-verified on BC28, Customer Card page 21, Salesperson Code):
-//   1. Validate field has hasLookup=true and canShowSimpleLookup !== false
+//   1. Validate field has a LookupAction and canShowSimpleLookup !== false
 //   2. Ensure edit mode (InvokeAction Edit=40 if field is read-only)
 //   3. InvokeAction(Lookup=110) on the field controlPath
 //   4. LookupFormReady event decoded as FormCreated (see event-decoder.ts)
@@ -84,16 +84,22 @@ export class LookupService {
     );
     if (!fieldNode) {
       const available = treeFields(rootForm.root)
-        .filter(f => f.hasLookup)
+        .filter(f => f.properties.fieldActions?.lookup !== undefined)
         .map(f => f.properties.caption ?? '')
         .filter(Boolean);
       return err(new ProtocolError(`Field not found: "${fieldCaption}"`, { lookupableFields: available }));
     }
 
     // 3. Check field has a lookup
-    if (!fieldNode.hasLookup) {
+    if (fieldNode.properties.fieldActions?.lookup === undefined) {
+      // An AssistEdit (`...`) or DrillDown is not a lookup: it runs AL, so it lives on the
+      // mutating bc_execute_action, never on this read-only tool.
+      const other = (['assistEdit', 'drillDown'] as const).filter(k => fieldNode.properties.fieldActions?.[k] !== undefined);
+      const hint = other.length > 0
+        ? ` It has ${other.join(' and ')}: run it with bc_execute_action { field: "${fieldCaption}", fieldAction: "${other[0]}" }.`
+        : '';
       return err(new ProtocolError(
-        `Field "${fieldCaption}" has no lookup. Use bc_lookup only on fields with isLookup=true (FK/related-table fields).`,
+        `Field "${fieldCaption}" has no lookup. Use bc_lookup only on fields with isLookup=true (FK/related-table fields).${hint}`,
       ));
     }
 

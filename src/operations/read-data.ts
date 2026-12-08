@@ -139,6 +139,11 @@ export class ReadDataOperation {
             cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => wanted.has(k.toLowerCase()))),
           })),
         };
+        if (materialized.cellActions) {
+          const cellActions = materialized.cellActions.filter(c => wanted.has(c.column.toLowerCase()));
+          const { cellActions: _dropped, ...rest } = materialized;
+          materialized = cellActions.length > 0 ? { ...rest, cellActions } : rest;
+        }
       }
       if (materialized.fields) {
         materialized = {

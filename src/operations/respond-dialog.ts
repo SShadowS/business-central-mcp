@@ -1,5 +1,5 @@
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, InputValidationError, PageContextNotFoundError, type BCError } from '../core/errors.js';
+import { ProtocolError, InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -64,6 +64,15 @@ export class RespondDialogOperation {
   async execute(input: RespondDialogInput): Promise<Result<RespondDialogOutput, BCError>> {
     const ctx = this.repo.get(input.pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(input.pageContextId));
+    // Our rule, stricter than BC's (see DialogNotOnTopError): a dialog with another one on top is
+    // refused. BC exempts only the top dialog's owner; answering any other form under a modal
+    // violates modality, and the recovery can reset the session (live: an AssistEdit page under
+    // a confirm).
+    const stack = this.session.modalStackSnapshot();
+    const top = stack[stack.length - 1];
+    if (top !== undefined && top !== input.dialogFormId && stack.includes(input.dialogFormId)) {
+      return err(new DialogNotOnTopError(input.dialogFormId, top));
+    }
     // The page behind the dialog (not the dialog itself: `closed` reports that). An answer can
     // close it (discard confirm "yes" on a card, a posting closing its document).
     const hostPcId = this.reportPcId(ctx, input);

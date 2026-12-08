@@ -49,19 +49,24 @@ export const WriteDataSchema = z.object({
 
 export const ExecuteActionSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID returned by bc_open_page.'),
-  action: z.string().min(1).optional().describe('Action caption name to execute (case-insensitive). Use action OR cue, not both. Must match a visible, enabled action from bc_open_page response.'),
-  cue: z.string().min(1).optional().describe('Cue tile name to drill down on (e.g. "Sales Quotes", "Pending Approvals"). Use with section pointing at the subpage that owns the cuegroup. Use action OR cue, not both.'),
-  section: z.string().optional().describe('Section context. Required when using cue; optional for action. Examples: "lines", "factbox:Activities" (a Role Center part, as bc_open_page lists it).'),
-  rowIndex: z.number().int().min(0).optional().describe('0-based row position for row-scoped actions.'),
-  bookmark: z.string().optional().describe('Stable row identifier for row-scoped actions.'),
-  bookmarks: z.array(z.string().min(1)).optional().describe('Stable row identifiers for a MULTI-ROW action (batch delete, apply-entries). The first bookmark is the anchor/current row. Mutually exclusive with bookmark, rowIndex, and cue. Bookmarks must come from a bc_read_data of the same section and must still be loaded. Only actions that consume a selection (e.g. Delete) act on all rows; Edit/View/DrillDown/New use the anchor only and are rejected with bookmarks[].'),
+  action: z.string().min(1).optional().describe('Action caption name to execute (case-insensitive). Use exactly one of action, cue, field. Must match a visible, enabled action from bc_open_page response.'),
+  cue: z.string().min(1).optional().describe('Cue tile name to drill down on (e.g. "Sales Quotes", "Pending Approvals"). Use with section pointing at the subpage that owns the cuegroup. Use exactly one of action, cue, field.'),
+  field: z.string().min(1).optional().describe('Run a field\'s own action instead of a page action: the field name (caption, case-insensitive, or controlPath) whose fieldAction to run. A card field carries assistEdit / drillDown in its section fields; a list column is listed in the section\'s cellActions and needs bookmark or rowIndex for the row. Use exactly one of action, cue, field.'),
+  fieldAction: z.enum(['assistEdit', 'drillDown']).optional().describe('With field: "assistEdit" runs the field\'s AssistEdit (the ... button, AL OnAssistEdit, e.g. pick a number series for "No."); "drillDown" runs its DrillDown (a FlowField\'s entries, or AL OnDrillDown, e.g. the ledger entries behind "Balance (LCY)").'),
+  section: z.string().optional().describe('Section context. Required when using cue; optional for action and field. Examples: "lines", "factbox:Activities" (a Role Center part, as bc_open_page lists it), "factbox:Customer Statistics".'),
+  rowIndex: z.number().int().min(0).optional().describe('0-based row position for row-scoped actions, or the row of a list cell\'s field action.'),
+  bookmark: z.string().optional().describe('Stable row identifier for row-scoped actions, or the row of a list cell\'s field action.'),
+  bookmarks: z.array(z.string().min(1)).optional().describe('Stable row identifiers for a MULTI-ROW action (batch delete, apply-entries). The first bookmark is the anchor/current row. Mutually exclusive with bookmark, rowIndex, cue and field. Bookmarks must come from a bc_read_data of the same section and must still be loaded. Only actions that consume a selection (e.g. Delete) act on all rows; Edit/View/DrillDown/New use the anchor only and are rejected with bookmarks[].'),
   expectedStateVersion: z.number().optional().describe('Opt-in staleness guard. Pass the stateVersion from a prior bc_read_data or bc_open_page response. If the page state has changed since that read (async events or sibling writes mutated it), the call is rejected immediately with code STALE_CONTEXT before touching BC. Omit to skip the check.'),
 }).superRefine((d, ctx) => {
-  if (!!d.action === !!d.cue) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide exactly one of: action, cue' });
+  if ([d.action, d.cue, d.field].filter(Boolean).length !== 1) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide exactly one of: action, cue, field' });
   }
-  if (d.bookmarks && (d.bookmark !== undefined || d.rowIndex !== undefined || d.cue !== undefined)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'bookmarks[] is mutually exclusive with bookmark, rowIndex, and cue.' });
+  if (!!d.field !== !!d.fieldAction) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'field and fieldAction go together.' });
+  }
+  if (d.bookmarks && (d.bookmark !== undefined || d.rowIndex !== undefined || d.cue !== undefined || d.field !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'bookmarks[] is mutually exclusive with bookmark, rowIndex, cue and field.' });
   }
 });
 
@@ -92,7 +97,7 @@ export const NavigateSchema = z.object({
 export const RespondDialogSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID of the page that triggered the dialog.'),
   dialogFormId: z.string().min(1).describe('Dialog form ID (formId) from a dialogsOpened entry; a report request page is bc_run_report\'s first dialogsOpened entry.'),
-  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal info page, "print"/"preview" press the Print or Preview button of a report request page.'),
+  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal page the way its close button does: its record changes are saved and the AL that opened it gets the page\'s exit result (Cancel on a page whose only button is Cancel, so AL that checks for OK/LookupOK applies nothing). BC may ask to confirm first: answer that confirm next, "print"/"preview" press the Print or Preview button of a report request page.'),
 });
 
 export const SwitchCompanySchema = z.object({
@@ -261,11 +266,13 @@ const SectionField = z.strictObject({
   showMandatory: z.boolean().optional(),
   isLookup: z.boolean().optional(),
   lookupCustom: z.boolean().optional(),
+  assistEdit: z.boolean().optional(),
+  drillDown: z.boolean().optional(),
   options: z.array(z.object({ text: z.string(), value: z.string() })).optional(),
   selectedOption: z.object({ text: z.string().optional(), value: z.string().optional() }).optional(),
   tab: z.string().optional(),
 });
-const DialogResponse = z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'print', 'preview']);
+const DialogResponse = z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']);
 const OpenedDialog = z.strictObject({
   pageContextId: z.string(),
   formId: z.string(),
@@ -305,6 +312,11 @@ const Section = z.strictObject({
   tabs: z.array(z.string()).optional(),
   rows: z.array(SectionRow).optional(),
   newRowBookmark: z.string().optional(),
+  cellActions: z.array(z.strictObject({
+    column: z.string(),
+    assistEdit: z.boolean().optional(),
+    drillDown: z.boolean().optional(),
+  })).optional(),
   hasMore: z.boolean().optional(),
   filters: z.array(z.object({ column: z.string(), value: z.string() })).optional(),
   sort: z.object({ column: z.string(), direction: z.enum(['asc', 'desc']) }).nullable().optional(),

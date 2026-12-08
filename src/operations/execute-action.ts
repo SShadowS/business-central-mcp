@@ -1,7 +1,7 @@
 import { err, ok, isOk, isErr, type Result } from '../core/result.js';
 import { ProtocolError, StaleContextError, InvalidBookmarkError, InputValidationError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
-import type { ActionService, ActionResult } from '../services/action-service.js';
+import type { ActionService, ActionResult, InvocableFieldAction } from '../services/action-service.js';
 import type { NavigationService } from '../services/navigation-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Download, DownloadService } from '../services/download-service.js';
@@ -20,6 +20,12 @@ export interface ExecuteActionInput {
   pageContextId: string;
   action?: string;
   cue?: string;
+  /**
+   * Run a field's own action instead of a named one: the field caption (a card field, or a
+   * list column with bookmark/rowIndex naming the row) whose `fieldAction` to run.
+   */
+  field?: string;
+  fieldAction?: InvocableFieldAction;
   section?: string;
   rowIndex?: number;
   bookmark?: string;
@@ -95,9 +101,16 @@ export class ExecuteActionOperation {
       }
     }
 
+    if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
+      return err(new ProtocolError('Provide exactly one of: action, cue, field'));
+    }
+    if ((input.field === undefined) !== (input.fieldAction === undefined)) {
+      return err(new ProtocolError('field and fieldAction go together: fieldAction "assistEdit" or "drillDown" names which of the field\'s actions to run.'));
+    }
+
     if (input.bookmarks !== undefined) {
-      if (input.bookmark !== undefined || input.rowIndex !== undefined || input.cue !== undefined) {
-        return err(new ProtocolError('bookmarks is mutually exclusive with bookmark, rowIndex, and cue.'));
+      if (input.bookmark !== undefined || input.rowIndex !== undefined || input.cue !== undefined || input.field !== undefined) {
+        return err(new ProtocolError('bookmarks is mutually exclusive with bookmark, rowIndex, cue and field.'));
       }
       if (!input.action) {
         return err(new ProtocolError('bookmarks requires an action (not a cue).'));
@@ -159,8 +172,25 @@ export class ExecuteActionOperation {
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
+    if (input.field !== undefined && input.fieldAction !== undefined) {
+      const rowTargeted = input.bookmark !== undefined || input.rowIndex !== undefined;
+      // Check first, then move the row: a refused field action sends nothing.
+      const plan = this.actionService.planFieldAction(input.pageContextId, input.section, input.field, input.fieldAction, rowTargeted);
+      if (isErr(plan)) return plan;
+      if (rowTargeted) {
+        const positioned = await this.positionRow(input);
+        if (isErr(positioned)) return positioned;
+      }
+      const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
+      if (!isOk(result)) return result;
+      const bizErr = classifyBusinessError(result.value.events, this.repo);
+      if (bizErr !== null) return err(bizErr);
+      const out = await this.buildOutput(input.pageContextId, result.value);
+      const captured = await this.downloadService.capture(result.value.events);
+      return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+    }
     if (!input.action) {
-      return err(new ProtocolError('Provide exactly one of: action, cue'));
+      return err(new ProtocolError('Provide exactly one of: action, cue, field'));
     }
 
     // Position the current row before a row-scoped action (Delete/Edit/View/...).
