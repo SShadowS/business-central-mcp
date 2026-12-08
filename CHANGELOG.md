@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Pages it opens come back in `openedPages`, modal pages and confirms in `dialogsOpened`, values
   it sets in `updatedFields`.
 
+- A modal page (`kind: "page"`) now lists `close` among its `responses`: closing it is how BC
+  saves its changes, and a page whose only button is Cancel (as some AssistEdit
+  pages are) had no advertised way to save.
+
+### Fixed
+
+- `bc_respond_dialog` on a dialog that has another dialog open on top of it is refused locally
+  with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
+  modality violation, and the recovery could reset the session and drop every page context.
+
 ### Changed
 
 - **Breaking:** `isLookup` now means the field has a Lookup action only. An AssistEdit-only field

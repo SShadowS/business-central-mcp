@@ -9,6 +9,7 @@
 //   - Output shape: { success, changedSections, dialogsOpened, requiresDialogResponse, openedPages }
 
 import { describe, it, expect, vi } from 'vitest';
+import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { ok, err } from '../../src/core/result.js';
 import { ProtocolError } from '../../src/core/errors.js';
@@ -18,6 +19,7 @@ import type { BCEvent } from '../../src/protocol/types.js';
 function makeSession(overrides?: Record<string, unknown>) {
   return {
     invoke: vi.fn(async () => ok([] as BCEvent[])),
+    modalStackSnapshot: () => [],
     ...overrides,
   } as any;
 }
@@ -53,6 +55,31 @@ describe('RespondDialogOperation — pageContextId validation', () => {
       expect(result.error.message).toContain('pc:does-not-exist');
     }
     expect(session.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('RespondDialogOperation — dialog not on top', () => {
+  it('refuses, sending nothing, when another dialog is open on top of the one answered', async () => {
+    const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'page-dlg', response: 'ok' });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('DIALOG_NOT_ON_TOP');
+      expect(result.error.message).toContain('confirm-dlg');
+      const body = toBcErrorBody('bc_respond_dialog', result.error);
+      expect(body.error.code).toBe('DIALOG_NOT_ON_TOP');
+      expect(body.error.details).toMatchObject({ dialogFormId: 'page-dlg', topDialogFormId: 'confirm-dlg' });
+    }
+    expect(session.invoke).not.toHaveBeenCalled();
+  });
+
+  it('answers the topmost dialog, and a form the stack does not track', async () => {
+    const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'confirm-dlg', response: 'yes' });
+    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'untracked', response: 'ok' });
+    expect(session.invoke).toHaveBeenCalledTimes(2);
   });
 });
 

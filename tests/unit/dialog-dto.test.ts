@@ -35,6 +35,18 @@ describe('describeDialog', () => {
     expect(maxRows).toMatchObject({ name: 'Maximum rows', editable: true });
     for (const f of d.fields!) for (const k of WIRE_KEYS) expect(f).not.toHaveProperty(k);
   });
+
+  it('a modal page offers close (CloseForm saves it), also when its only button is Cancel', () => {
+    // Live (SaaS sandbox): an AssistEdit modal page with a Cancel button only;
+    // CloseForm is how its changes are saved.
+    const d = describeDialog('TM', { t: 'lf', Caption: 'History', Children: [
+      { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
+    ] });
+    expect(d.kind).toBe('page');
+    expect(d.responses).toEqual(['cancel', 'close']);
+    expect(describeDialog('P', { Caption: 'No. Series' }).responses).toEqual(['ok', 'cancel', 'close']);
+    expect(describeDialog(confirm.formId, confirm.controlTree).responses).not.toContain('close');
+  });
 });
 
 describe('bc_close_page', () => {
@@ -70,7 +82,7 @@ describe('PageService.closePage on a failed CloseForm', () => {
   function svc(answer: unknown) {
     const repo = new PageContextRepository();
     repo.create('pc:card', 'CARD');
-    const session = { invoke: vi.fn(async () => answer), removeOpenForm: vi.fn() };
+    const session = { invoke: vi.fn(async () => answer), removeOpenForm: vi.fn(), modalStackSnapshot: () => [] };
     return { repo, service: new PageService(session as never, repo, { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never) };
   }
 
@@ -105,7 +117,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       { type: 'FormClosed', formId },
     ];
     const events = [...closedState(confirm.formId), ...closedState('CARD'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
-    const session = { invoke: vi.fn(async () => ok(events)) };
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });

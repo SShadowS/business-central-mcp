@@ -184,6 +184,7 @@ describe('bc_respond_dialog is a plain button press', () => {
     const dialogPcId = opened.value.dialogsOpened[0]!.pageContextId;
 
     const session = {
+      modalStackSnapshot: () => [],
       invoke: vi.fn(async () => ok([
         { type: 'PropertyChanged', formId: 'HOST', controlPath: 'server:c[0]', changes: { Caption: 'Copied' } },
         { type: 'PropertyChanged', formId: 'DLG1', controlPath: 'server:', changes: { State: 0 } },
@@ -214,7 +215,7 @@ describe('bc_respond_dialog is a plain button press', () => {
       .execute({ pageContextId: 'pc:host', action: 'Copy Document' });
     if (!opened.ok) throw new Error('action failed');
     const dialogPcId = opened.value.dialogsOpened[0]!.pageContextId;
-    const session = { invoke: vi.fn(async () => ok(events)) } as never;
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] } as never;
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) } as never;
     const result = await new RespondDialogOperation(session, repo, downloads)
       .execute({ pageContextId: pageContextId ?? dialogPcId, dialogFormId: 'DLG1', response: 'ok' });
