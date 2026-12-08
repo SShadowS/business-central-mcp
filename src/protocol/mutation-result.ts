@@ -169,10 +169,12 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   // (live cronus29, report 6); OK on server:c[0] still runs it (CLAUDE.md "Report Execution Protocol").
   if (kind === 'requestPage' && responses.length > 0 && !responses.includes('ok')) responses.unshift('ok');
   if (responses.length === 0) responses = [...DEFAULT_RESPONSES[kind]];
-  // A modal page is accepted the way the web client's close button does it: CloseForm, which
-  // saves a changed record (NavFormCloseHandler.ExecuteCloseCore: DialogResult ??=
-  // FindExitActionFormResult, then save). Some AssistEdit pages have a
-  // Cancel button and no OK, so "close" is their only way to save (live, SaaS sandbox).
+  // A modal page closes the way the web client's close button does it: CloseForm. That saves
+  // the page's record changes and sets DialogResult ??= FindExitActionFormResult (decompiled
+  // NavFormCloseHandler.ExecuteCloseCore): with one visible exit action, that action's result,
+  // so a Cancel-only page returns Cancel and AL such as `if Page.RunModal(...) = Action::LookupOK`
+  // applies nothing. "close" is still the only way out of such a page that keeps its edits
+  // (live, SaaS sandbox: an AssistEdit page with only a Cancel button).
   if (kind === 'page' && !responses.includes('close')) responses.push('close');
   return {
     formId,

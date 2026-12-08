@@ -19,7 +19,7 @@ import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
 import type { RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { actions as treeActions, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
+import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
@@ -83,6 +83,17 @@ export interface RowSelection {
   readonly formId: string;
   readonly controlPath: string;
   readonly bookmarks: string[];
+}
+
+/** Where `runFieldAction` sends a field action that `planFieldAction` accepted. */
+export interface FieldActionPlan {
+  readonly formId: string;
+  readonly controlPath: string;
+  readonly systemAction: number;
+  readonly kind: InvocableFieldAction;
+  readonly field: string;
+  /** Set for a list column: its cell action is re-checked after the row moves. */
+  readonly column?: { readonly repeaterPath: string; readonly columnPath: string };
 }
 
 export class ActionService {
@@ -206,18 +217,9 @@ export class ActionService {
 
   /**
    * Run a field's own action: AssistEdit (100, the `...` button, AL OnAssistEdit) or
-   * DrillDown (120, a FlowField or AL OnDrillDown). The InvokeAction goes to the field's
-   * control: BC resolves it with `FindContextSystemAction` on that control, which finds the
-   * control's own AssistEditAction / DrillDownAction (decompiled `EditLogicalControl`,
-   * `InvokeActionInteraction.GetContextActionToExecute`). A list column is addressed as its
-   * cell in the current row, `{repeater}/cr/c[N]` (N = the column index, the `cr` viewport's
-   * children align with the columns); the caller positions the row first. Without the
-   * field's own action the lookup would walk up to the row's DefaultAction (open the
-   * record), so a field without the action is refused locally, nothing sent.
-   *
-   * Whatever the AL does comes back like any action: a page it opens (FormCreated,
-   * registered as its own page context), a modal page or confirm (DialogOpened), a value it
-   * sets on the host (PropertyChanged), or an error dialog.
+   * DrillDown (120, a FlowField or AL OnDrillDown). Checks with `planFieldAction`, then sends
+   * with `runFieldAction`; callers that position a row first put that between the two, so a
+   * refusal sends nothing.
    */
   async executeFieldAction(
     pageContextId: string,
@@ -226,6 +228,29 @@ export class ActionService {
     kind: InvocableFieldAction,
     rowTargeted: boolean,
   ): Promise<Result<ActionResult, ProtocolError>> {
+    const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted);
+    if (isErr(plan)) return plan;
+    return this.runFieldAction(pageContextId, plan.value);
+  }
+
+  /**
+   * Check that a field (or list column) has the action, enabled and visible, and work out where
+   * to send it. The InvokeAction goes to the field's control: BC resolves it with
+   * `FindContextSystemAction` on that control, which finds the control's own AssistEditAction /
+   * DrillDownAction (decompiled `EditLogicalControl`, `InvokeActionInteraction.GetContextActionToExecute`).
+   * A list column is addressed as its cell in the current row, `{repeater}/cr/c[N]` (N = the
+   * column index, the `cr` viewport's children align with the columns). Without the field's own
+   * action BC falls back to `FindFormActionToExecute`: any visible action with that SystemAction
+   * on the form or its ancestors (`DefaultAction` is used only for None/Edit), so another
+   * field's or the page's action could run. Such a field is refused locally, nothing sent.
+   */
+  planFieldAction(
+    pageContextId: string,
+    sectionId: string | undefined,
+    field: string,
+    kind: InvocableFieldAction,
+    rowTargeted: boolean,
+  ): Result<FieldActionPlan, ProtocolError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
@@ -255,7 +280,10 @@ export class ActionService {
       }
       const index = /co\[(\d+)\]$/.exec(col.controlPath)?.[1];
       if (index === undefined) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
-      return this.invokeAction(pageContextId, form, `${repeater.controlPath}/cr/c[${index}]`, systemAction, kind.toLowerCase());
+      return ok({
+        formId: form.formId, controlPath: `${repeater.controlPath}/cr/c[${index}]`, systemAction, kind, field,
+        column: { repeaterPath: repeater.controlPath, columnPath: col.controlPath },
+      });
     }
 
     const node = findField(form.root, field);
@@ -274,7 +302,31 @@ export class ActionService {
     if (!isEffectivelyVisible(form.root, node.controlPath, treeGroupVisibility(form.root))) {
       return err(new ActionDisabledError(`${kind} on ${field}`, `Field '${field}' is hidden, so its ${kind} cannot run.`));
     }
-    return this.invokeAction(pageContextId, form, node.controlPath, systemAction, kind.toLowerCase());
+    return ok({ formId: form.formId, controlPath: node.controlPath, systemAction, kind, field });
+  }
+
+  /**
+   * Send a planned field action. A column's cell action follows the current row (BC updates it
+   * with PropertyChanged on `{rc}/cr/c[N]`), so after the caller moved the row it is checked
+   * again; that refusal says the row was selected, since SetCurrentRow has gone out.
+   *
+   * Whatever the AL does comes back like any action: a page it opens (FormCreated,
+   * registered as its own page context), a modal page or confirm (DialogOpened), a value it
+   * sets on the host (PropertyChanged), or an error dialog.
+   */
+  async runFieldAction(pageContextId: string, plan: FieldActionPlan): Promise<Result<ActionResult, ProtocolError>> {
+    const form = this.repo.get(pageContextId)?.forms.get(plan.formId);
+    if (!form) return err(new PageContextNotFoundError(pageContextId));
+    if (plan.column) {
+      const col = treeRepeaters(form.root).get(plan.column.repeaterPath)?.columns.find(c => c.controlPath === plan.column!.columnPath);
+      if (col?.properties.fieldActions?.[plan.kind] === false) {
+        return err(new ActionDisabledError(
+          `${plan.kind} on ${plan.field}`,
+          `The ${plan.kind} of column '${plan.field}' is disabled on the selected row. The row was selected; nothing else was sent.`,
+        ));
+      }
+    }
+    return this.invokeAction(pageContextId, form, plan.controlPath, plan.systemAction, plan.kind.toLowerCase());
   }
 
   /**

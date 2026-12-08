@@ -36,9 +36,9 @@ describe('describeDialog', () => {
     for (const f of d.fields!) for (const k of WIRE_KEYS) expect(f).not.toHaveProperty(k);
   });
 
-  it('a modal page offers close (CloseForm saves it), also when its only button is Cancel', () => {
+  it('a modal page offers close (CloseForm), also when its only button is Cancel', () => {
     // Live (SaaS sandbox): an AssistEdit modal page with a Cancel button only;
-    // CloseForm is how its changes are saved.
+    // CloseForm closes it keeping its record changes.
     const d = describeDialog('TM', { t: 'lf', Caption: 'History', Children: [
       { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
     ] });

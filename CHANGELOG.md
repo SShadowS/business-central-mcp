@@ -16,16 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FactBox field, or on a list cell with `bookmark` / `rowIndex` (and `section`, e.g. `"lines"`).
   Pages it opens come back in `openedPages`, modal pages and confirms in `dialogsOpened`, values
   it sets in `updatedFields`.
-
-- A modal page (`kind: "page"`) now lists `close` among its `responses`: closing it is how BC
-  saves its changes, and a page whose only button is Cancel (as some AssistEdit
-  pages are) had no advertised way to save.
-
-### Fixed
-
-- `bc_respond_dialog` on a dialog that has another dialog open on top of it is refused locally
-  with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
-  modality violation, and the recovery could reset the session and drop every page context.
+- A modal page (`kind: "page"`) now lists `close` among its `responses`, as its close button: BC
+  saves the page's record changes and hands the AL that opened it the page's exit result (Cancel
+  on a page whose only button is Cancel, so AL that checks for OK applies nothing). Such a page
+  had no advertised way out that keeps its edits.
 
 ### Changed
 
@@ -35,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_respond_dialog` on a dialog that has another dialog open on top of it is refused locally
+  with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
+  modality violation, and the recovery could reset the session and drop every page context.
 - `npm run build:dxt`, and so the unit suite, rewrote the tracked `manifest.json` to the
   `package.json` version, leaving the working tree dirty. The build now stamps the version into
   `dist-dxt/manifest.json`, validates and packages that copy, and never writes `manifest.json`.

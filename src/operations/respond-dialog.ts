@@ -64,9 +64,10 @@ export class RespondDialogOperation {
   async execute(input: RespondDialogInput): Promise<Result<RespondDialogOutput, BCError>> {
     const ctx = this.repo.get(input.pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(input.pageContextId));
-    // BC takes input only on the topmost modal form: answering one with another dialog on top
-    // (e.g. a page's own save confirm) violates modality, and the recovery closes the dialogs
-    // above and can reset the session (live: an AssistEdit page under its own save confirm).
+    // Our rule, stricter than BC's (see DialogNotOnTopError): a dialog with another one on top is
+    // refused. BC exempts only the top dialog's owner; answering any other form under a modal
+    // violates modality, and the recovery can reset the session (live: an AssistEdit page under
+    // a confirm).
     const stack = this.session.modalStackSnapshot();
     const top = stack[stack.length - 1];
     if (top !== undefined && top !== input.dialogFormId && stack.includes(input.dialogFormId)) {
