@@ -97,7 +97,7 @@ export const NavigateSchema = z.object({
 export const RespondDialogSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID of the page that triggered the dialog.'),
   dialogFormId: z.string().min(1).describe('Dialog form ID (formId) from a dialogsOpened entry; a report request page is bc_run_report\'s first dialogsOpened entry.'),
-  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal page the way its close button does, which SAVES its changes (BC may ask to confirm first: answer that confirm next), "print"/"preview" press the Print or Preview button of a report request page.'),
+  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal page the way its close button does: its record changes are saved and the AL that opened it gets the page\'s exit result (Cancel on a page whose only button is Cancel, so AL that checks for OK/LookupOK applies nothing). BC may ask to confirm first: answer that confirm next, "print"/"preview" press the Print or Preview button of a report request page.'),
 });
 
 export const SwitchCompanySchema = z.object({

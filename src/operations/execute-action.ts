@@ -174,11 +174,14 @@ export class ExecuteActionOperation {
     }
     if (input.field !== undefined && input.fieldAction !== undefined) {
       const rowTargeted = input.bookmark !== undefined || input.rowIndex !== undefined;
+      // Check first, then move the row: a refused field action sends nothing.
+      const plan = this.actionService.planFieldAction(input.pageContextId, input.section, input.field, input.fieldAction, rowTargeted);
+      if (isErr(plan)) return plan;
       if (rowTargeted) {
         const positioned = await this.positionRow(input);
         if (isErr(positioned)) return positioned;
       }
-      const result = await this.actionService.executeFieldAction(input.pageContextId, input.section, input.field, input.fieldAction, rowTargeted);
+      const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
       if (!isOk(result)) return result;
       const bizErr = classifyBusinessError(result.value.events, this.repo);
       if (bizErr !== null) return err(bizErr);

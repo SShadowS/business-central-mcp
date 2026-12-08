@@ -178,10 +178,13 @@ export class ActionDisabledError extends ProtocolError {
 }
 
 /**
- * The dialog to answer has another dialog open on top of it. BC only accepts input on the
- * topmost modal form (`LogicalModalityVerifier`); answering a lower one raises
- * `LogicalModalityViolationException`, and recovering from that closes the dialogs above it
- * and can reset the session. Refused locally, nothing sent.
+ * The dialog to answer has another dialog open on top of it. This rule is ours and stricter
+ * than BC's: the web client's verifier is built with `isDialogOwnerExempt: true`
+ * (`WebLogicalModalityVerifierFactory`), so BC also accepts input on the root form that owns
+ * the top dialog (`LogicalModalityVerifier.IsUnderModalForm`). Any other form under a modal
+ * raises `LogicalModalityViolationException`, whose recovery closes the dialogs above it and
+ * can reset the session (hit live). Owners are not tracked here, so every dialog under
+ * another is refused, nothing sent.
  */
 export class DialogNotOnTopError extends ProtocolError {
   constructor(public readonly dialogFormId: string, public readonly topDialogFormId: string) {

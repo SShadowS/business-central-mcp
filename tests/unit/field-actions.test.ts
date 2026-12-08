@@ -243,6 +243,34 @@ describe('ActionService.executeFieldAction', () => {
     expect(sent[0]).toMatchObject({ formId: 'L1', controlPath: 'server:c[0]/cr/c[1]' });
   });
 
+  it('a refused list-cell action does not move the row (checks run before SetCurrentRow)', async () => {
+    const { repo, svc, sent } = setup();
+    const lines = [...repo.get('pc:1')!.sections.values()].find(s => s.kind === 'lines')!;
+    const selectRow = vi.fn(async () => ok({}));
+    const op = new ExecuteActionOperation(svc, repo, { selectRow } as any, { capture: async () => ({ downloads: [], externalUris: [] }) } as any, 100);
+    const r = await op.execute({ pageContextId: 'pc:1', section: lines.sectionId, bookmark: 'BM1', field: 'No.', fieldAction: 'drillDown' });
+    expect(!r.ok && r.error.code).toBe('FIELD_NOT_FOUND');
+    expect(selectRow).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
+  it('re-checks a cell action after the row moved: disabled on the new row is refused, row selected', async () => {
+    const { repo, svc, sent } = setup();
+    const lines = [...repo.get('pc:1')!.sections.values()].find(s => s.kind === 'lines')!;
+    // Selecting the row makes BC re-publish the column's cell action as disabled.
+    const selectRow = vi.fn(async () => {
+      repo.applyEvents([{ type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[0]/cr/c[1]',
+        changes: { DrillDownAction: { t: 'ofact', SystemAction: 120, Enabled: false } } } as BCEvent]);
+      return ok({});
+    });
+    const op = new ExecuteActionOperation(svc, repo, { selectRow } as any, { capture: async () => ({ downloads: [], externalUris: [] }) } as any, 100);
+    const r = await op.execute({ pageContextId: 'pc:1', section: lines.sectionId, bookmark: 'BM2', field: 'Quantity Shipped', fieldAction: 'drillDown' });
+    expect(selectRow).toHaveBeenCalled();
+    expect(!r.ok && r.error.code).toBe('ACTION_DISABLED');
+    expect(!r.ok && r.error.message).toMatch(/row was selected/);
+    expect(sent).toEqual([]);
+  });
+
   it('lists cellActions on the lines section', () => {
     const { repo } = setup();
     const ctx = repo.get('pc:1')!;
