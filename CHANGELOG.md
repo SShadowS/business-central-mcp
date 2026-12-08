@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `npm run build:dxt`, and so the unit suite, rewrote the tracked `manifest.json` to the
+  `package.json` version, leaving the working tree dirty. The build now stamps the version into
+  `dist-dxt/manifest.json`, validates and packages that copy, and never writes `manifest.json`.
+
 ## [3.1.1] - 2026-12-08
 
 ### Fixed

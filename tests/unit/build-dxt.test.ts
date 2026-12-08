@@ -6,11 +6,15 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const dxtPath = resolve(repoRoot, 'dist-dxt/business-central-mcp.dxt');
+const builtManifestPath = resolve(repoRoot, 'dist-dxt/manifest.json');
 const manifestPath = resolve(repoRoot, 'manifest.json');
 const packageJsonPath = resolve(repoRoot, 'package.json');
 
 describe('build-dxt', () => {
+  let trackedManifestBefore: string;
+
   beforeAll(() => {
+    trackedManifestBefore = readFileSync(manifestPath, 'utf8');
     execSync('npm run build:dxt', { cwd: repoRoot, stdio: 'inherit' });
   }, 60_000); // hookTimeout: build:dxt spawns `npx @anthropic-ai/dxt validate`, slow on cold cache
 
@@ -22,9 +26,13 @@ describe('build-dxt', () => {
     expect(statSync(dxtPath).size).toBeGreaterThan(1024);
   });
 
-  it('syncs manifest.json version to package.json version', () => {
+  it('packages a manifest stamped with the package.json version', () => {
     const pkg = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    expect(manifest.version).toBe(pkg.version);
+    const built = JSON.parse(readFileSync(builtManifestPath, 'utf8'));
+    expect(built.version).toBe(pkg.version);
+  });
+
+  it('leaves the tracked manifest.json untouched', () => {
+    expect(readFileSync(manifestPath, 'utf8')).toBe(trackedManifestBefore);
   });
 });

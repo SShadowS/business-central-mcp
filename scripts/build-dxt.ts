@@ -14,21 +14,26 @@ const readmePath = resolve(repoRoot, 'README.md');
 const licensePath = resolve(repoRoot, 'LICENSE');
 const outDir = resolve(repoRoot, 'dist-dxt');
 const outPath = resolve(outDir, 'business-central-mcp.dxt');
+/** The manifest that goes into the .dxt: manifest.json with package.json's version. */
+const builtManifestPath = resolve(outDir, 'manifest.json');
 
-function syncManifestVersion(): string {
+/**
+ * package.json is the only version source. The tracked manifest.json is never written: the
+ * build stamps the version into its own copy under dist-dxt/, so a build (and the unit suite,
+ * which runs one) leaves the working tree clean.
+ */
+function writeBuiltManifest(): string {
   const pkg = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  if (manifest.version !== pkg.version) {
-    manifest.version = pkg.version;
-    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-    console.log(`[build-dxt] synced manifest.json version -> ${pkg.version}`);
-  }
+  manifest.version = pkg.version;
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(builtManifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   return pkg.version;
 }
 
 function validateManifest(): void {
   try {
-    execSync('npx -y @anthropic-ai/dxt validate manifest.json', {
+    execSync(`npx -y @anthropic-ai/dxt validate "${builtManifestPath}"`, {
       cwd: repoRoot,
       stdio: 'inherit',
     });
@@ -47,7 +52,6 @@ function ensurePrereqs(): void {
 }
 
 async function buildZip(): Promise<void> {
-  mkdirSync(outDir, { recursive: true });
   await new Promise<void>((resolveZip, rejectZip) => {
     const output = createWriteStream(outPath);
     const archive = archiver('zip', { zlib: { level: 9 } });
@@ -58,7 +62,7 @@ async function buildZip(): Promise<void> {
     });
     archive.on('error', rejectZip);
     archive.pipe(output);
-    archive.file(manifestPath, { name: 'manifest.json' });
+    archive.file(builtManifestPath, { name: 'manifest.json' });
     archive.file(iconPath, { name: 'icon.png' });
     archive.file(readmePath, { name: 'README.md' });
     archive.file(licensePath, { name: 'LICENSE' });
@@ -68,7 +72,7 @@ async function buildZip(): Promise<void> {
 
 async function main(): Promise<void> {
   ensurePrereqs();
-  const version = syncManifestVersion();
+  const version = writeBuiltManifest();
   validateManifest();
   await buildZip();
   const sizeKb = (statSync(outPath).size / 1024).toFixed(1);
