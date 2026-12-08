@@ -27,7 +27,7 @@
     "start:stdio": "tsx src/stdio-adapter.ts",
     "start:stdio-direct": "tsx src/stdio-server.ts",
     "prepublishOnly": "tsc --noEmit && npm run clean && tsc",
-    "validate:dxt": "npx -y @anthropic-ai/dxt validate manifest.json",
+    "validate:dxt": "tsx scripts/build-dxt.ts --validate-only",
     "build:dxt": "tsx scripts/build-dxt.ts",
     "smoke:prod": "node scripts/smoke-prod-install.mjs"
   },

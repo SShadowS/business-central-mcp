@@ -35,4 +35,8 @@ describe('build-dxt', () => {
   it('leaves the tracked manifest.json untouched', () => {
     expect(readFileSync(manifestPath, 'utf8')).toBe(trackedManifestBefore);
   });
+
+  it('keeps the placeholder version in the tracked manifest.json (the build stamps the real one)', () => {
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8')).version).toBe('0.0.0');
+  });
 });
