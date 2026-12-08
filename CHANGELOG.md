@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Field AssistEdit and DrillDown (AL `OnAssistEdit` / `OnDrillDown`, FlowField drill-downs).
+  Fields list `assistEdit` / `drillDown` (true = enabled, false = BC disabled it), and list
+  sections list the columns whose cells have one in `cellActions: [{ column, assistEdit?, drillDown? }]`.
+  `bc_execute_action { field, fieldAction: "assistEdit" | "drillDown" }` runs one: on a card or
+  FactBox field, or on a list cell with `bookmark` / `rowIndex` (and `section`, e.g. `"lines"`).
+  Pages it opens come back in `openedPages`, modal pages and confirms in `dialogsOpened`, values
+  it sets in `updatedFields`.
+
+### Changed
+
+- **Breaking:** `isLookup` now means the field has a Lookup action only. An AssistEdit-only field
+  (e.g. "No." with its number series) used to report `isLookup: true`, and `bc_lookup` then failed
+  on it; it now reports `assistEdit` instead, and `bc_lookup` points at `bc_execute_action`.
+
 ## [3.1.1] - 2026-12-08
 
 ### Fixed

@@ -5,6 +5,11 @@
 **Size:** M (was S — the output model has to cover every AssistEdit outcome, not one)
 **Build order:** 3 of 7 (see [gap analysis](2026-07-24-mcp-gap-analysis.md))
 **Branch:** `feat/assist-edit`
+**Status (2026-12-08):** implemented, with these departures from the design below: AssistEdit and
+DrillDown both run through `bc_execute_action { field, fieldAction }` (a mutating, ledger-gated
+tool), not a `mode` on the read-only `bc_lookup`; repeater cells are in scope, because the cell
+templates under `rc.CurrentRow` do carry the action objects (live recordings of pages 22 and 42).
+See CLAUDE.md "Field AssistEdit / DrillDown".
 
 ## Problem
 
