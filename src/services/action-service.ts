@@ -17,7 +17,7 @@ import type { BCEvent, InvokeActionInteraction, SetCurrentRowInteraction } from 
 import { SystemAction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
-import type { RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
+import type { ActionNode, RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
@@ -96,6 +96,34 @@ export interface FieldActionPlan {
   readonly column?: { readonly repeaterPath: string; readonly columnPath: string };
 }
 
+/**
+ * An event that a SystemAction BC did not run can still produce: the completion itself, and
+ * form-level bookkeeping (`PendingUpdates`) or an action's own `Enabled`. Anything else (a dialog,
+ * a form, rows, a field value, an Editable flip from Edit) means the action ran.
+ */
+function isNoOpEvent(event: BCEvent): boolean {
+  if (event.type === 'InvokeCompleted') return true;
+  if (event.type !== 'PropertyChanged') return false;
+  return Object.keys(event.changes).every(k => k === 'PendingUpdates' || k === 'Enabled');
+}
+
+/**
+ * The enabled flag of every visible action in `form` with this SystemAction: tree action nodes
+ * (Visible needs every ancestor group visible) and the repeaters' header/row actions.
+ */
+function offeredSystemAction(form: FormState, systemAction: number): boolean[] {
+  const groupVis = treeGroupVisibility(form.root);
+  const fromTree = treeActions(form.root)
+    .filter(a => a.systemAction === systemAction && isEffectivelyVisible(form.root, a.controlPath, groupVis))
+    .map(a => a.properties.enabled !== false);
+  const fromRepeaters = [...treeRepeaters(form.root).values()]
+    .filter(r => isEffectivelyVisible(form.root, r.controlPath, groupVis))
+    .flatMap(r => r.rowActions ?? [])
+    .filter(r => r.systemAction === systemAction && r.visible)
+    .map(r => r.enabled);
+  return [...fromTree, ...fromRepeaters];
+}
+
 export class ActionService {
   /** Also hydrates page dialogs an action or wizard step opens (registerDialogs). */
   readonly childFormHydration: ChildFormHydrationStrategy;
@@ -124,41 +152,42 @@ export class ActionService {
     const { form, repeater } = resolved;
     const allActions = treeActions(form.root);
 
-    // Well-known SystemAction fast path
+    // Well-known SystemAction fast path. BC runs a SystemAction through FindContextSystemAction
+    // on `{repeater}/cr/c[0]`, falling back to FindFormActionToExecute: any visible action with
+    // that SystemAction in the form's control sections or its ancestor forms. With none it answers
+    // InvokeCompleted alone and runs nothing (live, BC Online sandbox: Delete on a read-only list),
+    // and the ancestor fallback could reach the HOST page's action from a part (a Delete aimed at a
+    // factbox deleting the card's record). So the section's own form must offer it, visibly.
     const systemActionByName = SYSTEM_ACTION_NAMES.get(actionName.toLowerCase());
     if (systemActionByName !== undefined) {
-      if (selection) {
-        // A selection must reach invokeAction alongside the row-targeting
-        // controlPath executeSystemAction would otherwise compute -- inline
-        // the same resolution (shared via resolveActionControlPath) instead of
-        // delegating, since executeSystemAction's own signature stays selection-free.
+      // Edit runs the repeater's DefaultAction whatever its SystemAction (View when Edit is
+      // disabled; InvokeActionInteraction.GetContextActionToExecute), e.g. on a lookup form with
+      // no Edit action node: sent as before, unchecked.
+      if (systemActionByName === SystemAction.Edit && repeater?.hasDefaultAction) {
         const controlPath = this.resolveActionControlPath(form, repeater, systemActionByName);
         return this.invokeAction(pageContextId, form, controlPath, systemActionByName, 'action', selection);
       }
-      return this.executeSystemAction(pageContextId, systemActionByName, sectionId);
+      const offered = offeredSystemAction(form, systemActionByName);
+      if (offered.length === 0) {
+        // No cross-section hint here: the same SystemAction in another section acts on another
+        // record (the card's Delete is not the Notes part's Delete), so pointing there misleads.
+        return err(this.actionNotFound(ctx, form, undefined, actionName, () => false, false));
+      }
+      // Enabled follows the current row and selection, so a disabled flag alone does not refuse
+      // the call: it is sent, and only a response that shows BC did nothing turns into
+      // ACTION_DISABLED. A stale flag then costs nothing when BC does run the action.
+      const disabled = offered.every(enabled => !enabled);
+      const controlPath = this.resolveActionControlPath(form, repeater, systemActionByName);
+      return this.invokeAction(
+        pageContextId, form, controlPath, systemActionByName, 'action', selection,
+        disabled ? actionName : undefined,
+      );
     }
 
     const lower = actionKey(actionName);
     const actionNode = allActions.find(a => actionKey(a.properties.caption ?? '') === lower);
     if (!actionNode) {
-      // Provide the cross-section hint
-      for (const [otherId, otherSection] of ctx.sections) {
-        if (otherId === (sectionId ?? 'header')) continue;
-        const otherForm = ctx.forms.get(otherSection.formId);
-        if (otherForm && treeActions(otherForm.root).some(a => actionKey(a.properties.caption ?? '') === lower)) {
-          return err(new ActionNotFoundError(
-            `Action '${actionName}' not found in section '${sectionId ?? 'header'}'. It exists in section '${otherId}'. Use section: '${otherId}' to target it.`,
-            { foundInSection: otherId },
-          ));
-        }
-      }
-      const groupVis = treeGroupVisibility(form.root);
-      return err(new ActionNotFoundError(`Action not found: ${actionName}`, {
-        availableActions: allActions
-          .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(form.root, a.controlPath, groupVis))
-          .map(a => plainCaption(a.properties.caption ?? ''))
-          .filter(Boolean),
-      }));
+      return err(this.actionNotFound(ctx, form, sectionId, actionName, a => actionKey(a.properties.caption ?? '') === lower));
     }
     if (actionNode.properties.enabled === false) {
       // BC computes Enabled server-side (ActionControl.Enabled = Action.CanInvoke); invoking a
@@ -167,6 +196,34 @@ export class ActionService {
       return err(new ActionDisabledError(actionName));
     }
     return this.invokeAction(pageContextId, form, actionNode.controlPath, actionNode.systemAction, 'action', selection);
+  }
+
+  /** ACTION_NOT_FOUND, naming another section that has the action, else listing this section's actions. */
+  private actionNotFound(
+    ctx: PageContext,
+    form: FormState,
+    sectionId: string | undefined,
+    actionName: string,
+    matches: (a: ActionNode) => boolean,
+    crossSection = true,
+  ): ActionNotFoundError {
+    for (const [otherId, otherSection] of crossSection ? ctx.sections : []) {
+      if (otherId === (sectionId ?? 'header')) continue;
+      const otherForm = ctx.forms.get(otherSection.formId);
+      if (otherForm && treeActions(otherForm.root).some(matches)) {
+        return new ActionNotFoundError(
+          `Action '${actionName}' not found in section '${sectionId ?? 'header'}'. It exists in section '${otherId}'. Use section: '${otherId}' to target it.`,
+          { foundInSection: otherId },
+        );
+      }
+    }
+    const groupVis = treeGroupVisibility(form.root);
+    return new ActionNotFoundError(`Action not found: ${actionName}`, {
+      availableActions: treeActions(form.root)
+        .filter(a => (a.properties.enabled ?? true) && isEffectivelyVisible(form.root, a.controlPath, groupVis))
+        .map(a => plainCaption(a.properties.caption ?? ''))
+        .filter(Boolean),
+    });
   }
 
   /** Edit/View/DrillDown/New act on the current row only -- they do NOT consume a multi-row selection (Delete does). */
@@ -388,7 +445,7 @@ export class ActionService {
    * (Delete/Edit/View/DrillDown/New) on a page with a repeater address the
    * current row (`cr/c[0]`); everything else resolves to its own action node.
    * Shared by `executeSystemAction` and the SYSTEM_ACTION_NAMES fast path in
-   * `executeAction` (the latter needs it inline to also thread a selection).
+   * `executeAction` (which also threads a selection and the disabled-action check).
    */
   private resolveActionControlPath(form: FormState, repeater: RepeaterNode | null, systemAction: number): string {
     if (repeater && ROW_TARGETING_ACTIONS.has(systemAction)) {
@@ -405,6 +462,8 @@ export class ActionService {
     systemAction: number,
     openedPagePrefix = 'action',
     selection?: RowSelection,
+    /** Set when every action node for this SystemAction reads disabled: the action's name. */
+    disabledAction?: string,
   ): Promise<Result<ActionResult, ProtocolError>> {
     const interaction: InvokeActionInteraction = {
       type: 'InvokeAction',
@@ -433,6 +492,11 @@ export class ActionService {
 
     const events = result.value;
     this.repo.applyToPage(pageContextId, events);
+
+    // The action read disabled and BC answered with nothing but InvokeCompleted: it did not run.
+    if (disabledAction !== undefined && !selection && events.every(isNoOpEvent)) {
+      return err(new ActionDisabledError(disabledAction));
+    }
 
     // Multi-row selection gate. BC computes action enablement server-side
     // (decompiled ActionControl.Enabled = Action.CanInvoke) and pushes

@@ -417,7 +417,7 @@ const ERROR_HINTS: Record<string, string> = {
   VALIDATION_ERROR: 'BC rejected the value, but it stays on the page: BC disables most actions and asks to discard on close until you write a valid value with bc_write_data, or close the page and answer the discard confirm "yes".',
   PAGE_CONTEXT_NOT_FOUND: 'This pageContextId is closed or was dropped (e.g. after SESSION_LOST). Open the page again with bc_open_page.',
   ACTION_NOT_FOUND: 'Use one of availableActions (or availableCues), or pass the section named in foundInSection.',
-  ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record. Re-read the page with bc_read_data and retry.',
+  ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record or row. The same call will be refused again; change that first (bc_read_data shows the page), then call it once more.',
   DIALOG_NOT_ON_TOP: 'Answer the dialog named in topDialogFormId first (bc_respond_dialog with its formId), then retry this one.',
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',

@@ -176,6 +176,22 @@ export interface ActionNode extends NodeBase<'ac'> {
 export interface RepeaterNode extends NodeBase<'rc'> {
   readonly columns: readonly RepeaterColumnNode[];
   readonly children: readonly FormNode[];     // row-cell field templates
+  /**
+   * The repeater's own actions, outside the tree: wire `HeaderActions` (`ha[N]`) and `Actions`
+   * (action lists included). BC finds them for a SystemAction (`FindFormActionToExecute` searches
+   * every control section), e.g. Delete on the Notes/Links parts lives only in `HeaderActions`
+   * (live cronus28 page 21). Kept as of the open: no PropertyChanged updates them.
+   */
+  readonly rowActions?: readonly RowAction[];
+  /** The repeater has a DefaultAction (wire `DefaultAction` / `HasDefaultAction`), which BC runs for Edit. */
+  readonly hasDefaultAction?: true;
+}
+
+export interface RowAction {
+  readonly systemAction: number;
+  readonly caption?: string;
+  readonly enabled: boolean;
+  readonly visible: boolean;
 }
 
 export interface RepeaterColumnNode extends NodeBase<'rcc'> {
