@@ -33,9 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
   modality violation, and the recovery could reset the session and drop every page context.
 - `bc_execute_action` with `New`, `Delete`, `Edit`, `View` or `Refresh` on a section that has no
-  such action returned success and did nothing (live: Delete on a read-only list). It now fails
-  with `ACTION_NOT_FOUND`, listing the section's actions or naming the section that has it, and
-  sends nothing. When the action exists but reads disabled and BC answers with nothing but
+  such action returned success and did nothing (live: Delete on a read-only list), or reached the
+  host page's action from a part (BC falls back to ancestor forms). It now fails with
+  `ACTION_NOT_FOUND`, listing the section's actions, and sends nothing. Actions in a list's header
+  (Delete on the Notes and Links parts) count; Edit on a list with a default action is sent as
+  before. When the action exists but reads disabled and BC answers with nothing but
   `InvokeCompleted`, it fails with `ACTION_DISABLED`; a disabled flag alone never refuses the
   call, since it follows the current row.
 - `npm run build:dxt`, and so the unit suite, rewrote the tracked `manifest.json` to the

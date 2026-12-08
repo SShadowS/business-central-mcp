@@ -665,11 +665,9 @@ describe('ActionService.executeAction — well-known system action the page does
     expect(session.invoke.mock.calls[0]![0]).toMatchObject({ controlPath: 'server:c[0]/cr/c[0]', systemAction: 20 });
   });
 
-  it('names the section that does offer the action', async () => {
+  it('does not point at another section that has the action: it would act on another record', async () => {
     const session = makeSession();
     const repo = makeRepo([], { actions: [{ t: 'ac', SystemAction: 20, Caption: 'Delete Line' }] });
-    const other = [...repo.get('pc:1')!.sections.keys()].find(k => k !== 'header');
-    expect(other).toBeDefined();
     const svc = new ActionService(session as any, repo, logger);
 
     const result = await svc.executeAction('pc:1', 'Delete');
@@ -677,8 +675,63 @@ describe('ActionService.executeAction — well-known system action the page does
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('ACTION_NOT_FOUND');
-    expect(result.error.message).toContain(`section '${other}'`);
+    expect(result.error.message).not.toContain('exists in section');
+    expect((result.error as any).foundInSection).toBeUndefined();
     expect(session.invoke).not.toHaveBeenCalled();
+  });
+
+  it("counts a list's HeaderActions and Actions (Delete on a Notes part lives only there)", async () => {
+    const session = makeSession();
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1', { isModal: false });
+    repo.applyEvents([{
+      type: 'FormCreated', formId: 'F1',
+      controlTree: {
+        t: 'lf', ServerId: 'F1', PageType: 1,
+        Children: [{
+          t: 'rc', Columns: [{ t: 'rcc', Caption: 'Note' }],
+          HeaderActions: [{ t: 'ac', SystemAction: 10, Caption: 'New' }, { t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: false }],
+          Actions: [{ t: 'alc', Children: [{ t: 'ac', SystemAction: 60, Caption: 'View' }] }],
+        }],
+      },
+    } as BCEvent]);
+    const svc = new ActionService(session as any, repo, logger);
+
+    expect((await svc.executeAction('pc:1', 'Delete')).ok).toBe(false); // disabled + InvokeCompleted only
+    expect(session.invoke).toHaveBeenCalledTimes(1);
+    expect(session.invoke.mock.calls[0]![0]).toMatchObject({ controlPath: 'server:c[0]/cr/c[0]', systemAction: 20 });
+    expect((await svc.executeAction('pc:1', 'View')).ok).toBe(true);
+    expect((await svc.executeAction('pc:1', 'Refresh')).ok).toBe(false);
+    expect(session.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('a hidden action is not offered (BC only finds visible ones)', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 20, Caption: 'Delete', Visible: false }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(!result.ok && result.error.code).toBe('ACTION_NOT_FOUND');
+    expect(session.invoke).not.toHaveBeenCalled();
+  });
+
+  it('sends Edit unchecked when the repeater has a DefaultAction (BC runs it for Edit)', async () => {
+    const session = makeSession();
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1', { isModal: false });
+    repo.applyEvents([{
+      type: 'FormCreated', formId: 'F1',
+      controlTree: {
+        t: 'lf', ServerId: 'F1', PageType: 1,
+        Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], HasDefaultAction: true, DefaultAction: { t: 'ofact', Caption: 'Open', Enabled: false } }],
+      },
+    } as BCEvent]);
+    const svc = new ActionService(session as any, repo, logger);
+
+    const result = await svc.executeAction('pc:1', 'Edit');
+
+    expect(result.ok).toBe(true);
+    expect(session.invoke.mock.calls[0]![0]).toMatchObject({ controlPath: 'server:c[0]/cr/c[0]', systemAction: 40 });
   });
 
   it('returns ACTION_DISABLED when the action reads disabled and BC answers with InvokeCompleted only', async () => {
@@ -721,5 +774,22 @@ describe('ActionService.executeAction — well-known system action the page does
     const result = await svc.executeAction('pc:1', 'Refresh');
 
     expect(result.ok).toBe(true);
+  });
+});
+
+describe('repeater header/row actions from a live recording (Customer Card 21)', () => {
+  it('the Notes and Links parts carry Delete in HeaderActions only, kept as rowActions', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { buildFormTree } = await import('../../src/protocol/form-tree-builder.js');
+    const { repeaters } = await import('../../src/protocol/form-views.js');
+    const rec = JSON.parse(readFileSync(new URL('../recordings/page21-control-tree.json', import.meta.url), 'utf8'));
+    const card = rec.formCreatedEvents[0].controlTree;
+    for (const i of [22, 23]) {
+      const partLf = card.Children[i].Children[0];
+      const reps = [...repeaters(buildFormTree(partLf)).values()];
+      const rowActions = reps.flatMap(r => r.rowActions ?? []);
+      expect(rowActions.some(a => a.systemAction === 20)).toBe(true);
+      expect(reps.some(r => r.hasDefaultAction)).toBe(true);
+    }
   });
 });

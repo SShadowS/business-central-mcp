@@ -7,7 +7,7 @@
 // (sc/dc/bc/...) are emitted by Microsoft.Dynamics.Framework.UI.Client.LogicalControlSerializer.
 
 import type {
-  FormNode, LogicalFormNode, GroupNode, FieldNode, ActionNode, RepeaterNode,
+  FormNode, LogicalFormNode, GroupNode, FieldNode, ActionNode, RepeaterNode, RowAction,
   RepeaterColumnNode, FormHostNode, FilterNode, StackGroupNode, CueFieldNode,
   UnknownNode, NodeProperties, FieldType, FieldActions,
 } from './form-node.js';
@@ -171,6 +171,30 @@ function buildAction(obj: Record<string, unknown>, controlPath: string, insideRe
   };
 }
 
+/** Actions in a repeater's `HeaderActions` / `Actions`, flattened through action lists (`alc`). */
+function readRowActions(obj: Record<string, unknown>): RowAction[] {
+  const out: RowAction[] = [];
+  const visit = (raw: unknown): void => {
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const a = item as Record<string, unknown>;
+      if (a.t === 'ac' && typeof a.SystemAction === 'number' && a.SystemAction !== 0) {
+        out.push({
+          systemAction: a.SystemAction,
+          ...(typeof a.Caption === 'string' ? { caption: a.Caption } : {}),
+          enabled: a.Enabled !== false,
+          visible: a.Visible !== false,
+        });
+      }
+      visit(a.Children);
+    }
+  };
+  visit(obj.HeaderActions);
+  visit(obj.Actions);
+  return out;
+}
+
 function buildRepeater(obj: Record<string, unknown>, controlPath: string): RepeaterNode {
   const columns: RepeaterColumnNode[] = [];
   const rawCols = obj.Columns;
@@ -237,12 +261,15 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
     }
   }
 
+  const rowActions = readRowActions(obj);
   return {
     type: 'rc',
     controlPath,
     properties: readProperties(obj),
     columns,
     children,
+    ...(rowActions.length > 0 ? { rowActions } : {}),
+    ...(obj.HasDefaultAction === true || (obj.DefaultAction && typeof obj.DefaultAction === 'object') ? { hasDefaultAction: true as const } : {}),
   };
 }
 
