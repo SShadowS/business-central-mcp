@@ -97,7 +97,7 @@ export const NavigateSchema = z.object({
 export const RespondDialogSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID of the page that triggered the dialog.'),
   dialogFormId: z.string().min(1).describe('Dialog form ID (formId) from a dialogsOpened entry; a report request page is bc_run_report\'s first dialogsOpened entry.'),
-  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal info page, "print"/"preview" press the Print or Preview button of a report request page.'),
+  response: z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']).describe('"ok" confirms, "cancel" dismisses, "yes"/"no" answers a question, "abort" force-closes, "close" closes a modal page the way its close button does, which SAVES its changes (BC may ask to confirm first: answer that confirm next), "print"/"preview" press the Print or Preview button of a report request page.'),
 });
 
 export const SwitchCompanySchema = z.object({
@@ -272,7 +272,7 @@ const SectionField = z.strictObject({
   selectedOption: z.object({ text: z.string().optional(), value: z.string().optional() }).optional(),
   tab: z.string().optional(),
 });
-const DialogResponse = z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'print', 'preview']);
+const DialogResponse = z.enum(['ok', 'cancel', 'yes', 'no', 'abort', 'close', 'print', 'preview']);
 const OpenedDialog = z.strictObject({
   pageContextId: z.string(),
   formId: z.string(),

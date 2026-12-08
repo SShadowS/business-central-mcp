@@ -177,6 +177,21 @@ export class ActionDisabledError extends ProtocolError {
   }
 }
 
+/**
+ * The dialog to answer has another dialog open on top of it. BC only accepts input on the
+ * topmost modal form (`LogicalModalityVerifier`); answering a lower one raises
+ * `LogicalModalityViolationException`, and recovering from that closes the dialogs above it
+ * and can reset the session. Refused locally, nothing sent.
+ */
+export class DialogNotOnTopError extends ProtocolError {
+  constructor(public readonly dialogFormId: string, public readonly topDialogFormId: string) {
+    super(
+      `Dialog ${dialogFormId} cannot be answered yet: dialog ${topDialogFormId} is open on top of it. Answer ${topDialogFormId} first (it is in the dialogsOpened of your last call), then this one. Nothing was sent.`,
+      undefined, 'DIALOG_NOT_ON_TOP',
+    );
+  }
+}
+
 export class SectionNotFoundError extends ProtocolError {
   constructor(message: string, public readonly availableSections: string[]) {
     super(message, undefined, 'SECTION_NOT_FOUND');
@@ -400,6 +415,7 @@ const ERROR_HINTS: Record<string, string> = {
   PAGE_CONTEXT_NOT_FOUND: 'This pageContextId is closed or was dropped (e.g. after SESSION_LOST). Open the page again with bc_open_page.',
   ACTION_NOT_FOUND: 'Use one of availableActions (or availableCues), or pass the section named in foundInSection.',
   ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record. Re-read the page with bc_read_data and retry.',
+  DIALOG_NOT_ON_TOP: 'Answer the dialog named in topDialogFormId first (bc_respond_dialog with its formId), then retry this one.',
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',
