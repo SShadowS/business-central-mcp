@@ -358,7 +358,13 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
     repo.applyEvents([{
       type: 'FormCreated',
       formId: 'root',
-      controlTree: { t: 'lf', ServerId: 'root', PageType: 1, Children: [] },
+      controlTree: {
+        t: 'lf', ServerId: 'root', PageType: 1,
+        Children: [
+          { t: 'ac', SystemAction: 20, Caption: 'Delete' },
+          { t: 'ac', SystemAction: 30, Caption: 'Refresh' },
+        ],
+      },
     } as BCEvent]);
     return repo;
   }
@@ -436,7 +442,10 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
       formId: 'F1',
       controlTree: {
         t: 'lf', ServerId: 'F1', PageType: 1,
-        Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] }],
+        Children: [
+          { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] },
+          { t: 'ac', SystemAction: 20, Caption: 'Delete' },
+        ],
       },
     } as BCEvent]);
     const svc = new ActionService(session as any, repo, logger);
@@ -584,5 +593,133 @@ describe('ActionService.isCurrentRowOnlyAction', () => {
 
   it('returns false for Delete (consumes the selection)', () => {
     expect(svc.isCurrentRowOnlyAction('Delete')).toBe(false);
+  });
+});
+
+describe('ActionService.executeAction — well-known system action the page does not offer or cannot run', () => {
+  const logger: any = { info() {}, debug() {}, warn() {}, error() {} };
+  const completed: BCEvent = {
+    type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [{ invocationId: 'cb1', durationMs: 0 }],
+  } as BCEvent;
+
+  function makeSession(events: BCEvent[] = [completed]) {
+    return {
+      invoke: vi.fn(async (_interaction: unknown, ..._rest: unknown[]) => ok(events)),
+      invokeSequence: vi.fn(async (_interactions: unknown[], ..._rest: unknown[]) => ok(events)),
+    };
+  }
+
+  /** A list page (repeater at server:c[0]) with the given action nodes. */
+  function makeRepo(actions: Array<Record<string, unknown>>, extraSection?: { actions: Array<Record<string, unknown>> }) {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1', { isModal: false });
+    repo.applyEvents([{
+      type: 'FormCreated', formId: 'F1',
+      controlTree: {
+        t: 'lf', ServerId: 'F1', PageType: 1,
+        Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] }, ...actions],
+      },
+    } as BCEvent]);
+    if (extraSection) {
+      repo.applyEvents([{
+        type: 'FormCreated', formId: 'F2', parentFormId: 'F1',
+        controlTree: { t: 'lf', ServerId: 'F2', PageType: 1, IsSubForm: true, Caption: 'Lines', Children: extraSection.actions },
+      } as BCEvent]);
+    }
+    return repo;
+  }
+
+  it('refuses Delete with ACTION_NOT_FOUND, sending nothing, when the page has no Delete action', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 60, Caption: 'View' }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ACTION_NOT_FOUND');
+    expect((result.error as any).availableActions).toEqual(['View']);
+    expect(session.invoke).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing system action with bookmarks[] too, before the select+action sequence', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepo([]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete', 'header', { formId: 'F1', controlPath: 'server:c[0]', bookmarks: ['A', 'B'] });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ACTION_NOT_FOUND');
+    expect(session.invokeSequence).not.toHaveBeenCalled();
+  });
+
+  it('matches by SystemAction, not caption ("Delete Line" offers Delete)', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 20, Caption: 'Delete Line' }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(result.ok).toBe(true);
+    expect(session.invoke).toHaveBeenCalledTimes(1);
+    expect(session.invoke.mock.calls[0]![0]).toMatchObject({ controlPath: 'server:c[0]/cr/c[0]', systemAction: 20 });
+  });
+
+  it('names the section that does offer the action', async () => {
+    const session = makeSession();
+    const repo = makeRepo([], { actions: [{ t: 'ac', SystemAction: 20, Caption: 'Delete Line' }] });
+    const other = [...repo.get('pc:1')!.sections.keys()].find(k => k !== 'header');
+    expect(other).toBeDefined();
+    const svc = new ActionService(session as any, repo, logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ACTION_NOT_FOUND');
+    expect(result.error.message).toContain(`section '${other}'`);
+    expect(session.invoke).not.toHaveBeenCalled();
+  });
+
+  it('returns ACTION_DISABLED when the action reads disabled and BC answers with InvokeCompleted only', async () => {
+    const session = makeSession([completed, { type: 'PropertyChanged', formId: 'F1', controlPath: 'server:', changes: { PendingUpdates: 0 } } as BCEvent]);
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: false }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ACTION_DISABLED');
+    expect(session.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('succeeds when the action reads disabled but BC runs it (a confirm opened): the flag was stale', async () => {
+    const dialog = { type: 'DialogOpened', formId: 'confirm-1', controlTree: { t: 'lf', ServerId: 'confirm-1', Children: [] } } as BCEvent;
+    const session = makeSession([completed, dialog]);
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: false }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete');
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.dialog?.formId).toBe('confirm-1');
+  });
+
+  it('succeeds when a disabled-reading Edit changes the page (Editable flips): the action ran', async () => {
+    const session = makeSession([completed, { type: 'PropertyChanged', formId: 'F1', controlPath: 'server:c[0]/co[0]', changes: { Editable: true } } as BCEvent]);
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 40, Caption: 'Edit', Enabled: false }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Edit');
+
+    expect(result.ok).toBe(true);
+  });
+
+  it('an enabled action that BC answers with InvokeCompleted only still succeeds (Refresh)', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepo([{ t: 'ac', SystemAction: 30, Caption: 'Refresh' }]), logger);
+
+    const result = await svc.executeAction('pc:1', 'Refresh');
+
+    expect(result.ok).toBe(true);
   });
 });
