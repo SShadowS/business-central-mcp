@@ -16,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FactBox field, or on a list cell with `bookmark` / `rowIndex` (and `section`, e.g. `"lines"`).
   Pages it opens come back in `openedPages`, modal pages and confirms in `dialogsOpened`, values
   it sets in `updatedFields`.
-
 - A modal page (`kind: "page"`) now lists `close` among its `responses`, as its close button: BC
   saves the page's record changes and hands the AL that opened it the page's exit result (Cancel
   on a page whose only button is Cancel, so AL that checks for OK applies nothing). Such a page
@@ -36,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run build:dxt`, and so the unit suite, rewrote the tracked `manifest.json` to the
   `package.json` version, leaving the working tree dirty. The build now stamps the version into
   `dist-dxt/manifest.json`, validates and packages that copy, and never writes `manifest.json`.
+  `npm run validate:dxt` validates that stamped copy too, and the tracked `manifest.json` holds
+  the placeholder version `0.0.0`, so it can no longer fall behind a release.
 
 ## [3.1.1] - 2026-12-08
 

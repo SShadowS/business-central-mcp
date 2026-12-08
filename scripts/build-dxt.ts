@@ -18,9 +18,10 @@ const outPath = resolve(outDir, 'business-central-mcp.dxt');
 const builtManifestPath = resolve(outDir, 'manifest.json');
 
 /**
- * package.json is the only version source. The tracked manifest.json is never written: the
- * build stamps the version into its own copy under dist-dxt/, so a build (and the unit suite,
- * which runs one) leaves the working tree clean.
+ * package.json is the only version source. The tracked manifest.json is never written and holds
+ * the placeholder version 0.0.0: the build stamps the real version into its own copy under
+ * dist-dxt/, so a build (and the unit suite, which runs one) leaves the working tree clean, and
+ * the tracked file cannot fall behind a release.
  */
 function writeBuiltManifest(): string {
   const pkg = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
@@ -70,10 +71,17 @@ async function buildZip(): Promise<void> {
   });
 }
 
+/** `--validate-only` (npm run validate:dxt): stamp and validate the manifest, build no archive. */
+const validateOnly = process.argv.includes('--validate-only');
+
 async function main(): Promise<void> {
   ensurePrereqs();
   const version = writeBuiltManifest();
   validateManifest();
+  if (validateOnly) {
+    console.log(`[build-dxt] manifest valid for version ${version}`);
+    return;
+  }
   await buildZip();
   const sizeKb = (statSync(outPath).size / 1024).toFixed(1);
   console.log(`[build-dxt] wrote ${outPath} (${sizeKb} KB) for version ${version}`);
