@@ -46,14 +46,16 @@ describe.sequential('Phase 3 Feature Verification', () => {
       pageContextId = unwrap(result).pageContextId;
     });
 
-    it('has isLookup on No. field (AssistEdit)', () => {
+    it('has assistEdit (not isLookup) on No. field', () => {
       const fieldsResult = dataService.getFields(pageContextId);
       expect(isOk(fieldsResult)).toBe(true);
       const fields = unwrap(fieldsResult);
 
+      // "No." carries an AssistEditAction (number series), not a LookupAction.
       const noField = fields.find(f => f.caption === 'No.');
       expect(noField).toBeDefined();
-      expect(noField!.isLookup).toBe(true);
+      expect(noField!.assistEdit).toBeDefined();
+      expect(noField!.isLookup).toBeUndefined();
     });
 
     it('has showMandatory on Name field', () => {

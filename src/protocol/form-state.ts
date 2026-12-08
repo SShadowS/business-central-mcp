@@ -5,8 +5,9 @@ import type {
 } from './types.js';
 import type { FormNode } from './form-node.js';
 import type { NodeProperties } from './form-node.js';
+import { readFieldActions, mergeFieldActions } from './form-node.js';
 import { buildFormTree } from './form-tree-builder.js';
-import { applyPropertyChange } from './form-tree-mutator.js';
+import { applyPropertyChange, buildPathIndex } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters, addIns as treeAddIns } from './form-views.js';
 
 export interface FormState {
@@ -164,15 +165,30 @@ export class FormProjection {
       (nodeChanges as Record<string, unknown>).optionIndex = undefined;
     }
 
+    // Field actions (AssistEditAction / DrillDownAction / LookupAction): BC re-publishes an
+    // action object when its Enabled changes (EditLogicalControlObserver). A current-row
+    // cell (`{repeater}/cr/c[N]`) has no node of its own: its actions are its column's
+    // (`co[N]`, built from the same cell template). Only the actions go there: the cell's
+    // value and Editable belong to the one current row, not to the column.
+    const { actions: actionChange, mentioned } = readFieldActions(changes);
+    let root = form.root;
+    if (mentioned) {
+      const cell = /^(.*)\/cr\/c\[(\d+)\]$/.exec(event.controlPath);
+      const target = cell ? `${cell[1]}/co[${cell[2]}]` : event.controlPath;
+      const node = buildPathIndex(root).get(target);
+      if (node) {
+        const merged = mergeFieldActions(node.properties.fieldActions, actionChange);
+        root = applyPropertyChange(root, target, { fieldActions: merged });
+      }
+    }
+
     // Nothing this reducer tracks changed (e.g. an event carrying only
     // ValidationResults / ShowMandatory / Items). Return the same reference so
     // the "no change → same root" contract holds and the WeakMap view caches
     // are not needlessly invalidated.
-    if (Object.keys(nodeChanges).length === 0) return form;
-
-    const newRoot = applyPropertyChange(form.root, event.controlPath, nodeChanges);
-    if (newRoot === form.root) return form;
-    return { ...form, root: newRoot };
+    if (Object.keys(nodeChanges).length > 0) root = applyPropertyChange(root, event.controlPath, nodeChanges);
+    if (root === form.root) return form;
+    return { ...form, root };
   }
 
   private applyBookmarkChanged(form: FormState, event: BookmarkChangedEvent): FormState {

@@ -8,6 +8,7 @@ import {
   ActionNotFoundError,
   ActionDisabledError,
   AddInNotFoundError,
+  FieldNotFoundError,
 } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
@@ -16,9 +17,9 @@ import type { BCEvent, InvokeActionInteraction, SetCurrentRowInteraction } from 
 import { SystemAction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
-import type { RepeaterNode } from '../protocol/form-node.js';
+import type { RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { actions as treeActions, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption } from '../protocol/form-views.js';
+import { actions as treeActions, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
@@ -52,6 +53,14 @@ const SYSTEM_ACTION_NAMES: Map<string, number> = new Map([
  * from executeOnCue), but isCurrentRowOnlyAction must still classify a
  * caller-supplied action:'DrillDown' string correctly for bookmarks[] validation.
  */
+/** The SystemAction each field action sends (decompiled SystemAction.cs). */
+const FIELD_ACTION_SYSTEM_ACTIONS: Readonly<Record<Exclude<FieldActionKind, 'lookup'>, number>> = {
+  assistEdit: SystemAction.AssistEdit,
+  drillDown: SystemAction.DrillDown,
+};
+
+export type InvocableFieldAction = keyof typeof FIELD_ACTION_SYSTEM_ACTIONS;
+
 const CURRENT_ROW_ONLY_ACTION_NAMES: ReadonlySet<string> = new Set(['edit', 'view', 'drilldown', 'new']);
 
 export interface ActionResult {
@@ -193,6 +202,79 @@ export class ActionService {
     // invokeAction registers any ownerless FormCreated the drill-down opens as
     // its own page context (prefix 'cue'), so the new list page is addressable.
     return this.invokeAction(pageContextId, form, cue.controlPath, SystemAction.DrillDown, 'cue');
+  }
+
+  /**
+   * Run a field's own action: AssistEdit (100, the `...` button, AL OnAssistEdit) or
+   * DrillDown (120, a FlowField or AL OnDrillDown). The InvokeAction goes to the field's
+   * control: BC resolves it with `FindContextSystemAction` on that control, which finds the
+   * control's own AssistEditAction / DrillDownAction (decompiled `EditLogicalControl`,
+   * `InvokeActionInteraction.GetContextActionToExecute`). A list column is addressed as its
+   * cell in the current row, `{repeater}/cr/c[N]` (N = the column index, the `cr` viewport's
+   * children align with the columns); the caller positions the row first. Without the
+   * field's own action the lookup would walk up to the row's DefaultAction (open the
+   * record), so a field without the action is refused locally, nothing sent.
+   *
+   * Whatever the AL does comes back like any action: a page it opens (FormCreated,
+   * registered as its own page context), a modal page or confirm (DialogOpened), a value it
+   * sets on the host (PropertyChanged), or an error dialog.
+   */
+  async executeFieldAction(
+    pageContextId: string,
+    sectionId: string | undefined,
+    field: string,
+    kind: InvocableFieldAction,
+    rowTargeted: boolean,
+  ): Promise<Result<ActionResult, ProtocolError>> {
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    const resolved = resolveSection(ctx, sectionId, 'header');
+    if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
+    const { form, repeater } = resolved;
+    const want = field.toLowerCase();
+    const systemAction = FIELD_ACTION_SYSTEM_ACTIONS[kind];
+
+    const columnIndex = repeater
+      ? repeater.columns.findIndex(c => (c.properties.caption ?? '').toLowerCase() === want || c.controlPath === field)
+      : -1;
+    if (repeater && columnIndex >= 0) {
+      const col = repeater.columns[columnIndex]!;
+      const enabled = col.properties.fieldActions?.[kind];
+      if (enabled === undefined) {
+        return err(new FieldNotFoundError(`Column '${field}' has no ${kind}.`, {
+          availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined)
+            .map(c => c.properties.caption ?? '').filter(Boolean),
+        }));
+      }
+      if (!enabled) return err(new ActionDisabledError(`${kind} on ${field}`, `The ${kind} of column '${field}' is disabled.`));
+      if (col.properties.visible === false) {
+        return err(new ActionDisabledError(`${kind} on ${field}`, `Column '${field}' is hidden, so its ${kind} cannot run.`));
+      }
+      if (!rowTargeted) {
+        return err(new ProtocolError(`'${field}' is a column of a list of rows: pass bookmark or rowIndex to say which row's cell to ${kind === 'drillDown' ? 'drill down on' : 'assist-edit'}.`));
+      }
+      const index = /co\[(\d+)\]$/.exec(col.controlPath)?.[1];
+      if (index === undefined) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
+      return this.invokeAction(pageContextId, form, `${repeater.controlPath}/cr/c[${index}]`, systemAction, kind.toLowerCase());
+    }
+
+    const node = findField(form.root, field);
+    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(fieldName).filter(Boolean);
+    if (!node) {
+      return err(new FieldNotFoundError(`Field not found: ${field}`, {
+        availableFields: withAction(),
+        ...(repeater ? { availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined).map(c => c.properties.caption ?? '').filter(Boolean) } : {}),
+      }));
+    }
+    const enabled = node.properties.fieldActions?.[kind];
+    if (enabled === undefined) {
+      return err(new FieldNotFoundError(`Field '${field}' has no ${kind}.`, { availableFields: withAction() }));
+    }
+    if (!enabled) return err(new ActionDisabledError(`${kind} on ${field}`, `The ${kind} of field '${field}' is disabled.`));
+    if (!isEffectivelyVisible(form.root, node.controlPath, treeGroupVisibility(form.root))) {
+      return err(new ActionDisabledError(`${kind} on ${field}`, `Field '${field}' is hidden, so its ${kind} cannot run.`));
+    }
+    return this.invokeAction(pageContextId, form, node.controlPath, systemAction, kind.toLowerCase());
   }
 
   /**

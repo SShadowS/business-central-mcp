@@ -4,7 +4,7 @@
 // (ControlField, ActionInfo). Used at the MCP boundary only -- internal
 // code reads FieldNode/ActionNode directly via form-views.ts.
 
-import type { FieldNode, FormNode } from './form-node.js';
+import { fieldActionFlags, type FieldNode, type FormNode } from './form-node.js';
 import { ancestorGroupPaths } from './form-tree-walk.js';
 import type { ControlField } from './types.js';
 import { fieldName } from './form-views.js';
@@ -19,8 +19,7 @@ export function fieldNodeToControlField(root: FormNode, f: FieldNode): ControlFi
     stringValue: f.properties.stringValue,
     value: f.properties.objectValue ?? f.properties.stringValue,
     columnBinderName: f.columnBinder?.name,
-    ...(f.hasLookup ? { isLookup: true } : {}),
-    ...(f.hasLookup && f.canShowSimpleLookup === false ? { lookupCustom: true } : {}),
+    ...fieldActionFlags(f.properties, f.canShowSimpleLookup),
     ...(f.properties.showMandatory ? { showMandatory: true } : {}),
     ancestorGroupPaths: ancestorGroupPaths(root, f.controlPath),
   };
