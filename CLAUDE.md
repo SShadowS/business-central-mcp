@@ -111,6 +111,7 @@ A `businesscentral.dynamics.com/{aadTenant}/{env}` URL selects `authMode: 'SaasW
 - OpenSession `tenantId` is the cluster runtime id (`msft1…`) from `/api/deployment`, via `ConnectionFactory.sessionTenantId` after `prepare()`. Config `bc.tenantId` stays the AAD GUID.
 - Downloads use the tab HTTPS base (`ConnectionBinding.httpBaseUrl` on the last `prepare()`), same-session cookies.
 - `SessionManager` does not retry `SIGN_IN_REQUIRED` / `URL_ELICITATION_REQUIRED`.
+- `NavCancelCredentialPromptException` (#69): BC's web server opens the NST connection with the token in `WebSessionState.SecurityToken` (filled by AUTHENTICATETOKEN); when the server drops that state the cookies outlive it and OpenSession answers this (decompiled `ConnectionEstablisher.PromptForCredentials`, `NavWebClientCredentialProvider`; `NavWebClientExceptionHandler` marks it IsFatal). `isFatalRpcError` kills the session on it; on OpenSession `SessionFactory` calls `credentialsRejected()`: SaaS rebinds the cluster, and a rejection right after a fresh bind drops the portal cookies (stored file too) so the next call opens sign-in. Other providers just `invalidate()`. Unit-tested only, not seen live.
 - Do not import `scripts/proto-saas-*` or `ensure-chromium.ts` from `src/`.
 
 Reference: `docs/superpowers/specs/2026-08-15-saas-web-session-design.md`.

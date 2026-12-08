@@ -6,6 +6,7 @@ import { InteractionEncoder } from '../protocol/interaction-encoder.js';
 import { BCSession, DEFAULT_LIVENESS, type InvokeLiveness } from './bc-session.js';
 import type { Logger } from '../core/logger.js';
 import type { SessionCreateError } from './session-create-error.js';
+import { isCredentialPromptError } from './rpc-error-classifier.js';
 
 export class SessionFactory {
   constructor(
@@ -54,7 +55,8 @@ export class SessionFactory {
         session.close();
         // A connect that did not end in an open session drops the sign-in, the
         // same rule ConnectionFactory applies to a failed upgrade (#48).
-        this.connectionFactory.invalidateAuth();
+        if (isCredentialPromptError(initResult.error.message)) this.connectionFactory.credentialsRejected();
+        else this.connectionFactory.invalidateAuth();
         return err(new ConnectionError(`Session initialization failed: ${initResult.error.message}`));
       }
       return ok(session);

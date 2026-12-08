@@ -71,6 +71,8 @@ export class SaasWebSessionProvider implements IBCAuthProvider {
   private shellUnclassifiableLast: number | undefined;
   private failedEpisodes = 0;
   private clusterBound = false;
+  /** The last prepare() posted AUTHENTICATETOKEN (not the warm mintTab path). */
+  private freshBind = false;
   private inflight: Promise<Result<AuthResult, AuthFailure>> | null = null;
 
   constructor(private readonly opts: SaasWebSessionProviderOpts) {
@@ -221,6 +223,7 @@ export class SaasWebSessionProvider implements IBCAuthProvider {
   }
 
   private async bindAndMint(): Promise<Result<PreparedConnection, AuthFailure>> {
+    this.freshBind = false;
     if (this.clusterBound && this.clusterMeta) {
       const minted = await this.cluster.mintTab(
         this.jar,
@@ -267,6 +270,7 @@ export class SaasWebSessionProvider implements IBCAuthProvider {
     if (isErr(authed)) return authed;
 
     this.clusterBound = true;
+    this.freshBind = true;
     this.clusterMeta = {
       host: clusterHost,
       runtimeId: discovered.value.runtimeId,
@@ -314,7 +318,28 @@ export class SaasWebSessionProvider implements IBCAuthProvider {
     this.tab = undefined;
   }
 
+  /**
+   * BC's web server keeps the AAD token it opens the NST connection with in
+   * web session state (`WebSessionState.SecurityToken`), filled by
+   * AUTHENTICATETOKEN. When the server ends that state the cluster cookies
+   * outlive it and every OpenSession answers NavCancelCredentialPromptException
+   * (#69). First rejection on a warm cluster: rebind, so the next prepare reads
+   * the portal shell (an Entra redirect there ends the session as usual) and
+   * posts a fresh token. Rejected right after that fresh bind: the portal
+   * sign-in itself is no good, so drop it and its stored cookies; the next
+   * call opens the sign-in window.
+   */
+  credentialsRejected(): void {
+    const freshBind = this.freshBind;
+    this.unboundCluster();
+    if (!freshBind) return;
+    this.opts.logger.warn('saas-web: BC rejected a freshly bound sign-in; signing in again');
+    this.markSessionDead();
+    void this.login.close();
+  }
+
   unboundCluster(): void {
+    this.freshBind = false;
     this.evictTabCookies();
     this.clusterBound = false;
     this.clusterMeta = undefined;

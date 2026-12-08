@@ -19,6 +19,12 @@ describe('isFatalRpcError', () => {
     ).toBe(true);
   });
 
+  it('classifies NavCancelCredentialPromptException as fatal: the web client marks it IsFatal (#69)', () => {
+    expect(
+      isFatalRpcError('{"code":3,"errorType":"Microsoft.Dynamics.Nav.Types.NavCancelCredentialPromptException"}'),
+    ).toBe(true);
+  });
+
   it('does NOT classify LogicalModalityViolationException as fatal', () => {
     expect(
       isFatalRpcError('Microsoft.Dynamics.Nav.Runtime.LogicalModalityViolationException'),

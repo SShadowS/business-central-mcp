@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- BC Online: after BC ended the web session on its side, every call failed with
+  `NavCancelCredentialPromptException` until the process was restarted, and no sign-in window
+  opened (#69). The kept cookies still looked signed in, so the server reconnected on the old
+  cluster binding forever. Now that error ends the session, the next connect re-binds the cluster
+  with a fresh token, and if BC still refuses it the stored sign-in is dropped and the sign-in
+  window opens on the next call.
+- The `OAUTH_NOT_CONFIGURED` hint names every tool that needs `BC_CLIENT_ID` (`bc_query`,
+  `bc_data_*`, `bc_api_*`) and says the page tools only need the web sign-in.
+
 ## [3.1.0] - 2026-12-07
 
 ### Added

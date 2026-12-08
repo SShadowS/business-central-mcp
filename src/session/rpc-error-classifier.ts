@@ -23,6 +23,7 @@ const FATAL_CODE_1_RE = /"code":\s*1(?=[,}\s])/;
 export function isFatalRpcError(message: string): boolean {
   return message.includes('InvalidSessionException')
     || isInvalidBookmarkError(message)
+    || isCredentialPromptError(message)
     || FATAL_CODE_1_RE.test(message);
 }
 
@@ -38,4 +39,17 @@ export function isFatalRpcError(message: string): boolean {
  */
 export function isInvalidBookmarkError(message: string): boolean {
   return message.includes('InvalidBookmarkException');
+}
+
+/**
+ * True when BC's web server had no credentials to open its NST connection
+ * (#69). `ConnectionEstablisher.PromptForCredentials` throws
+ * NavCancelCredentialPromptException when the web session state's
+ * SecurityToken is gone (`NavWebClientCredentialProvider` / `TokenCredentialProvider`
+ * return false), e.g. after the server ended the web session while the auth
+ * cookie lives on. `NavWebClientExceptionHandler` maps it to IsFatal,
+ * ClientExceptionCode 3. Only a new sign-in to the web server cures it.
+ */
+export function isCredentialPromptError(message: string): boolean {
+  return message.includes('NavCancelCredentialPromptException');
 }

@@ -51,6 +51,11 @@ export interface IBCAuthProvider {
   getWebSocketQueryParams(): Record<string, string>;
   isAuthenticated(): boolean;
   invalidate(): void;
+  /**
+   * OpenSession failed with NavCancelCredentialPromptException: the web server
+   * holds no credentials for this sign-in. Unset: invalidate() (#48 rule).
+   */
+  credentialsRejected?(): void;
   /** Dead cluster (HTTP 401/403/500 on upgrade). NTLM/OAuth: no-op. */
   unboundCluster(): void;
   getAccessToken?(): Promise<string | undefined>;

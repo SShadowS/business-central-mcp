@@ -80,6 +80,12 @@ export class ConnectionFactory {
     this.authProvider.invalidate();
   }
 
+  /** OpenSession answered NavCancelCredentialPromptException (#69). */
+  credentialsRejected(): void {
+    if (this.authProvider.credentialsRejected) this.authProvider.credentialsRejected();
+    else this.authProvider.invalidate();
+  }
+
   createHttpClient(): BCHttpClient {
     return new BCHttpClient(
       this.httpBaseUrl,

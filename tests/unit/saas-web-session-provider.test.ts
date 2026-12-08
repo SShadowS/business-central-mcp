@@ -185,6 +185,37 @@ describe('SaasWebSessionProvider', () => {
     expect(calls.filter((c) => c.url.includes('/auth?')).length).toBeGreaterThan(authCallsBefore);
   });
 
+  it('credentials rejected on a warm cluster rebinds: the next prepare re-reads the shell and POSTs /auth (#69)', async () => {
+    seedCookies();
+    const { fetchFn, calls } = recordFetch(defaultRouter());
+    const provider = makeProvider(fetchFn);
+    await provider.authenticate();
+    await provider.prepare();
+    await provider.prepare(); // warm path: no AUTHENTICATETOKEN
+    provider.credentialsRejected();
+    expect(provider.isAuthenticated()).toBe(true);
+    expect(provider.isClusterBound).toBe(false);
+    const before = calls.length;
+    expect(isOk(await provider.prepare())).toBe(true);
+    const extra = calls.slice(before);
+    expect(extra.some((c) => c.url === PORTAL && c.method === 'GET')).toBe(true);
+    expect(extra.some((c) => c.url.includes('/auth?'))).toBe(true);
+  });
+
+  it('credentials rejected right after a fresh AUTHENTICATETOKEN drops the sign-in and its stored cookies (#69)', async () => {
+    seedCookies();
+    const { fetchFn } = recordFetch(defaultRouter());
+    const provider = makeProvider(fetchFn);
+    await provider.authenticate();
+    await provider.prepare(); // full bind
+    provider.credentialsRejected();
+    expect(provider.isAuthenticated()).toBe(false);
+    expect(new FileCookieStore(join(dir, 'saas-web-cookies.json')).load(TENANT, 'DEV') ?? []).toEqual([]);
+    const next = await provider.authenticate();
+    expect(isErr(next)).toBe(true);
+    if (isErr(next)) expect(next.error.code).toBe('SIGN_IN_REQUIRED');
+  });
+
   it('stored cookies + persistent signed-out shell (no accessToken) escalates to sign-in after the window', async () => {
     // A token-less shell is strong but not conclusive evidence of a dead
     // session (the portal's silent token acquisition can transiently fail on
