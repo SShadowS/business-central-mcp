@@ -50,7 +50,7 @@ function makeDownloadService() {
 }
 
 describe('ExecuteActionOperation — input validation (uncovered branches)', () => {
-  it('returns PROTOCOL_ERROR when cue is provided without section, before calling service', async () => {
+  it('returns INPUT_VALIDATION_ERROR when cue is provided without section, before calling service', async () => {
     const actionService = makeActionService();
     const repo = makeRepo();
     const op = new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), 100);
@@ -64,13 +64,13 @@ describe('ExecuteActionOperation — input validation (uncovered branches)', () 
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toMatch(/section/i);
-      expect(result.error.code).toBe('PROTOCOL_ERROR');
+      expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     }
     expect(actionService.executeOnCue).not.toHaveBeenCalled();
     expect(actionService.executeAction).not.toHaveBeenCalled();
   });
 
-  it('returns PROTOCOL_ERROR when neither action nor cue is provided', async () => {
+  it('returns INPUT_VALIDATION_ERROR when neither action nor cue is provided', async () => {
     const actionService = makeActionService();
     const repo = makeRepo();
     const op = new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), 100);
@@ -83,7 +83,7 @@ describe('ExecuteActionOperation — input validation (uncovered branches)', () 
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toMatch(/action/i);
-      expect(result.error.code).toBe('PROTOCOL_ERROR');
+      expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     }
     expect(actionService.executeAction).not.toHaveBeenCalled();
     expect(actionService.executeOnCue).not.toHaveBeenCalled();

@@ -401,3 +401,29 @@ describe('input validation and forwarding', () => {
     expect(ops.navigate.execute).toHaveBeenCalledWith({ pageContextId: 'ctx1', bookmark: 'bk1' });
   });
 });
+
+describe('afterOp hook (SessionManager.recoverAfterFatal)', () => {
+  it('runs on every operation result; a SessionLostError it throws becomes 503 SESSION_LOST', async () => {
+    const ops = makeMockOps();
+    const afterOp = vi.fn(async () => { throw new SessionLostError('Session was lost and has been recreated.', ['ctx:1']); });
+    const routes = createApiRoutes(ops, makeLogger(), undefined, afterOp);
+    const res = makeRes();
+
+    await routes.get('POST /api/v1/pages/open')!(fakeReq, res as unknown as ServerResponse, { pageId: '22' });
+
+    expect(afterOp).toHaveBeenCalledOnce();
+    expect(statusCode(res)).toBe(503);
+    expect(bodyJson(res)).toMatchObject({ code: 'SESSION_LOST' });
+  });
+
+  it('passes the result through unchanged when it does not throw', async () => {
+    const ops = makeMockOps();
+    const routes = createApiRoutes(ops, makeLogger(), undefined, async r => r);
+    const res = makeRes();
+
+    await routes.get('POST /api/v1/pages/open')!(fakeReq, res as unknown as ServerResponse, { pageId: '22' });
+
+    expect(statusCode(res)).toBe(200);
+    expect(bodyJson(res)).toEqual({ data: 'test' });
+  });
+});

@@ -9,6 +9,8 @@ import {
   ActionDisabledError,
   AddInNotFoundError,
   FieldNotFoundError,
+  InputValidationError,
+  type BCError,
 } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
@@ -284,7 +286,7 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
-  ): Promise<Result<ActionResult, ProtocolError>> {
+  ): Promise<Result<ActionResult, BCError>> {
     const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted);
     if (isErr(plan)) return plan;
     return this.runFieldAction(pageContextId, plan.value);
@@ -307,7 +309,7 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
-  ): Result<FieldActionPlan, ProtocolError> {
+  ): Result<FieldActionPlan, BCError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
@@ -333,7 +335,7 @@ export class ActionService {
         return err(new ActionDisabledError(`${kind} on ${field}`, `Column '${field}' is hidden, so its ${kind} cannot run.`));
       }
       if (!rowTargeted) {
-        return err(new ProtocolError(`'${field}' is a column of a list of rows: pass bookmark or rowIndex to say which row's cell to ${kind === 'drillDown' ? 'drill down on' : 'assist-edit'}.`));
+        return err(new InputValidationError([{ path: 'bookmark', message: `'${field}' is a column of a list of rows: pass bookmark or rowIndex to say which row's cell to ${kind === 'drillDown' ? 'drill down on' : 'assist-edit'}.` }]));
       }
       const index = /co\[(\d+)\]$/.exec(col.controlPath)?.[1];
       if (index === undefined) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));

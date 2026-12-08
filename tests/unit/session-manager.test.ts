@@ -261,3 +261,48 @@ describe('SessionManager', () => {
     expect(mgr.needsServiceRebuild).toBe(false);
   });
 });
+
+describe('SessionManager.recoverAfterFatal', () => {
+  const protocolErr = { ok: false, error: { code: 'PROTOCOL_ERROR', message: 'JSON-RPC error: ... InvalidSessionException ...' } };
+
+  function setup() {
+    const first = createMockSession();
+    const second = createMockSession();
+    const factory = { create: vi.fn().mockResolvedValueOnce(ok(first)).mockResolvedValueOnce(ok(second)) };
+    const repo = createMockPageContextRepo();
+    const mgr = new TestSessionManager(factory as any, repo as any, createMockLogger() as any);
+    return { first, second, factory, repo, mgr };
+  }
+
+  it('recovers at once when the call ended the session: SESSION_LOST instead of a bare PROTOCOL_ERROR', async () => {
+    const { first, factory, repo, mgr } = setup();
+    await mgr.getSession();
+    first.isAlive = false; // BCSession.markDead on a fatal RPC error (InvalidSessionException)
+
+    const thrown = await mgr.recoverAfterFatal(protocolErr).catch(e => e);
+
+    expect(thrown).toBeInstanceOf(SessionLostError);
+    expect((thrown as SessionLostError).impactedPageContextIds).toEqual(['ctx:1', 'ctx:2']);
+    expect((thrown as SessionLostError).reconnectFailed).toBe(false);
+    expect(factory.create).toHaveBeenCalledTimes(2);
+    expect(repo.clearAll).toHaveBeenCalled();
+  });
+
+  it('leaves a PROTOCOL_ERROR alone while the session is alive', async () => {
+    const { factory, mgr } = setup();
+    await mgr.getSession();
+    await expect(mgr.recoverAfterFatal(protocolErr)).resolves.toBe(protocolErr);
+    expect(factory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves other results alone, even on a dead session (the next call recovers)', async () => {
+    const { first, factory, mgr } = setup();
+    await mgr.getSession();
+    first.isAlive = false;
+    const success = { ok: true, value: 1 };
+    const definite = { ok: false, error: { code: 'INVALID_BOOKMARK', message: 'stale bookmark' } };
+    await expect(mgr.recoverAfterFatal(success)).resolves.toBe(success);
+    await expect(mgr.recoverAfterFatal(definite)).resolves.toBe(definite);
+    expect(factory.create).toHaveBeenCalledTimes(1);
+  });
+});

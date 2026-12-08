@@ -24,7 +24,13 @@ type Op = { execute(input: never): Promise<unknown> };
  * means one operation on both transports. Without a gate (or a key) they run
  * ungated.
  */
-export function createApiRoutes(ops: Operations, logger: Logger, gate?: IdempotencyGate): Map<string, RouteHandler> {
+export function createApiRoutes(
+  ops: Operations,
+  logger: Logger,
+  gate?: IdempotencyGate,
+  /** Runs on every operation result (`SessionManager.recoverAfterFatal`); may throw SessionLostError. */
+  afterOp: (result: unknown) => Promise<unknown> = async r => r,
+): Map<string, RouteHandler> {
   const routes = new Map<string, RouteHandler>();
 
   const route = (path: string, schema: z.ZodType, op: Op, tool?: string): void => {
@@ -35,7 +41,7 @@ export function createApiRoutes(ops: Operations, logger: Logger, gate?: Idempote
       if (badKey) return send(res, 400, { error: `Idempotency-Key ${badKey}`, code: 'VALIDATION_ERROR' });
       const parsed = schema.safeParse(body);
       if (!parsed.success) return send(res, 400, { error: parsed.error.message, code: 'VALIDATION_ERROR' });
-      const exec = () => runOp(op, parsed.data);
+      const exec = () => runOp(op, parsed.data, afterOp);
 
       if (key === undefined) return sendRun(res, await exec(), mutating);
       const gated = await gate!.run(tool!, key as string, parsed.data, exec);
@@ -64,9 +70,9 @@ export function createApiRoutes(ops: Operations, logger: Logger, gate?: Idempote
 interface Run { value?: unknown; failure?: { code?: string; message: string }; error?: unknown }
 
 /** Run an operation, folding a throw into a failure so the gate can classify it. */
-async function runOp(op: Op, input: unknown): Promise<Run> {
+async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promise<unknown>): Promise<Run> {
   try {
-    const r = await op.execute(input as never) as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
+    const r = await afterOp(await op.execute(input as never)) as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
     if (r.ok) return { value: r.value };
     return { failure: { code: r.error?.code, message: r.error?.message ?? 'Unknown error' }, error: r.error };
   } catch (e) {

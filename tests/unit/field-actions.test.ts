@@ -210,6 +210,7 @@ describe('ActionService.executeFieldAction', () => {
     const lines = [...repo.get('pc:1')!.sections.values()].find(s => s.kind === 'lines')!;
     const noRow = await svc.executeFieldAction('pc:1', lines.sectionId, 'Quantity Shipped', 'drillDown', false);
     expect(!noRow.ok && noRow.error.message).toMatch(/bookmark or rowIndex/);
+    expect(!noRow.ok && noRow.error.code).toBe('INPUT_VALIDATION_ERROR'); // INVALID_ARGUMENT on the wire, not PROTOCOL_ERROR
     const cellNoAction = await svc.executeFieldAction('pc:1', lines.sectionId, 'No.', 'drillDown', true);
     expect(!cellNoAction.ok && cellNoAction.error.code).toBe('FIELD_NOT_FOUND');
     expect(sent).toEqual([]);

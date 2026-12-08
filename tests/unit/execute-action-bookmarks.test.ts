@@ -1,7 +1,7 @@
 // tests/unit/execute-action-bookmarks.test.ts
 //
 // Tests for ExecuteActionOperation's `bookmarks[]` multi-row selection input:
-//   1. bookmarks + bookmark -> ProtocolError, no BC traffic.
+//   1. bookmarks + bookmark -> InputValidationError, no BC traffic.
 //   2. bookmarks + rowIndex -> error, no BC traffic.
 //   3. bookmarks + cue -> error, no BC traffic.
 //   4. bookmarks: [] -> error. bookmarks: ['A',''] -> error.
@@ -74,7 +74,7 @@ describe('ExecuteActionOperation — bookmarks[] exclusivity (no BC traffic)', (
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe('PROTOCOL_ERROR');
+      expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
       expect(result.error.message).toMatch(/bookmarks/i);
       expect(result.error.message).toMatch(/bookmark/i);
     }
@@ -90,7 +90,7 @@ describe('ExecuteActionOperation — bookmarks[] exclusivity (no BC traffic)', (
     const result = await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmarks: ['A'], rowIndex: 0 });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('PROTOCOL_ERROR');
+    if (!result.ok) expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(actionService.executeAction).not.toHaveBeenCalled();
   });
 
@@ -102,7 +102,7 @@ describe('ExecuteActionOperation — bookmarks[] exclusivity (no BC traffic)', (
     const result = await op.execute({ pageContextId: 'pc:1', section: 'header', cue: 'Sales Quotes', bookmarks: ['A'] });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('PROTOCOL_ERROR');
+    if (!result.ok) expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(actionService.executeAction).not.toHaveBeenCalled();
     expect(actionService.executeOnCue).not.toHaveBeenCalled();
   });
@@ -117,7 +117,7 @@ describe('ExecuteActionOperation — bookmarks[] shape validation (no BC traffic
     const result = await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmarks: [] });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('PROTOCOL_ERROR');
+    if (!result.ok) expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(actionService.executeAction).not.toHaveBeenCalled();
   });
 
@@ -129,7 +129,7 @@ describe('ExecuteActionOperation — bookmarks[] shape validation (no BC traffic
     const result = await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmarks: ['A', ''] });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('PROTOCOL_ERROR');
+    if (!result.ok) expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(actionService.executeAction).not.toHaveBeenCalled();
   });
 
@@ -143,7 +143,7 @@ describe('ExecuteActionOperation — bookmarks[] shape validation (no BC traffic
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe('PROTOCOL_ERROR');
+      expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
       expect(result.error.message).toMatch(/maximum/i);
     }
     expect(actionService.executeAction).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ describe('ExecuteActionOperation — bookmarks[] current-row-only rejection (no 
     const result = await op.execute({ pageContextId: 'pc:1', action: 'Edit', bookmarks: ['A', 'B'] });
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('PROTOCOL_ERROR');
+    if (!result.ok) expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(actionService.isCurrentRowOnlyAction).toHaveBeenCalledWith('Edit');
     expect(actionService.executeAction).not.toHaveBeenCalled();
   });
