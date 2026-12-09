@@ -328,6 +328,8 @@ Run `pwsh ./scripts/provision-test-users.ps1` once to create the pool users on C
 
 `connection.test.ts` and `mcp-endpoint.test.ts` do not build an in-process `BCSession`, so they authenticate as the dedicated non-pool user `bcmcp_endpoint` (`endpointUser()`, override with `BC_ENDPOINT_USER`); the session-end test uses `bcmcp_sessionend`. Both are created by `scripts/provision-test-users.ps1`.
 
+`tests/integration/session-end.test.ts` (PR #74 regression, normal tier: it only opens page 22 and Refreshes) drives the real stdio server through the SDK client, ends the user's BC session server side with `Remove-NAVServerSession` (run via `Invoke-ScriptInBcContainer`, asserting at least one session was removed), and expects the next call to answer `SESSION_LOST` (`retryable`, `reconnectFailed: false`, the page in `impactedPageContextIds`) and the call after it to succeed. It needs `BC_CONTAINER` (the container name, e.g. `Cronus28`) and `bccontainerhelper` for pwsh; without them the suite is skipped. Dropping `recoverAfterFatal` in `createLazyTools` makes it fail with `PROTOCOL_ERROR` (`InvalidSessionException`).
+
 ## MCP Output Shapes (payload review 2026-11-24)
 
 `scripts/record-flow.ts` records a realistic session through the real stdio server (raw `tools/call`, so output-schema violations are recorded, not thrown); the review of that recording drove these rules. Re-run it after any DTO change.
