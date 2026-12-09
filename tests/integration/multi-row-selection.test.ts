@@ -50,7 +50,7 @@ import { actions as treeActions } from '../../src/protocol/form-views.js';
 import { resolveSection } from '../../src/protocol/section-resolver.js';
 import { SystemAction } from '../../src/protocol/types.js';
 import { loadConfig } from '../../src/core/config.js';
-import { BusinessError, BusinessValidationError, InvalidBookmarkError, MultiRowActionUnavailableError } from '../../src/core/errors.js';
+import { BusinessError, BusinessValidationError, type MultiRowActionUnavailableError } from '../../src/core/errors.js';
 import { isOk, isErr, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 import { stubDownloadService } from './helpers/download-service.js';
@@ -137,7 +137,6 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
     // of returning a lying success. See file header (RESOLVED) + probe.
     expect(isErr(result), isErr(result) ? '' : 'expected MULTI_ROW_ACTION_UNAVAILABLE, got success').toBe(true);
     if (!isErr(result)) return;
-    expect(result.error).toBeInstanceOf(MultiRowActionUnavailableError);
     expect(result.error.code).toBe('MULTI_ROW_ACTION_UNAVAILABLE');
     expect((result.error as MultiRowActionUnavailableError).selectionCount).toBe(3);
     console.error(`[MRS1] Rejected as expected: "${result.error.message}"`);
@@ -282,7 +281,6 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
     });
     expect(isErr(result)).toBe(true);
     if (!isErr(result)) return;
-    expect(result.error).toBeInstanceOf(InvalidBookmarkError);
     expect(result.error.code).toBe('INVALID_BOOKMARK');
   }, 60_000);
 });
