@@ -50,7 +50,7 @@ import { actions as treeActions } from '../../src/protocol/form-views.js';
 import { resolveSection } from '../../src/protocol/section-resolver.js';
 import { SystemAction } from '../../src/protocol/types.js';
 import { loadConfig } from '../../src/core/config.js';
-import { ProtocolError, BusinessError, BusinessValidationError, InvalidBookmarkError, MultiRowActionUnavailableError } from '../../src/core/errors.js';
+import { BusinessError, BusinessValidationError, InvalidBookmarkError, MultiRowActionUnavailableError } from '../../src/core/errors.js';
 import { isOk, isErr, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 import { stubDownloadService } from './helpers/download-service.js';
@@ -166,7 +166,7 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
 
     expect(isErr(result)).toBe(true);
     if (!isErr(result)) return;
-    expect(result.error).toBeInstanceOf(ProtocolError);
+    expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     expect(result.error.message).toMatch(/current row only|does not consume/i);
     console.error(`[MRS2] Rejected as expected: "${result.error.message}"`);
 
