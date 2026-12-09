@@ -76,6 +76,26 @@ describe('BCSession invoke liveness', () => {
     expect(ws.sendRpc).toHaveBeenCalledTimes(1); // the probe never goes through the queued path
   });
 
+  it('a short poll interval does not shorten the probe timeout (#76)', async () => {
+    // BC answers IsExecuting in a few ms, but not always under 20 ms (live
+    // cronus28: 1-9 ms typical, 22 ms seen). The probe's own timeout used to be
+    // the poll interval, so a 20 ms interval turned a 22 ms answer into
+    // 'transport-dead' and killed a healthy session.
+    const ws = createMockWs({ hang: true });
+    // BC answers after 50 ms; a probe whose timeout is shorter gets an error.
+    ws.sendOutOfBand = vi.fn((_m: unknown, _p: unknown, timeoutMs: number): Promise<any> =>
+      new Promise((resolve) => setTimeout(() => resolve(timeoutMs < 50
+        ? err(new ProtocolError('RPC timed out'))
+        : ok([{ handlerType: 'DN.IsExecutingHandler', parameters: ['true'] }])), Math.min(50, timeoutMs)))) as any;
+    const session = new BCSession(ws as any, decoder(), encoder(), logger() as any, 'default', 1000, '',
+      { pollIntervalMs: 20, maxDurationMs: CEILING });
+    let settled = false;
+    void session.invoke(dummyInteraction, dummyExpect).then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(settled).toBe(false);
+    expect(session.isAlive).toBe(true);
+  });
+
   it('kills the session at the ceiling even while BC still reports true', async () => {
     const ws = createMockWs({ hang: true, answers: ['true'] });
     const session = makeSession(ws);

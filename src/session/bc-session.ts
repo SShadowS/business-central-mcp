@@ -22,6 +22,10 @@ const QUIESCENCE_MS = 150; // Trailing window for async Message bursts
 // Re-probe delay before declaring a wedge: IsExecuting flips to false BEFORE a
 // large response frame is flushed (Gate A), so one false is not conclusive.
 const WEDGE_CONFIRM_MS = 2000;
+// How long one IsExecuting probe may take before it reads as transport-dead.
+// Independent of the poll interval: BC answers in a few ms but not always
+// under 20 ms (#76), so a short BC_ISEXECUTING_POLL_INTERVAL must not shrink it.
+const PROBE_TIMEOUT_MS = 10_000;
 // sendRpc's own deadline sits past the ceiling so the RPC layer never races
 // the watchdog's verdict.
 const RPC_GRACE_MS = 5000;
@@ -368,7 +372,7 @@ export class BCSession {
     // There, liveness is the socket's close plus the ceiling.
     if (this.ws.wireFraming === 'signalr') return 'true';
     const encoded = this.encoder.encode({ type: 'IsExecuting' }, this.encodeContext(uuid()));
-    const r = await this.ws.sendOutOfBand(encoded.method, encoded.params, this.liveness.pollIntervalMs);
+    const r = await this.ws.sendOutOfBand(encoded.method, encoded.params, PROBE_TIMEOUT_MS);
     const answer = isOk(r) ? parseIsExecutingAnswer(r.value) : 'error';
     this.logger.debug('protocol', `IsExecuting probe: ${answer}`);
     return answer;
