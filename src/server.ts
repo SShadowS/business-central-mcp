@@ -176,7 +176,7 @@ async function main() {
     if (realTools === null || sessionManager.needsServiceRebuild) {
       const built = buildServices(s);
       realTools = built.tools;
-      apiRoutes = createApiRoutes(built.operations, logger, gate);
+      apiRoutes = createApiRoutes(built.operations, logger, gate, r => sessionManager.recoverAfterFatal(r));
       sessionManager.markServicesRebuilt();
     }
     return realTools;
@@ -205,7 +205,7 @@ async function main() {
       const tools = await ensureSessionTools();
       const resolved = tools.find(t => t.name === toolDef.name);
       if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      return resolved.execute(input);
+      return sessionManager.recoverAfterFatal(await resolved.execute(input));
     },
   }));
   const mcpHandler = new MCPHandler(lazyTools, logger, PROMPTS, {

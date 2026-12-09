@@ -184,7 +184,7 @@ async function main() {
       const tools = await ensureSession();
       const resolved = tools.find(t => t.name === toolDef.name);
       if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      return resolved.execute(input);
+      return sessionManager.recoverAfterFatal(await resolved.execute(input));
     },
   }));
 

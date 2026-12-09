@@ -1,5 +1,5 @@
 import { err, ok, isOk, isErr, type Result } from '../core/result.js';
-import { ProtocolError, StaleContextError, InvalidBookmarkError, InputValidationError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
+import { StaleContextError, InvalidBookmarkError, InputValidationError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import type { ActionService, ActionResult, InvocableFieldAction } from '../services/action-service.js';
 import type { NavigationService } from '../services/navigation-service.js';
@@ -102,34 +102,36 @@ export class ExecuteActionOperation {
     }
 
     if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
-      return err(new ProtocolError('Provide exactly one of: action, cue, field'));
+      return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
     if ((input.field === undefined) !== (input.fieldAction === undefined)) {
-      return err(new ProtocolError('field and fieldAction go together: fieldAction "assistEdit" or "drillDown" names which of the field\'s actions to run.'));
+      return err(new InputValidationError([{ path: 'fieldAction', message: 'field and fieldAction go together: fieldAction "assistEdit" or "drillDown" names which of the field\'s actions to run.' }]));
     }
 
     if (input.bookmarks !== undefined) {
       if (input.bookmark !== undefined || input.rowIndex !== undefined || input.cue !== undefined || input.field !== undefined) {
-        return err(new ProtocolError('bookmarks is mutually exclusive with bookmark, rowIndex, cue and field.'));
+        return err(new InputValidationError([{ path: 'bookmarks', message: 'bookmarks is mutually exclusive with bookmark, rowIndex, cue and field.' }]));
       }
       if (!input.action) {
-        return err(new ProtocolError('bookmarks requires an action (not a cue).'));
+        return err(new InputValidationError([{ path: 'bookmarks', message: 'bookmarks requires an action (not a cue).' }]));
       }
       if (input.bookmarks.length === 0 || input.bookmarks.some(b => b === '')) {
-        return err(new ProtocolError('bookmarks must be a non-empty array of non-empty bookmark strings.'));
+        return err(new InputValidationError([{ path: 'bookmarks', message: 'bookmarks must be a non-empty array of non-empty bookmark strings.' }]));
       }
       // Order-preserving de-dupe: a repeated bookmark is one row, not two, so the
       // maxSelection cap below is enforced against the de-duplicated set.
       const deduped = Array.from(new Set(input.bookmarks));
       if (deduped.length > this.maxSelection) {
-        return err(new ProtocolError(
-          `bookmarks selects ${deduped.length} rows, exceeding the maximum selection size of ${this.maxSelection} (BC_MAX_SELECTION).`,
-        ));
+        return err(new InputValidationError([{
+          path: 'bookmarks',
+          message: `bookmarks selects ${deduped.length} rows, exceeding the maximum selection size of ${this.maxSelection} (BC_MAX_SELECTION).`,
+        }]));
       }
       if (this.actionService.isCurrentRowOnlyAction(input.action)) {
-        return err(new ProtocolError(
-          `Action '${input.action}' operates on the current row only and does not consume a bookmarks[] selection. Use bookmark/rowIndex instead.`,
-        ));
+        return err(new InputValidationError([{
+          path: 'bookmarks',
+          message: `Action '${input.action}' operates on the current row only and does not consume a bookmarks[] selection. Use bookmark/rowIndex instead.`,
+        }]));
       }
 
       const ctx = this.repo.get(input.pageContextId);
@@ -139,7 +141,7 @@ export class ExecuteActionOperation {
         return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
       }
       if (!resolved.repeater) {
-        return err(new ProtocolError('bookmarks supplied but the target section has no repeater.'));
+        return err(new InputValidationError([{ path: 'bookmarks', message: 'bookmarks supplied but the target section has no repeater.' }]));
       }
 
       const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, {
@@ -162,7 +164,7 @@ export class ExecuteActionOperation {
 
     if (input.cue) {
       if (!input.section) {
-        return err(new ProtocolError('cue requires a section: the sectionId of the part that owns the cue, as bc_open_page lists it (e.g. "factbox:Activities" on a Role Center)'));
+        return err(new InputValidationError([{ path: 'section', message: 'cue requires a section: the sectionId of the part that owns the cue, as bc_open_page lists it (e.g. "factbox:Activities" on a Role Center).' }]));
       }
       const result = await this.actionService.executeOnCue(input.pageContextId, input.section, input.cue);
       if (!isOk(result)) return result;
@@ -190,7 +192,7 @@ export class ExecuteActionOperation {
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
     if (!input.action) {
-      return err(new ProtocolError('Provide exactly one of: action, cue, field'));
+      return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
 
     // Position the current row before a row-scoped action (Delete/Edit/View/...).
@@ -246,7 +248,7 @@ export class ExecuteActionOperation {
         return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
       }
       if (!resolved.repeater) {
-        return err(new ProtocolError('rowIndex/bookmark supplied but the target section has no repeater.'));
+        return err(new InputValidationError([{ path: 'rowIndex', message: 'rowIndex/bookmark supplied but the target section has no repeater.' }]));
       }
       // rowIndex counts the rows bc_read_data shows (empty draft rows left out).
       const rows = visibleRows(resolved.form.rows.get(resolved.repeater.controlPath) ?? []);

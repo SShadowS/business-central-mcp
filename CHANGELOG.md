@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The first call after BC ended the session (for example an admin cancelled it in the admin
+  center: `InvalidSessionException`) failed with `PROTOCOL_ERROR`, `retryable: false` and "file an
+  issue", although the session was already marked for recovery; only the next call reconnected
+  (live, BC Online). That call now reconnects at once and answers `SESSION_LOST` (retryable), like
+  the next one would have.
+- Argument mistakes in `bc_execute_action` (no row for a list cell's field action, `bookmarks`
+  combined with `bookmark`/`rowIndex`/`cue`/`field`, a cue without `section`, none or several of
+  `action`/`cue`/`field`, ...) answered `PROTOCOL_ERROR` with "Retry; file an issue". They are now
+  `INVALID_ARGUMENT` naming the argument.
 - `bc_respond_dialog` on a dialog that has another dialog open on top of it is refused locally
   with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
   modality violation, and the recovery could reset the session and drop every page context.

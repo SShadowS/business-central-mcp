@@ -84,6 +84,22 @@ export class SessionManager {
     return this.inFlight;
   }
 
+  /**
+   * Call after a tool ran on the session. A fatal RPC error (`isFatalRpcError`: BC ended the
+   * session, e.g. an admin cancelled it, answered with InvalidSessionException) marks the session
+   * dead but reaches the caller as a bare PROTOCOL_ERROR, which reads as non-retryable. Recover
+   * right away instead, so that call answers SESSION_LOST like the next one would (live, BC
+   * Online: the first call after a cancelled session failed with PROTOCOL_ERROR, the second
+   * answered SESSION_LOST and the third worked). Any other result is returned unchanged.
+   */
+  async recoverAfterFatal<T>(result: T): Promise<T> {
+    const r = result as { ok?: boolean; error?: { code?: string } } | undefined;
+    if (r?.ok !== false || r.error?.code !== 'PROTOCOL_ERROR') return result;
+    if (this.session === null || this.session.isAlive) return result;
+    await this.getSession(); // a dead session is recovered here, and that throws SessionLostError
+    return result;
+  }
+
   private async acquire(): Promise<BCSession> {
     // Re-check under the in-flight slot: another caller may have established a
     // live session between the alive-check in getSession and this point.
