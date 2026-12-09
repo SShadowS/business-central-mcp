@@ -79,6 +79,43 @@ export interface AppConfig {
   operationRetention: LedgerRetention;
 }
 
+/**
+ * Variable syntax an MCP client is meant to substitute before starting the server (VS Code
+ * `mcp.json`: `${input:id}`, `${env:NAME}`, `${config:a.b}`, `${command:x.y}`, `${workspaceFolder}`,
+ * `${workspaceFolder:Name}`, ...). Reaching us literally means the client did not resolve it, e.g.
+ * an `inputs` entry missing for the id. Ids are identifier characters only (`[\w.-]`), so a
+ * password like `Xy${env:Winter2026!}z` is not flagged. Not matched on purpose: the DXT manifest's
+ * `${user_config.*}` (optional fields stay blank on BC Online) and the central config file's own
+ * `${VAR}`, which `connection-resolver.ts` expands itself.
+ */
+const UNRESOLVED_PLACEHOLDER = /\$\{(?:(?:input|env|config|command):[\w.-]+|workspaceFolder(?::[\w .-]+)?|workspaceFolderBasename|userHome|cwd|pathSeparator)\}/;
+
+/** The settings this server reads that are not BC_-prefixed. */
+const OTHER_SETTINGS = ['API_TOKEN', 'BIND_ADDRESS', 'DIAGNOSTICS_ENABLED', 'LOG_CHANNELS', 'LOG_DIR', 'LOG_LEVEL', 'LOG_REDACT_VALUES', 'PORT', 'STATE_DIR'];
+
+/** Settings whose value is a secret: the error names them but never quotes any part of the value. */
+const isSecretSetting = (name: string): boolean => /PASSWORD|TOKEN|SECRET/.test(name);
+
+/**
+ * Fail before any network request when a setting still holds an unresolved client placeholder:
+ * a literal `${input:bc_base_url}` otherwise reaches the connection code and surfaces as an
+ * unreachable endpoint. The message names the setting and, for settings that are not secrets,
+ * the placeholder; never the rest of the value. The error ends up in the client's log.
+ */
+export function assertNoUnresolvedPlaceholders(env: NodeJS.ProcessEnv = process.env): void {
+  const unresolved: string[] = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || !(name.startsWith('BC_') || OTHER_SETTINGS.includes(name))) continue;
+    const m = UNRESOLVED_PLACEHOLDER.exec(value);
+    if (m) unresolved.push(isSecretSetting(name) ? name : `${name} (${m[0]})`);
+  }
+  if (unresolved.length === 0) return;
+  throw new Error(
+    `Unresolved MCP client variable in ${unresolved.join(', ')}. The MCP client did not substitute it before starting the server: ` +
+    'check that your client config defines it (in VS Code mcp.json, an "inputs" entry with that id, or the referenced environment variable), or set the value directly.',
+  );
+}
+
 function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
@@ -106,6 +143,7 @@ function optionalEnvBool(name: string, fallback: boolean): boolean {
 }
 
 export function loadConfig(): AppConfig {
+  assertNoUnresolvedPlaceholders();
   const bindAddress = optionalEnv('BIND_ADDRESS', '127.0.0.1');
   const apiToken = process.env.API_TOKEN;
 

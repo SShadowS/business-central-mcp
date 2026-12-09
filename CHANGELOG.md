@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and actions); `bc_run_tests` says first that it runs tests already installed in the environment,
   in the session's company, with no local `.al` file.
 
+### Fixed
+
+- A setting that still holds an MCP client variable (`${input:bc_base_url}`, `${env:NAME}`,
+  `${config:...}`, `${command:...}`, `${workspaceFolder}` / `${workspaceFolder:Name}`, `${userHome}`,
+  ...) because the client did not substitute it reached the connection code and failed as an
+  unreachable endpoint. The server now stops at startup and names the setting, plus the variable
+  for settings that are not secrets. Only these forms with plain identifier ids match, so a
+  password containing `${` passes. `docs/configuration.md` shows a local server and BC Online side
+  by side, each with its own `STATE_DIR`.
+
 ## [3.2.0] - 2026-12-09
 
 ### Added
