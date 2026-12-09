@@ -46,15 +46,13 @@ import { createBCMcpRuntime } from './bcmcp/bc-mcp-tools.js';
 import { buildToolRegistry, type Operations } from './mcp/tool-registry.js';
 import { MCPHandler } from './mcp/handler.js';
 import { OperationLedger } from './mcp/operation-ledger.js';
-import { IdempotencyGate } from './mcp/idempotency-gate.js';
-import { createTargetDescriber } from './operations/target-descriptor.js';
+import { createGate, createLazyTools } from './mcp/lazy-tools.js';
 import { GetOperationOperation } from './operations/get-operation.js';
 import { PROMPTS } from './mcp/prompts.js';
 import { SKILLS } from './mcp/skills.js';
 import { createApiRoutes } from './api/routes.js';
 import { parseJsonBody, checkApiToken, bcErrorToHttp } from './api/middleware.js';
 import { SERVER_VERSION } from './core/version.js';
-import { wireSendCount } from './connection/bc-websocket.js';
 // isErr no longer needed — SessionManager handles session creation errors internally
 
 /** The request-target's pathname: query stripped, trailing slashes trimmed,
@@ -124,7 +122,7 @@ async function main() {
   ledger.startPruning(logger);
   // One gate for both transports: an operationId / Idempotency-Key means the
   // same operation over MCP and REST.
-  const gate = new IdempotencyGate(ledger, logger, createTargetDescriber(pageContextRepo, () => sessionManager.currentSession?.companyName), wireSendCount);
+  const gate = createGate(ledger, logger, pageContextRepo, sessionManager);
 
   // Services — built once after session is available
   function buildServices(s: BCSession): { operations: Operations; tools: ReturnType<typeof buildToolRegistry> } {
@@ -196,18 +194,7 @@ async function main() {
   // session — otherwise any stray request (a LAN scanner's GET /favicon.ico)
   // could pop the interactive SaaS sign-in window on the host.
   const knownRouteKeys = new Set(createApiRoutes(staticBuild.operations, logger).keys());
-  const lazyTools = staticTools.map(toolDef => ({
-    ...toolDef,
-    execute: async (input: unknown) => {
-      if (toolDef.sessionIndependent) {
-        return toolDef.execute(input);
-      }
-      const tools = await ensureSessionTools();
-      const resolved = tools.find(t => t.name === toolDef.name);
-      if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      return sessionManager.recoverAfterFatal(await resolved.execute(input));
-    },
-  }));
+  const lazyTools = createLazyTools(staticTools, { ensureTools: ensureSessionTools, sessionManager });
   const mcpHandler = new MCPHandler(lazyTools, logger, PROMPTS, {
     elicitationPort,
     gate,

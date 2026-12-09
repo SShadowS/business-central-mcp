@@ -1,23 +1,25 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
 import { config as dotenvConfig } from 'dotenv';
+import { REPO_ROOT, freePort, spawnNode, killTree, endpointUser } from './helpers/spawn-server.js';
 
 dotenvConfig();
 
-const PORT = '3456'; // Use a non-default port to avoid conflicts
-const BASE_URL = `http://127.0.0.1:${PORT}`;
+let BASE_URL = '';
 
 describe('MCP Endpoint (integration)', () => {
   let serverProcess: ChildProcess;
   let serverStderr = '';
 
   beforeAll(async () => {
-    // Start the server as a child process
-    serverProcess = spawn('node', ['node_modules/tsx/dist/cli.mjs', 'src/server.ts'], {
-      cwd: 'U:/git/bc-mcp',
-      env: { ...process.env, PORT },
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: true,
+    const port = await freePort();
+    BASE_URL = `http://127.0.0.1:${port}`;
+    console.error(`endpoint test port: ${port}`);
+    serverProcess = spawnNode(['node_modules/tsx/dist/cli.mjs', 'src/server.ts'], {
+      ...process.env,
+      PORT: String(port),
+      BC_USERNAME: endpointUser(),
     });
 
     // Capture stderr for debugging
@@ -52,9 +54,7 @@ describe('MCP Endpoint (integration)', () => {
   }, 60_000);
 
   afterAll(async () => {
-    if (serverProcess && !serverProcess.killed) {
-      serverProcess.kill('SIGTERM');
-    }
+    if (serverProcess) await killTree(serverProcess);
   });
 
   async function mcpCall(method: string, params?: unknown): Promise<unknown> {
@@ -86,7 +86,7 @@ describe('MCP Endpoint (integration)', () => {
     const result = await mcpCall('tools/list') as any;
     const tools = result.result.tools;
     const { readdirSync } = await import('node:fs');
-    expect(tools).toHaveLength(readdirSync('src/operations').filter(f => f.endsWith('.tool.ts')).length);
+    expect(tools).toHaveLength(readdirSync(join(REPO_ROOT, 'src/operations')).filter(f => f.endsWith('.tool.ts')).length);
 
     const names = tools.map((t: any) => t.name);
     expect(names).toContain('bc_open_page');
@@ -116,6 +116,7 @@ describe('MCP Endpoint (integration)', () => {
       arguments: { pageId: '22' },
     }) as any;
 
+    if (result.result?.isError) console.error(result.result.content[0].text);
     // Should not be an error
     expect(result.error).toBeUndefined();
     expect(result.result).toBeDefined();

@@ -316,12 +316,15 @@ Verify against real BC first. Codify verified behavior as unit tests second. Nev
 3. **Workflow smoke tests**: Exercises the MCP tools in realistic multi-step workflows.
 4. **Edge case tests**: Protocol edge cases, error handling, cross-version compatibility.
 
+### PR Verification (`npm run verify-pr -- <N>`)
+CI runs only typecheck and unit tests. Before a PR merges, I run `npm run verify-pr -- <N> [--probe <file>] [--merge] [--keep]` from the main checkout (the `--` is required, otherwise npm swallows the flags; `scripts/verify-pr.ts`, pure logic in `scripts/verify-pr-lib.ts`). It refuses a PR whose base is not `master` or whose head lacks `origin/master`, posts a pending commit status `verify (Cronus28)` on the head sha, builds a detached worktree at `../bc-mcp-verify-<N>` (`node_modules` junctioned to the main checkout, or `npm ci --ignore-scripts` when `package-lock.json` differs from master's), makes sure the Cronus28 container is healthy and the tenant answers, then runs typecheck, unit and integration (and the probe). Logs go to `.verify/pr-<N>/<sha7>/` in the main checkout. The status is `success` only if every step passed and `session-end.test.ts` ran and passed (a skip fails it, since the PR controls the vitest config). `--merge` runs `gh pr merge --squash --match-head-commit <sha>` on success only, so a push during the run blocks the merge; a failed merge leaves the posted status alone and exits 3. The test steps always target `http://cronus28/BC`, tenant `default`, whatever `.env` says. Ctrl-C posts `failure` ("interrupted") and removes the junction, leaving the worktree for the next run to clean up. Branch protection on `master` requires this status on a head containing current `master`; it is not enforced for admins, so my own direct pushes still work.
+
+Protection payload (applied 2026-12-09 with `gh api -X PUT repos/{owner}/{repo}/branches/master/protection --input <file>`): `required_status_checks: { strict: true, checks: [{context: 'test (20.x)', app_id: 15368}, {context: 'test (22.x)', app_id: 15368}, {context: 'test (24.x)', app_id: 15368}, {context: 'verify (Cronus28)', app_id: -1}] }`, `enforce_admins: false`, `required_pull_request_reviews: null`, `restrictions: null`. GitHub stores the `-1` as `app_id: null` (any source may post it). If a CI job is renamed (Node matrix change), update the `checks` list or every PR blocks. Fork PR workflows need approval for all external contributors (`actions/permissions/fork-pr-contributor-approval` = `all_external_contributors`), so a fork cannot run Actions code before I read it.
+
+Do not use Cronus28 yourself (own MCP server, tests) while a verify run is going: it shares the `sshadows` pool slot and BC holds a poisoned slot for about 15 s.
+
 ### Stale Server Process
-The MCP endpoint test spawns an HTTP server on port 3456. If it doesn't shut down properly, subsequent test runs fail because they connect to the stale server (with old code). Kill it:
-```bash
-netstat -ano | grep 3456 | grep LISTEN
-taskkill //F //PID <pid>
-```
+The MCP endpoint test (`tests/integration/helpers/spawn-server.ts`) spawns `src/server.ts` from its own checkout on a free port and kills the whole process tree (`taskkill /T /F` on Windows) in `afterAll`, so no stale server should remain.
 
 ### Session Death Cascading (Resolved)
 Integration tests run single-process serial via `vitest.integration.config.ts` (`fileParallelism: false`, pool: `forks`, `isolate: false`) against Cronus28 only. All integration test files obtain sessions via `tests/integration/helpers/session-pool.ts` (`IntegrationSessionPool`), which rotates three SUPER users (`sshadows`, `bcmcp_test1`, `bcmcp_test2`) and enforces a 16-second post-poison cooldown before reusing a slot, so a single poisoned NTLM auth slot can never cascade into the next test file.
@@ -330,7 +333,9 @@ Run `pwsh ./scripts/provision-test-users.ps1` once to create the pool users on C
 
 `BCSession` now drains all queued invokes immediately on session death (fast-fail), so a crashed session no longer causes every pending call to eat a full 30-second timeout before the next test file can proceed.
 
-Residual risk: `connection.test.ts` and `mcp-endpoint.test.ts` do not build an in-process `BCSession` (they test the raw connection layer and the HTTP server respectively) and still authenticate as `sshadows` outside the pool. If either crashes a session, a pool checkout landing on the `sshadows` slot within the ~15s NTLM hold could fail. Low-probability in practice; a future change could move them to a dedicated non-pool user.
+`connection.test.ts` and `mcp-endpoint.test.ts` do not build an in-process `BCSession`, so they authenticate as the dedicated non-pool user `bcmcp_endpoint` (`endpointUser()`, override with `BC_ENDPOINT_USER`); the session-end test uses `bcmcp_sessionend`. Both are created by `scripts/provision-test-users.ps1`.
+
+`tests/integration/session-end.test.ts` (PR #74 regression, normal tier: it only opens page 22 and Refreshes) drives the real stdio server through the SDK client, ends the user's BC session server side with `Remove-NAVServerSession` (run via `Invoke-ScriptInBcContainer`, asserting at least one session was removed), and expects the next call to answer `SESSION_LOST` (`retryable`, `reconnectFailed: false`, the page in `impactedPageContextIds`) and the call after it to succeed. It needs `BC_CONTAINER` (the container name, e.g. `Cronus28`) and `bccontainerhelper` for pwsh; without them the suite is skipped. Dropping `recoverAfterFatal` in `createLazyTools` makes it fail with `PROTOCOL_ERROR` (`InvalidSessionException`).
 
 ## MCP Output Shapes (payload review 2026-11-24)
 

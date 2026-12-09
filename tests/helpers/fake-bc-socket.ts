@@ -23,6 +23,8 @@ export interface FakeBCServer {
   readonly sent: FakeRequest[];
   /** JSON-RPC response carrying a handler array (what BC returns for Invoke). */
   reply(id: string, handlers: unknown[]): void;
+  /** JSON-RPC error response, as BC sends for a failed RPC (e.g. InvalidSessionException). */
+  error(id: string, error: unknown): void;
   /** Async `Message` notification with gzip-compressed handlers, as BC pushes them. */
   message(handlers: unknown[]): void;
   /** Close the socket from the server side; pending requests reject like a real drop. */
@@ -55,6 +57,7 @@ export function createFakeBCSocket(script: FakeScript): { bcws: BCWebSocket; ser
   const server: FakeBCServer = {
     sent: [],
     reply: (id, handlers) => emit({ jsonrpc: '2.0', id, result: handlers }),
+    error: (id, error) => emit({ jsonrpc: '2.0', id, error }),
     message: (handlers) => emit({
       jsonrpc: '2.0',
       method: 'Message',

@@ -5,6 +5,7 @@ import { createNullLogger } from '../../src/core/logger.js';
 import { NTLMAuthProvider } from '../../src/connection/auth/ntlm-provider.js';
 import { ConnectionFactory } from '../../src/connection/connection-factory.js';
 import { isOk } from '../../src/core/result.js';
+import { endpointUser } from './helpers/spawn-server.js';
 
 dotenvConfig();
 
@@ -16,7 +17,7 @@ describe('BC Connection (integration)', () => {
     const logger = createNullLogger();
     const auth = new NTLMAuthProvider({
       baseUrl: appConfig.bc.baseUrl,
-      username: appConfig.bc.username,
+      username: endpointUser(),
       password: appConfig.bc.password,
       tenantId: appConfig.bc.tenantId,
     }, logger);
