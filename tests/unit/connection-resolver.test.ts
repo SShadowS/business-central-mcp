@@ -129,3 +129,15 @@ describe('resolveConnection', () => {
     expect(r.injected.join(' ')).not.toContain('topsecret');
   });
 });
+
+describe('resolveConnection: unresolved MCP client placeholders', () => {
+  it('names a ${input:...} in BC_CONNECTION before looking up any connection', () => {
+    const home = mkdtempSync(join(tmpdir(), 'bcmcp-resolver-'));
+    try {
+      expect(() => resolveConnection({ env: { BC_CONNECTION: '${input:bc_connection}' }, cwd: home, homeDir: home }))
+        .toThrow(/BC_CONNECTION \(\$\{input:bc_connection\}\)/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

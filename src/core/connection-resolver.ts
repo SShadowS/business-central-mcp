@@ -1,3 +1,4 @@
+import { assertNoUnresolvedPlaceholders } from './config.js';
 import { ConfigError } from './errors.js';
 
 /** Connection field name -> the env var loadConfig() reads. */
@@ -110,6 +111,8 @@ function warnLoosePerms(file: string, warn: (m: string) => void): void {
 
 export function resolveConnection(opts: ResolveOptions = {}): ConnectionResolution {
   const env = opts.env ?? process.env;
+  // Before anything reads a value: a client placeholder in BC_CONNECTION would otherwise read as an unknown connection name.
+  assertNoUnresolvedPlaceholders(env);
   const cwd = opts.cwd ?? process.cwd();
   const home = opts.homeDir ?? homedir();
   const warn = opts.warn ?? ((m: string) => process.stderr.write(`[config] ${m}\n`));
