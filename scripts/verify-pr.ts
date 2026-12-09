@@ -176,8 +176,9 @@ async function verify(): Promise<number> {
     run('git', ['worktree', 'add', '--detach', wt, sha], { cwd: main });
 
     // 4. dependencies
-    const masterLock = run('git', ['show', 'origin/master:package-lock.json'], { cwd: main });
-    const lockChanged = fs.readFileSync(path.join(wt, 'package-lock.json'), 'utf8') !== masterLock;
+    // Blob ids, not file text: the worktree checkout is CRLF-converted by core.autocrlf.
+    const lockChanged = run('git', ['rev-parse', 'origin/master:package-lock.json'], { cwd: main })
+      !== run('git', ['rev-parse', `${sha}:package-lock.json`], { cwd: main });
     const npm = npmCmd();
     if (lockChanged) {
       console.log('package-lock.json differs from master: npm ci --ignore-scripts (read the lockfile diff!)');
