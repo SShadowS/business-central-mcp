@@ -317,11 +317,7 @@ Verify against real BC first. Codify verified behavior as unit tests second. Nev
 4. **Edge case tests**: Protocol edge cases, error handling, cross-version compatibility.
 
 ### Stale Server Process
-The MCP endpoint test spawns an HTTP server on port 3456. If it doesn't shut down properly, subsequent test runs fail because they connect to the stale server (with old code). Kill it:
-```bash
-netstat -ano | grep 3456 | grep LISTEN
-taskkill //F //PID <pid>
-```
+The MCP endpoint test (`tests/integration/helpers/spawn-server.ts`) spawns `src/server.ts` from its own checkout on a free port and kills the whole process tree (`taskkill /T /F` on Windows) in `afterAll`, so no stale server should remain.
 
 ### Session Death Cascading (Resolved)
 Integration tests run single-process serial via `vitest.integration.config.ts` (`fileParallelism: false`, pool: `forks`, `isolate: false`) against Cronus28 only. All integration test files obtain sessions via `tests/integration/helpers/session-pool.ts` (`IntegrationSessionPool`), which rotates three SUPER users (`sshadows`, `bcmcp_test1`, `bcmcp_test2`) and enforces a 16-second post-poison cooldown before reusing a slot, so a single poisoned NTLM auth slot can never cascade into the next test file.
@@ -330,7 +326,7 @@ Run `pwsh ./scripts/provision-test-users.ps1` once to create the pool users on C
 
 `BCSession` now drains all queued invokes immediately on session death (fast-fail), so a crashed session no longer causes every pending call to eat a full 30-second timeout before the next test file can proceed.
 
-Residual risk: `connection.test.ts` and `mcp-endpoint.test.ts` do not build an in-process `BCSession` (they test the raw connection layer and the HTTP server respectively) and still authenticate as `sshadows` outside the pool. If either crashes a session, a pool checkout landing on the `sshadows` slot within the ~15s NTLM hold could fail. Low-probability in practice; a future change could move them to a dedicated non-pool user.
+`connection.test.ts` and `mcp-endpoint.test.ts` do not build an in-process `BCSession`, so they authenticate as the dedicated non-pool user `bcmcp_endpoint` (`endpointUser()`, override with `BC_ENDPOINT_USER`); the session-end test uses `bcmcp_sessionend`. Both are created by `scripts/provision-test-users.ps1`.
 
 ## MCP Output Shapes (payload review 2026-11-24)
 

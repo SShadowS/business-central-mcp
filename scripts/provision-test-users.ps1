@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $Tenant        = 'default'
 $Password      = '1234'
-$Users         = @('sshadows', 'bcmcp_test1', 'bcmcp_test2')
+$Users         = @('sshadows', 'bcmcp_test1', 'bcmcp_test2', 'bcmcp_endpoint', 'bcmcp_sessionend')
 
 Import-Module bccontainerhelper -DisableNameChecking
 
