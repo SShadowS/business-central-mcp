@@ -264,3 +264,34 @@ describe('invoke liveness (IsExecuting watchdog)', () => {
     expect(() => loadConfig()).toThrow(/BC_ISEXECUTING_POLL_INTERVAL/);
   });
 });
+
+describe('unresolved MCP client placeholders', () => {
+  const originalEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...originalEnv, BC_BASE_URL: 'http://test/BC', BC_USERNAME: 'u', BC_PASSWORD: 'p' };
+  });
+  afterEach(() => { process.env = originalEnv; });
+
+  it('fails loadConfig on a literal ${input:...}, naming the setting and the placeholder', () => {
+    process.env.BC_BASE_URL = '${input:bc_base_url}';
+    expect(() => loadConfig()).toThrow(/BC_BASE_URL \(\$\{input:bc_base_url\}\).*inputs/);
+  });
+
+  it('catches ${env:...} and ${workspaceFolder} in other settings too, and lists every one', () => {
+    process.env.BC_USERNAME = '${env:BC_USER}';
+    process.env.STATE_DIR = '${workspaceFolder}/.state';
+    expect(() => loadConfig()).toThrow(/BC_USERNAME \(\$\{env:BC_USER\}\), STATE_DIR \(\$\{workspaceFolder\}\)/);
+  });
+
+  it('never prints the rest of the value (a password around the placeholder stays out)', () => {
+    process.env.BC_PASSWORD = 'secret-${input:pw}-secret';
+    expect(() => loadConfig()).toThrow(/BC_PASSWORD \(\$\{input:pw\}\)/);
+    try { loadConfig(); } catch (e) { expect((e as Error).message).not.toContain('secret'); }
+  });
+
+  it('leaves ordinary values alone, including a password with ${ in it, and unrelated variables', () => {
+    process.env.BC_PASSWORD = 'pa${ss}word';
+    process.env.SOME_OTHER_TOOL = '${input:not_ours}';
+    expect(() => loadConfig()).not.toThrow();
+  });
+});

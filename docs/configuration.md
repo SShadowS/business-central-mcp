@@ -84,6 +84,43 @@ Running several Claude Code sessions against several BC instances does not need 
 
 Keep secrets out of the file with `${ENV}` references (expanded from the process environment). On macOS/Linux the file should be mode `0600`. BC Online connections carry no password. With no config file the server runs from plain `BC_*` variables, as before.
 
+## A local server and BC Online side by side
+
+Each MCP server entry talks to exactly one BC target: the one in its own `BC_*` settings. Give each entry a name that says which target it is, and its own `STATE_DIR`, so cookies, tokens and the `operations/` ledger of one target never mix with the other's. VS Code `mcp.json` (other clients: same `env`, their own file format):
+
+```jsonc
+{
+  "servers": {
+    "bc-local-bc29": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "business-central-mcp"],
+      "env": {
+        "BC_BASE_URL": "http://bc29/BC",
+        "BC_USERNAME": "admin",
+        "BC_PASSWORD": "${input:bc_local_password}",
+        "STATE_DIR": "${workspaceFolder}/.state/bc-local-bc29"
+      }
+    },
+    "bc-online-sandbox": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "business-central-mcp"],
+      "env": {
+        "BC_BASE_URL": "https://businesscentral.dynamics.com/<aad-tenant-id>/sandbox",
+        "STATE_DIR": "${workspaceFolder}/.state/bc-online-sandbox"
+      }
+    }
+  },
+  "inputs": [
+    { "id": "bc_local_password", "type": "promptString", "description": "Password for the local BC", "password": true }
+  ]
+}
+```
+
+- The AL extension's `launch.json` profile and a browser that is already signed in do not change where the MCP connects; only these `env` values do.
+- Every `${input:<id>}` needs an `inputs` entry with that id. If the client starts the server with the placeholder still in place, the server stops at startup and names the setting (`Unresolved MCP client variable in BC_PASSWORD (${input:bc_local_password})`) instead of trying to connect.
+
 ## On-prem containers: `applicationId` (`FIN` vs `NAV`)
 
 `OpenSession` must carry the `applicationId` the server expects. BC Online and cronus images expect `FIN`; BcContainerHelper `onprem` containers generally expect `NAV`. With `BC_APPLICATION_ID` unset, bc-mcp reads the value the web client would use from `{BC_BASE_URL}/boot/browser/desktop?tenant=…` (served without sign-in) before the first session, and falls back to `FIN` if that fails (logged as a warning).
