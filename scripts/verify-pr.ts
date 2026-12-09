@@ -101,7 +101,12 @@ function runStep(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEn
   return new Promise<number>(resolve => {
     const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', fd, fd] });
     activeChild = child;
-    const done = (code: number) => { activeChild = undefined; fs.closeSync(fd); resolve(code); };
+    let settled = false; // spawn failure fires 'error' then 'close'
+    const done = (code: number) => {
+      if (settled) return;
+      settled = true;
+      activeChild = undefined; fs.closeSync(fd); resolve(code);
+    };
     child.once('error', () => done(1));
     child.once('close', code => done(code ?? 1));
   });
@@ -207,7 +212,7 @@ async function verify(): Promise<number> {
 
     const unitJson = path.join(logDir, 'unit.json');
     fs.rmSync(unitJson, { force: true });
-    const unitCode = await runStep(node, [vitest, 'run', '--reporter=json', `--outputFile=${unitJson}`], wt, env, path.join(logDir, 'unit.txt'));
+    const unitCode = await runStep(node, [vitest, 'run', '--reporter=default', '--reporter=json', `--outputFile=${unitJson}`], wt, env, path.join(logDir, 'unit.txt'));
     const unit = summarizeVitestJson(readJson(unitJson));
     steps.push({
       name: 'unit',

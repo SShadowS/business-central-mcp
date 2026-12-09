@@ -1,6 +1,6 @@
 # PR verification against live BC: design
 
-Date: 2026-12-08. Status: reviewed (Fable, 2026-12-08; Astra and Neon reviews skipped: usage limit and a hung run), awaiting approval.
+Date: 2026-12-08. Status: approved 2026-12-09, implemented on feat/pr-verification.
 
 ## Why
 
@@ -43,14 +43,14 @@ The goal: a PR cannot be merged through GitHub until its exact head commit, cont
 | | How | Trade-off |
 |---|---|---|
 | A. Self-hosted GitHub runner on the dev host | `pull_request` job runs the integration suite against Cronus28 | Automatic, but runs PR code (including a changed workflow file) on the maintainer's machine; with the current fork policy (`first_time_contributors`) a returning contributor's PR would run without a click. GitHub advises against self-hosted runners on public repos. |
-| **B. Local `verify-pr` + commit status (chosen)** | Maintainer runs `npm run verify-pr <N>`, which posts `verify (Cronus28)` on the head SHA; branch protection requires it | Nothing runs unless the maintainer starts it; the status is the merge gate. Costs one command per PR head. |
+| **B. Local `verify-pr` + commit status (chosen)** | Maintainer runs `npm run verify-pr -- <N>`, which posts `verify (Cronus28)` on the head SHA; branch protection requires it | Nothing runs unless the maintainer starts it; the status is the merge gate. Costs one command per PR head. |
 | C. Disposable VM/container runner | Like A, isolated | Isolation of a Windows BC stack is heavy and still leaves BC credentials reachable. |
 
 The maintainer chose B.
 
 ## Design
 
-### 1. `scripts/verify-pr.ts` (`npm run verify-pr <N> [--probe <file>]`)
+### 1. `scripts/verify-pr.ts` (`npm run verify-pr -- <N> [--probe <file>]`)
 
 TypeScript run with `tsx`, from the main checkout (master's copy of the script, never the PR's).
 

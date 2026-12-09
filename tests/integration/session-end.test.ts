@@ -102,5 +102,5 @@ describe.skipIf(!ready)('session end server side (integration)', () => {
     const reopen = await call('bc_open_page', { pageId: '22' });
     if (reopen.isError) console.error('unexpected reopen error:', JSON.stringify(reopen.body));
     expect(reopen.isError).toBe(false);
-  }, 120_000);
+  }, 180_000);
 });

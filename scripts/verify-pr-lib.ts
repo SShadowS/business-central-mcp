@@ -57,6 +57,8 @@ export function buildEnv(base: NodeJS.ProcessEnv, fromFile: Record<string, strin
   env.BC_BASE_URL = CRONUS28_URL;
   env.BC_TENANT_ID = 'default';
   env.BC_CONTAINER = 'Cronus28';
+  // The data-query / api-actions tests must skip here, not hit whatever server .env names.
+  delete env.BC_MCP_TEST_URL;
   return env;
 }
 

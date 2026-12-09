@@ -68,6 +68,9 @@ describe('buildEnv', () => {
     expect(env.BC_USERNAME).toBe('me');
     expect(env.FOO).toBe('x');
   });
+  it('drops BC_MCP_TEST_URL so the native-MCP tests skip', () => {
+    expect(buildEnv({ BC_MCP_TEST_URL: 'http://x/mcp' }, { BC_MCP_TEST_URL: 'http://y/mcp' }).BC_MCP_TEST_URL).toBeUndefined();
+  });
   it('defaults user and password', () => {
     const env = buildEnv({}, {});
     expect(env.BC_USERNAME).toBe('sshadows');
