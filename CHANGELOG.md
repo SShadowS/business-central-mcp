@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-09
+
 ### Added
 
 - Field AssistEdit and DrillDown (AL `OnAssistEdit` / `OnDrillDown`, FlowField drill-downs).
@@ -37,7 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Argument mistakes in `bc_execute_action` (no row for a list cell's field action, `bookmarks`
   combined with `bookmark`/`rowIndex`/`cue`/`field`, a cue without `section`, none or several of
   `action`/`cue`/`field`, ...) answered `PROTOCOL_ERROR` with "Retry; file an issue". They are now
-  `INVALID_ARGUMENT` naming the argument.
+  `INPUT_VALIDATION_ERROR` naming the argument.
+- With a short `BC_ISEXECUTING_POLL_INTERVAL`, the invoke watchdog could kill a healthy session as
+  "stopped answering IsExecuting probes" (#76): each probe's own timeout was the poll interval, so
+  at 20 ms a probe BC answered in 22 ms read as dead (live cronus28: 1-9 ms typical). The probe
+  timeout is now a fixed 10 s. The default 10 s interval behaved as before.
 - `bc_respond_dialog` on a dialog that has another dialog open on top of it is refused locally
   with `DIALOG_NOT_ON_TOP` (naming the top dialog). Before, it was sent, BC answered with a
   modality violation, and the recovery could reset the session and drop every page context.
