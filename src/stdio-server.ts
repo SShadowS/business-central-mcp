@@ -47,12 +47,10 @@ import { createBCMcpRuntime } from './bcmcp/bc-mcp-tools.js';
 import { buildToolRegistry, type Operations } from './mcp/tool-registry.js';
 import { MCPHandler } from './mcp/handler.js';
 import { OperationLedger } from './mcp/operation-ledger.js';
-import { IdempotencyGate } from './mcp/idempotency-gate.js';
-import { createTargetDescriber } from './operations/target-descriptor.js';
+import { createGate, createLazyTools } from './mcp/lazy-tools.js';
 import { GetOperationOperation } from './operations/get-operation.js';
 import { PROMPTS } from './mcp/prompts.js';
 import { SKILLS } from './mcp/skills.js';
-import { wireSendCount } from './connection/bc-websocket.js';
 // isErr no longer needed — SessionManager handles session creation errors internally
 
 async function main() {
@@ -171,26 +169,11 @@ async function main() {
   // Produce a static set of tool definitions whose execute functions delegate
   // lazily to the real operations (created on first tools/call).
   const staticTools = buildServices({} as BCSession);  // Only used to extract metadata
-  const lazyTools = staticTools.map(toolDef => ({
-    ...toolDef,
-    execute: async (input: unknown) => {
-      // Session-independent tools (e.g. bc_query over OData) must not require a
-      // /csh session — SaaS OAuth can obtain an API token even when the
-      // first-party web-client cookie session cannot be established. Their own
-      // execute already reaches BC without a session, so run it directly.
-      if (toolDef.sessionIndependent) {
-        return toolDef.execute(input);
-      }
-      const tools = await ensureSession();
-      const resolved = tools.find(t => t.name === toolDef.name);
-      if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      return sessionManager.recoverAfterFatal(await resolved.execute(input));
-    },
-  }));
+  const lazyTools = createLazyTools(staticTools, { ensureTools: ensureSession, sessionManager });
 
   const mcpHandler = new MCPHandler(lazyTools, logger, PROMPTS, {
     elicitationPort,
-    gate: new IdempotencyGate(ledger, logger, createTargetDescriber(pageContextRepo, () => sessionManager.currentSession?.companyName), wireSendCount),
+    gate: createGate(ledger, logger, pageContextRepo, sessionManager),
     skills: SKILLS,
   });
 
