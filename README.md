@@ -76,6 +76,15 @@ Ask the agent things like:
 
 ## Tools
 
+**Choose a tool by task**
+
+| Task | Start with |
+|------|------------|
+| Find a page by caption, or open one by ID | `bc_search_pages` to find it, `bc_open_page` when the ID is known |
+| Work with a page: header, lines, FactBoxes, its actions | `bc_open_page` -> `bc_read_data` / `bc_write_data` / `bc_execute_action` -> `bc_close_page` |
+| Read records without opening a page | `bc_query` (Standard API v2.0), `bc_api_search` -> `bc_api_list` (any installed API, BC 29+), `bc_data_query` (an AL query, BC 29+) |
+| Run AL tests already installed in the environment (they run in the session's company) | `bc_run_tests`, e.g. `{ "codeunits": "50100", "methods": "*Smoke*" }` (no local `.al` file, nothing is published) |
+
 **Pages, the way a user works**
 
 | Tool | What it does |
