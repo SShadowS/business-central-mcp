@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A setting that still holds an MCP client variable (`${input:bc_base_url}`, `${env:NAME}`,
+  `${config:...}`, `${command:...}`, `${workspaceFolder}` / `${workspaceFolder:Name}`, `${userHome}`,
+  ...) because the client did not substitute it reached the connection code and failed as an
+  unreachable endpoint. The server now stops at startup and names the setting, plus the variable
+  for settings that are not secrets. Only these forms with plain identifier ids match, so a
+  password containing `${` passes. `docs/configuration.md` shows a local server and BC Online side
+  by side, each with its own `STATE_DIR`.
+
 ## [3.2.0] - 2026-12-09
 
 ### Added
@@ -31,11 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A setting that still holds an MCP client placeholder (`${input:bc_base_url}`, `${env:...}`,
-  `${workspaceFolder}`, ...) because the client did not substitute it reached the connection code
-  and failed as an unreachable endpoint. The server now stops at startup and names the setting
-  and the placeholder (never the rest of the value). `docs/configuration.md` shows a local server
-  and BC Online side by side, each with its own `STATE_DIR`.
 - The first call after BC ended the session (for example an admin cancelled it in the admin
   center: `InvalidSessionException`) failed with `PROTOCOL_ERROR`, `retryable: false` and "file an
   issue", although the session was already marked for recovery; only the next call reconnected

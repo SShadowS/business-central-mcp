@@ -271,26 +271,50 @@ describe('unresolved MCP client placeholders', () => {
     process.env = { ...originalEnv, BC_BASE_URL: 'http://test/BC', BC_USERNAME: 'u', BC_PASSWORD: 'p' };
   });
   afterEach(() => { process.env = originalEnv; });
+  const message = (): string => { try { loadConfig(); } catch (e) { return (e as Error).message; } return ''; };
 
   it('fails loadConfig on a literal ${input:...}, naming the setting and the placeholder', () => {
     process.env.BC_BASE_URL = '${input:bc_base_url}';
     expect(() => loadConfig()).toThrow(/BC_BASE_URL \(\$\{input:bc_base_url\}\).*inputs/);
   });
 
-  it('catches ${env:...} and ${workspaceFolder} in other settings too, and lists every one', () => {
+  it('catches ${env:...}, ${config:...}, ${command:...} and ${workspaceFolder[:Name]}, listing every one', () => {
     process.env.BC_USERNAME = '${env:BC_USER}';
-    process.env.STATE_DIR = '${workspaceFolder}/.state';
-    expect(() => loadConfig()).toThrow(/BC_USERNAME \(\$\{env:BC_USER\}\), STATE_DIR \(\$\{workspaceFolder\}\)/);
+    process.env.BC_PROFILE = '${config:editor.fontSize}';
+    process.env.BC_ODATA_COMPANY = '${command:extension.commandvariable.x}';
+    process.env.STATE_DIR = '${workspaceFolder:My Repo}/.state';
+    process.env.LOG_DIR = '${workspaceFolder}/logs';
+    const m = message();
+    for (const part of ['BC_USERNAME (${env:BC_USER})', 'BC_PROFILE (${config:editor.fontSize})',
+      'BC_ODATA_COMPANY (${command:extension.commandvariable.x})', 'STATE_DIR (${workspaceFolder:My Repo})', 'LOG_DIR (${workspaceFolder})']) {
+      expect(m).toContain(part);
+    }
   });
 
-  it('never prints the rest of the value (a password around the placeholder stays out)', () => {
+  it('names a secret setting without quoting the placeholder or any of its value', () => {
     process.env.BC_PASSWORD = 'secret-${input:pw}-secret';
-    expect(() => loadConfig()).toThrow(/BC_PASSWORD \(\$\{input:pw\}\)/);
-    try { loadConfig(); } catch (e) { expect((e as Error).message).not.toContain('secret'); }
+    process.env.API_TOKEN = '${input:api_token}';
+    const m = message();
+    expect(m).toMatch(/BC_PASSWORD.*API_TOKEN|API_TOKEN.*BC_PASSWORD/);
+    expect(m).not.toContain('${input:pw}');
+    expect(m).not.toContain('${input:api_token}');
+    expect(m).not.toContain('secret');
   });
 
-  it('leaves ordinary values alone, including a password with ${ in it, and unrelated variables', () => {
-    process.env.BC_PASSWORD = 'pa${ss}word';
+  it('leaves passwords that merely contain ${ alone (ids are identifier characters only)', () => {
+    for (const pw of ['pa${ss}word', 'Xy${env:Winter2026!}z', 'a${input:two words}b']) {
+      process.env.BC_PASSWORD = pw;
+      expect(() => loadConfig(), pw).not.toThrow();
+    }
+  });
+
+  it('does not match the DXT ${user_config.*} or the central config file\'s bare ${VAR}', () => {
+    process.env.BC_CLIENT_ID = '${user_config.bc_client_id}';
+    process.env.BC_PROFILE = '${BC_PW}';
+    expect(() => loadConfig()).not.toThrow();
+  });
+
+  it('ignores variables the server does not read', () => {
     process.env.SOME_OTHER_TOOL = '${input:not_ours}';
     expect(() => loadConfig()).not.toThrow();
   });
