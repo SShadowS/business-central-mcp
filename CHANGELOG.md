@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Tool choice: the README opens its tool list with a "Choose a tool by task" table. The first
+  sentence of `bc_query`, `bc_api_search`, `bc_api_list` and `bc_data_query` now says what each
+  reads and that it does so without opening a page (`bc_open_page` for page sections, subpages
+  and actions); `bc_run_tests` says first that it runs tests already installed in the environment,
+  in the session's company, with no local `.al` file.
+
 ## [3.2.0] - 2026-12-09
 
 ### Added
@@ -25,10 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Tool choice: the README opens its tool list with a "Choose a tool by task" table, and
-  `bc_query`, `bc_api_search`, `bc_api_list` and `bc_data_query` now say first that they read
-  records without opening a page (`bc_open_page` for page sections, subpages and actions);
-  `bc_run_tests` says first that it runs tests already deployed in the session's company.
 - **Breaking:** `isLookup` now means the field has a Lookup action only. An AssistEdit-only field
   (e.g. "No." with its number series) used to report `isLookup: true`, and `bc_lookup` then failed
   on it; it now reports `assistEdit` instead, and `bc_lookup` points at `bc_execute_action`.
