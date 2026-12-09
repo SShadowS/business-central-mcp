@@ -376,7 +376,7 @@ Document pages (Sales Order=42/43, Purchase Order=50/51) carry a header form and
 After a session-killing error, BC holds the NTLM slot for ~15 seconds. The SessionManager handles this with exponential backoff (up to 4 retries). Invoke liveness is decided by BC itself, not a wall clock. While an invoke is in flight, `BCSession.withLiveness` runs an `IsExecuting` watchdog (`src/session/isexecuting-poller.ts`): every `BC_ISEXECUTING_POLL_INTERVAL` it sends an out-of-band `IsExecuting` interaction via `BCWebSocket.sendOutOfBand` (the only RPC that bypasses the send queue). BC answers it before `EnterProcessing` even while another interaction is blocked (decompiled `CallbackHandler.cs`), so:
 - `true` -> still working, keep waiting (a long post or report no longer dies at 30s).
 - `false` twice, 2s apart -> wedged (the confirmed BC hung-invoke bug); kill + reconnect. One `false` is not enough: BC flips it before a large response frame is flushed.
-- probe error/timeout -> transport dead; kill + reconnect.
+- probe error/timeout -> transport dead; kill + reconnect. The probe's own timeout is a fixed 10s (`PROBE_TIMEOUT_MS`), not the poll interval: at a 20ms interval a 22ms answer used to read as dead and kill a healthy session (#76).
 - `BC_INVOKE_MAX_DURATION` elapsed -> kill even while `true`. An explicit per-call timeout (report flow, >=120s) can only raise this ceiling, never lower it.
 
 Each verdict has its own error message; wedged/ceiling warn that the operation may have committed server-side. Verified live (Gate A on BC28.0, and `tests/integration/isexecuting-liveness.test.ts` on BC29): in-flight probes answer in ms, idle answers `false`, no sequence corruption. Design: `docs/superpowers/specs/2026-07-24-long-running-ops-design.md`.
