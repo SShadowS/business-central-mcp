@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { summarizeVitestJson, decideStatus, parseArgs, type StepResult } from '../../scripts/verify-pr-lib.js';
+import { summarizeVitestJson, decideStatus, parseArgs, buildEnv, type StepResult } from '../../scripts/verify-pr-lib.js';
 
 const a = (status: string, fullName: string) => ({ status, fullName });
 const fixture = (sessionStatus?: string) => ({
@@ -56,6 +56,22 @@ describe('decideStatus', () => {
     const d = decideStatus([{ name: 'unit', ok: false, summary: 'x'.repeat(300) }], 'passed');
     expect(d.description).toHaveLength(140);
     expect(d.description.endsWith('…')).toBe(true);
+  });
+});
+
+describe('buildEnv', () => {
+  it('forces the Cronus28 target over shell and .env, keeps other values', () => {
+    const env = buildEnv({ BC_BASE_URL: 'http://other/BC', BC_USERNAME: 'me' }, { BC_BASE_URL: 'http://prod/BC', BC_TENANT_ID: 'acme', FOO: 'x' });
+    expect(env.BC_BASE_URL).toBe('http://cronus28/BC');
+    expect(env.BC_TENANT_ID).toBe('default');
+    expect(env.BC_CONTAINER).toBe('Cronus28');
+    expect(env.BC_USERNAME).toBe('me');
+    expect(env.FOO).toBe('x');
+  });
+  it('defaults user and password', () => {
+    const env = buildEnv({}, {});
+    expect(env.BC_USERNAME).toBe('sshadows');
+    expect(env.BC_PASSWORD).toBe('1234');
   });
 });
 

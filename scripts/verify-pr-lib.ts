@@ -44,6 +44,22 @@ export function decideStatus(steps: StepResult[], sessionEnd: string): { state: 
   return { state, description };
 }
 
+export const CRONUS28_URL = 'http://cronus28/BC';
+
+/**
+ * Env for the test steps. The run is labelled `verify (Cronus28)`, so the target server and tenant are
+ * forced to Cronus28 whatever .env or the shell say; user and password only default (the .env may name another login).
+ */
+export function buildEnv(base: NodeJS.ProcessEnv, fromFile: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, ...fromFile };
+  env.BC_USERNAME ??= 'sshadows';
+  env.BC_PASSWORD ??= '1234';
+  env.BC_BASE_URL = CRONUS28_URL;
+  env.BC_TENANT_ID = 'default';
+  env.BC_CONTAINER = 'Cronus28';
+  return env;
+}
+
 export function parseArgs(argv: string[]): { pr: number; probe?: string; merge: boolean; keep: boolean } {
   let pr: number | undefined;
   let probe: string | undefined;
