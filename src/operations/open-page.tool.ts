@@ -12,7 +12,7 @@ Option/enum fields and boolean fields in card-shape sections carry two extra pro
 
 Typical workflow: bc_open_page -> bc_read_data (refresh / filter / paginate a section) -> bc_write_data (edit fields in any section) -> bc_execute_action (post / release / delete) -> bc_close_page. Always call bc_close_page when done. Do NOT call this if the page is already open -- reuse the existing pageContextId. On BC Online the first call opens a local Microsoft sign-in window (password and Authenticator stay in that window; never pass them as tool arguments). Retry after completing sign-in.
 
-Optional bookmark parameter opens a Card page to a specific record. Bookmarks come from list rows in any prior section.
+Optional bookmark parameter opens a Card page to a specific record. Bookmarks come from list rows in any prior section, or from a Business Central link: its page= is pageId and its bookmark= (URL-decoded) is bookmark, with the session in the link's company (bc_switch_company first if it differs).
 
 Examples:
 - { "pageId": 22 } opens Customer List. Sections: [{ "sectionId": "header", "kind": "header", "rows": [...], "actions": [...] }] (no fields[] on a list-shape header).
