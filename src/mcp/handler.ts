@@ -71,7 +71,7 @@ export class MCPHandler {
       elicitationPort?: ClientElicitationPort;
       gate?: IdempotencyGate;
       skills?: SkillDefinition[];
-      /** One line naming the configured BC target, added as `details.target` to connection and sign-in errors. */
+      /** One line naming the configured BC target, added as `details.connection` to connection and sign-in errors. */
       connectionHint?: () => string;
     },
   ) {
@@ -82,15 +82,16 @@ export class MCPHandler {
   }
 
   /**
-   * `{ target }` for an error that says the server could not reach or sign in to its BC (or that
+   * `{ connection }` for an error that says the server could not reach or sign in to its BC (or that
    * its reconnect failed), so a client with several BC servers configured sees which target it was.
+   * Not `target`: OPERATION_IN_DOUBT already uses `details.target` for the ledger's read-back descriptor.
    */
-  private targetDetails(e: { code?: string }): { target: string } | undefined {
+  private targetDetails(e: { code?: string }): { connection: string } | undefined {
     if (!this.connectionHint) return undefined;
     const lostForGood = e instanceof SessionLostError && e.reconnectFailed;
     if (!lostForGood && !(e.code && TARGET_HINT_CODES.has(e.code))) return undefined;
     try {
-      return { target: this.connectionHint() };
+      return { connection: this.connectionHint() };
     } catch {
       return undefined;
     }

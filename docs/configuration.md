@@ -118,7 +118,7 @@ Each MCP server entry talks to exactly one BC target: the one in its own `BC_*` 
 }
 ```
 
-- The AL extension's `launch.json` profile and a browser that is already signed in do not change where the MCP connects; only these `env` values do. `bc_connection_info` shows what an entry is configured for (server or environment, tenant, user, active company) without connecting, and connection and sign-in errors carry the same summary as `details.target`.
+- The AL extension's `launch.json` profile and a browser that is already signed in do not change where the MCP connects; only these `env` values do. `bc_connection_info` shows what an entry is configured for (server or environment, tenant, user, active company) without connecting, and connection and sign-in errors carry the same summary as `details.connection`.
 - Every `${input:<id>}` needs an `inputs` entry with that id. If the client starts the server with the placeholder still in place, the server stops at startup and names the setting instead of trying to connect: `Unresolved MCP client variable in BC_PASSWORD`. For a setting that is not a secret it also quotes the variable, e.g. `BC_BASE_URL (${input:bc_base_url})`.
 
 ## On-prem containers: `applicationId` (`FIN` vs `NAV`)

@@ -1,5 +1,6 @@
 import type { AuthMode, BCConfig } from './config.js';
 import type { ConnectionResolution } from './connection-resolver.js';
+import { parseSaasUrl } from '../connection/saas-url.js';
 
 /**
  * Which Business Central this server talks to, from its resolved settings only. Built for
@@ -22,18 +23,27 @@ export interface ConnectionTarget {
   connection?: { name: string; source: string };
 }
 
-/** `scheme://host[:port]/path` without userinfo, query or fragment; the raw value if it is not a URL. */
+const INVALID_BASE_URL = '(invalid BC_BASE_URL)';
+
+/**
+ * `http(s)://host[:port]/path` without userinfo, query or fragment. Anything that is not an http(s)
+ * URL reads as invalid: `loadConfig` does not validate BC_BASE_URL, and a scheme-less
+ * `admin:secret@bc29/BC` parses with `admin:` as its scheme and the password in the path.
+ */
 function safeServer(baseUrl: string): string {
+  let u: URL;
   try {
-    const u = new URL(baseUrl);
-    return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/+$/, '');
+    u = new URL(baseUrl);
   } catch {
-    return '(invalid BC_BASE_URL)';
+    return INVALID_BASE_URL;
   }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return INVALID_BASE_URL;
+  return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/+$/, '');
 }
 
 export function describeConnectionTarget(bc: BCConfig, resolution?: ConnectionResolution): ConnectionTarget {
-  const saas = bc.authMode === 'SaasWeb' || bc.environmentName !== undefined;
+  // Not from environmentName: loadConfig fills it from BC_ENVIRONMENT for every auth mode.
+  const saas = bc.authMode === 'SaasWeb' || parseSaasUrl(bc.baseUrl) !== undefined;
   return {
     kind: saas ? 'saas' : 'on-prem',
     server: saas ? 'businesscentral.dynamics.com' : safeServer(bc.baseUrl),

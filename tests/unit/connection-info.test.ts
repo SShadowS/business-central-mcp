@@ -29,6 +29,25 @@ describe('describeConnectionTarget', () => {
     });
   });
 
+  it('never shows a scheme-less BC_BASE_URL (it would parse with the password in it)', () => {
+    for (const baseUrl of ['admin:secret@bc29/BC', 'ftp://admin:secret@bc29/BC', 'not a url']) {
+      const t = describeConnectionTarget(makeTestBCConfig({ baseUrl }));
+      expect(t.server, baseUrl).toBe('(invalid BC_BASE_URL)');
+      expect(JSON.stringify(t), baseUrl).not.toContain('secret');
+      expect(targetHint(t, { active: null, odataDefault: null }), baseUrl).not.toContain('secret');
+    }
+  });
+
+  it('stays on-prem when BC_ENVIRONMENT filled environmentName (BC Online is the SaaS auth mode or a portal URL)', () => {
+    const t = describeConnectionTarget(makeTestBCConfig({ baseUrl: 'http://bc29/BC', environmentName: 'production' }));
+    expect(t).toMatchObject({ kind: 'on-prem', server: 'http://bc29/BC' });
+    expect(t.environment).toBeUndefined();
+    const oauthSaas = describeConnectionTarget(makeTestBCConfig({
+      baseUrl: 'https://businesscentral.dynamics.com/contoso.com/sandbox', authMode: 'OAuth', environmentName: 'sandbox', tenantId: 'contoso.com',
+    }));
+    expect(oauthSaas).toMatchObject({ kind: 'saas', environment: 'sandbox' });
+  });
+
   it('names the central-config connection when one was selected', () => {
     const t = describeConnectionTarget(makeTestBCConfig(), { connectionName: 'local', source: 'env', configPath: '/x', injected: [] } as never);
     expect(t.connection).toEqual({ name: 'local', source: 'env' });
@@ -64,7 +83,7 @@ describe('ConnectionInfoOperation', () => {
   });
 });
 
-describe('MCPHandler: details.target on connection and sign-in errors', () => {
+describe('MCPHandler: details.connection on connection and sign-in errors', () => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const tool = (execute: ToolDefinition['execute']): ToolDefinition => ({
     name: 'bc_x', description: 'x', inputSchema: { type: 'object', properties: {} }, zodSchema: z.object({}),
@@ -79,24 +98,24 @@ describe('MCPHandler: details.target on connection and sign-in errors', () => {
 
   it('adds it to a returned ENDPOINT_UNREACHABLE and a thrown AUTHENTICATION_FAILED', async () => {
     const unreachable = await call(async () => ({ ok: false, error: new ConnectionError('connect ECONNREFUSED') }), () => HINT);
-    expect(unreachable).toMatchObject({ code: 'ENDPOINT_UNREACHABLE', details: { target: HINT } });
+    expect(unreachable).toMatchObject({ code: 'ENDPOINT_UNREACHABLE', details: { connection: HINT } });
     const auth = await call(async () => { throw new AuthenticationError('401'); }, () => HINT);
-    expect(auth).toMatchObject({ code: 'AUTHENTICATION_FAILED', details: { target: HINT } });
+    expect(auth).toMatchObject({ code: 'AUTHENTICATION_FAILED', details: { connection: HINT } });
   });
 
   it('adds it to SIGN_IN_REQUIRED and to a SESSION_LOST whose reconnect failed', async () => {
     const signIn = await call(async () => { throw new SignInRequiredError('sign in', { openedWindow: true, reason: 'x' }); }, () => HINT);
-    expect(signIn.details.target).toBe(HINT);
+    expect(signIn.details.connection).toBe(HINT);
     const lost = await call(async () => { throw new SessionLostError('lost', [], { reconnectFailed: true }); }, () => HINT);
-    expect(lost.details.target).toBe(HINT);
+    expect(lost.details.connection).toBe(HINT);
   });
 
   it('leaves other errors, a recovered SESSION_LOST, and a handler without a hint alone', async () => {
     const recovered = await call(async () => { throw new SessionLostError('lost', ['pc:1']); }, () => HINT);
-    expect(recovered.details.target).toBeUndefined();
+    expect(recovered.details.connection).toBeUndefined();
     const other = await call(async () => ({ ok: false, error: { code: 'ACTION_NOT_FOUND', message: 'no' } }), () => HINT);
-    expect(other.details.target).toBeUndefined();
+    expect(other.details.connection).toBeUndefined();
     const noHint = await call(async () => ({ ok: false, error: new ConnectionError('x') }));
-    expect(noHint.details.target).toBeUndefined();
+    expect(noHint.details.connection).toBeUndefined();
   });
 });

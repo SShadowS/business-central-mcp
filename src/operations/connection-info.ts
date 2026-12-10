@@ -7,7 +7,7 @@ export interface ConnectionInfoOutput {
   /** `not started` before the first UI call, `open`, or `lost` (the next UI call reconnects). */
   session: 'not started' | 'open' | 'lost';
   company: CompanyState;
-  /** The same one-line summary connection and sign-in errors carry as `details.target`. */
+  /** The same one-line summary connection and sign-in errors carry as `details.connection`. */
   summary: string;
 }
 

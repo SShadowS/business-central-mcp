@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is. It sends nothing to BC, so it answers when the target is wrong or unreachable.
 - Connection and sign-in errors (`ENDPOINT_UNREACHABLE`, `AUTHENTICATION_FAILED`,
   `SIGN_IN_REQUIRED`, `DEVICE_LOGIN_REQUIRED`, `OAUTH_NOT_CONFIGURED`, `BC_MCP_UNAVAILABLE`, and
-  `SESSION_LOST` when the reconnect failed) carry `details.target`, a one-line summary of that
+  `SESSION_LOST` when the reconnect failed) carry `details.connection`, a one-line summary of that
   target (e.g. `on-premises http://bc29/BC (tenant default), company: not yet known`), so a client
   with several BC servers configured sees which one failed. No password, token, cookie or URL query.
 
