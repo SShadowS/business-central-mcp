@@ -3,6 +3,8 @@ import { createInterface } from 'node:readline';
 import { loadConfig } from './core/config.js';
 import { loadDotenv } from './core/dotenv-loader.js';
 import { resolveConnection } from './core/connection-resolver.js';
+import { describeConnectionTarget, targetHint } from './core/connection-target.js';
+import { ConnectionInfoOperation, connectionState } from './operations/connection-info.js';
 import { createLogger } from './core/logger.js';
 import { composeAuthProviders } from './connection/auth/create-auth-provider.js';
 import { ClientElicitationPort } from './mcp/elicitation-port.js';
@@ -103,6 +105,10 @@ async function main() {
     maxRetries: config.bc.reconnectMaxRetries,
     baseDelayMs: config.bc.reconnectBaseDelayMs,
   });
+  // bc_connection_info and the target line in connection / sign-in errors: settings + live session only.
+  const connectionTarget = describeConnectionTarget(config.bc, connection);
+  const liveConnectionState = () => connectionState(() => sessionManager.currentSession, config.bc.odataCompanyName);
+  const connectionInfoOperation = new ConnectionInfoOperation(connectionTarget, liveConnectionState);
 
   let realTools: ReturnType<typeof buildToolRegistry> | null = null;
   const ledger = new OperationLedger(config.stateDir, config.operationRetention);
@@ -145,6 +151,7 @@ async function main() {
       runTests: new RunTestsOperation(pageService, dataService, actionService, pageContextRepo, logger),
       dataQuery: dataQueryOperation,
       apiActions: apiActionsOperation,
+      connectionInfo: connectionInfoOperation,
     };
 
     return buildToolRegistry(operations);
@@ -175,6 +182,7 @@ async function main() {
     elicitationPort,
     gate: createGate(ledger, logger, pageContextRepo, sessionManager),
     skills: SKILLS,
+    connectionHint: () => targetHint(connectionTarget, liveConnectionState().company),
   });
 
   // Read JSON-RPC from stdin, write responses to stdout

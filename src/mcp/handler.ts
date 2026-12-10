@@ -47,11 +47,17 @@ export function formatBcError(e: { code?: string; message: string }): string {
   return hint ? `${header}\nHint: ${hint}` : header;
 }
 
+/** Errors whose cause can be the wrong BC target: connection, sign-in and configuration failures. */
+const TARGET_HINT_CODES: ReadonlySet<string> = new Set([
+  'CONNECTION_ERROR', 'AUTHENTICATION_ERROR', 'SIGN_IN_REQUIRED', 'DEVICE_LOGIN_REQUIRED', 'OAUTH_NOT_CONFIGURED', 'BC_MCP_UNAVAILABLE',
+]);
+
 export class MCPHandler {
   private initialized = false;
   private readonly elicitationPort: ClientElicitationPort | undefined;
   private readonly gate: IdempotencyGate | undefined;
   private readonly skills: SkillDefinition[];
+  private readonly connectionHint: (() => string) | undefined;
 
   get isInitialized(): boolean {
     return this.initialized;
@@ -61,11 +67,34 @@ export class MCPHandler {
     private readonly tools: ToolDefinition[],
     private readonly logger: Logger,
     private readonly prompts: PromptDefinition[] = [],
-    opts?: { elicitationPort?: ClientElicitationPort; gate?: IdempotencyGate; skills?: SkillDefinition[] },
+    opts?: {
+      elicitationPort?: ClientElicitationPort;
+      gate?: IdempotencyGate;
+      skills?: SkillDefinition[];
+      /** One line naming the configured BC target, added as `details.connection` to connection and sign-in errors. */
+      connectionHint?: () => string;
+    },
   ) {
     this.elicitationPort = opts?.elicitationPort;
     this.gate = opts?.gate;
     this.skills = opts?.skills ?? [];
+    this.connectionHint = opts?.connectionHint;
+  }
+
+  /**
+   * `{ connection }` for an error that says the server could not reach or sign in to its BC (or that
+   * its reconnect failed), so a client with several BC servers configured sees which target it was.
+   * Not `target`: OPERATION_IN_DOUBT already uses `details.target` for the ledger's read-back descriptor.
+   */
+  private targetDetails(e: { code?: string }): { connection: string } | undefined {
+    if (!this.connectionHint) return undefined;
+    const lostForGood = e instanceof SessionLostError && e.reconnectFailed;
+    if (!lostForGood && !(e.code && TARGET_HINT_CODES.has(e.code))) return undefined;
+    try {
+      return { connection: this.connectionHint() };
+    } catch {
+      return undefined;
+    }
   }
 
   async handleRequest(request: JsonRpcRequest): Promise<JsonRpcResponse> {
@@ -316,7 +345,7 @@ export class MCPHandler {
       // Pass the error INSTANCE when it is a BCError so detailsFor's instanceof
       // branches carry the rich scalar fields; a plain object carries only its code.
       const like = errObj instanceof BCError ? errObj : { code: errObj?.code, message: failure.message };
-      return { response: bcErrorResult(id, tool.name, like), failure };
+      return { response: bcErrorResult(id, tool.name, like, this.targetDetails(like)), failure };
     } catch (e) {
       if (e instanceof UrlElicitationRequiredError) {
         return { response: urlElicitationResponse(id, e), failure: { code: e.code, message: e.message } };
@@ -331,7 +360,7 @@ export class MCPHandler {
         } else {
           this.logger.error(`Tool ${tool.name} threw BCError [${e.code}]: ${e.message}`);
         }
-        return { response: bcErrorResult(id, tool.name, e), failure };
+        return { response: bcErrorResult(id, tool.name, e, this.targetDetails(e)), failure };
       }
 
       const message = e instanceof Error ? e.message : String(e);

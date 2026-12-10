@@ -442,6 +442,23 @@ export const SwitchCompanyOutputSchema = z.object({
   replaySafe: z.boolean(),
 });
 
+export const ConnectionInfoSchema = z.object({});
+
+export const ConnectionInfoOutputSchema = z.strictObject({
+  target: z.strictObject({
+    kind: z.enum(['saas', 'on-prem']),
+    server: z.string(),
+    environment: z.string().optional(),
+    tenant: z.string(),
+    authMode: z.enum(['NavUserPassword', 'OAuth', 'SaasWeb']),
+    user: z.string().optional(),
+    connection: z.strictObject({ name: z.string(), source: z.string() }).optional(),
+  }),
+  session: z.enum(['not started', 'open', 'lost']),
+  company: z.strictObject({ active: z.string().nullable(), odataDefault: z.string().nullable() }),
+  summary: z.string(),
+});
+
 export const ListCompaniesOutputSchema = z.object({
   currentCompany: z.string(),
   companies: z.array(z.object({ name: z.string(), displayName: z.string() })),
