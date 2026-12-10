@@ -85,6 +85,8 @@ Ask the agent things like:
 | Read records without opening a page | `bc_query` (Standard API v2.0), `bc_api_search` -> `bc_api_list` (any installed API, BC 29+), `bc_data_query` (an AL query, BC 29+) |
 | Run AL tests already installed in the environment (they run in the session's company) | `bc_run_tests`, e.g. `{ "codeunits": "50100", "methods": "*Smoke*" }` (no local `.al` file, nothing is published) |
 
+Worked examples: opening a record from a Business Central link, and reading a page with a subpage, in [docs/page-workflows.md](docs/page-workflows.md).
+
 **Pages, the way a user works**
 
 | Tool | What it does |

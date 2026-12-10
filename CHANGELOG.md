@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `docs/page-workflows.md`: how a Business Central link maps to `bc_open_page` (`page=` ->
+  `pageId`, `bookmark=` -> `bookmark`, the session in the link's company), and how to read a page
+  with a subpage: which `sectionId` holds the subpage's rows, running a page action by its listed
+  caption, re-reading the subpage. `bc_open_page`'s `bookmark` description mentions links too.
 - Tool choice: the README opens its tool list with a "Choose a tool by task" table. The first
   sentence of `bc_query`, `bc_api_search`, `bc_api_list` and `bc_data_query` now says what each
   reads and that it does so without opening a page (`bc_open_page` for page sections, subpages
