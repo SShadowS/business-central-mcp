@@ -106,6 +106,7 @@ Ask the agent things like:
 | Tool | What it does |
 |------|--------------|
 | `bc_list_companies` / `bc_switch_company` | List companies, switch the session |
+| `bc_connection_info` | Which BC this server is configured for (server or environment, tenant, user, active company), without connecting |
 | `bc_run_report` | Run a report, fill its request page, capture the PDF/Excel/Word |
 | `bc_run_tests` | Run AL test codeunits through the Test Runner (page 130455) |
 | `bc_get_operation` | Look up an earlier call by `operationId` and read the record back |
@@ -129,7 +130,7 @@ Ask the agent things like:
 | `bc_api_list` | Read through an API with OData filter, select, orderby and paging |
 | `bc_api_invoke` | Create, modify, delete or run a bound action, where an admin enabled it |
 
-Every tool carries MCP annotations, so a client can auto-approve the 15 read-only ones and ask before the rest.
+Every tool carries MCP annotations, so a client can auto-approve the 16 read-only ones and ask before the rest.
 
 ## Safe retries
 

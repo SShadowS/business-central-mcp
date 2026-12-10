@@ -55,6 +55,7 @@ function makeMockOps(): Operations {
     runTests: makeOp() as never,
     dataQuery: makeOp() as never,
     apiActions: makeOp() as never,
+    connectionInfo: makeOp() as never,
   };
 }
 

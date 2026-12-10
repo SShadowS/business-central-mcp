@@ -29,7 +29,7 @@ import {
   NavigateOutputSchema,
   RespondDialogOutputSchema,
   SwitchCompanyOutputSchema,
-  ListCompaniesOutputSchema,
+  ListCompaniesOutputSchema, ConnectionInfoOutputSchema,
   RunReportOutputSchema,
   WizardNavigateOutputSchema,
   LookupOutputSchema,
@@ -216,6 +216,7 @@ describe('tool envelope contract — every tool success validates against its ou
     ['bc_respond_dialog', RespondDialogOutputSchema, { closed: true, closedPages: ['pc:card'], changedSections: [], dialogsOpened: [], requiresDialogResponse: false, openedPages: [], messages: [], downloads: [], externalUris: [], replaySafe: true }],
     ['bc_switch_company', SwitchCompanyOutputSchema, { previousCompany: 'a', newCompany: 'b', invalidatedPageContextIds: [], replaySafe: true }],
     ['bc_list_companies', ListCompaniesOutputSchema, { currentCompany: 'a', companies: [] }],
+    ['bc_connection_info', ConnectionInfoOutputSchema, { target: { kind: 'on-prem', server: 'http://bc29/BC', tenant: 'default', authMode: 'NavUserPassword' }, session: 'not started', company: { active: null, odataDefault: null }, summary: 's' }],
     ['bc_run_report', RunReportOutputSchema, { success: true, reportId: 6, dialogsOpened: [], requiresDialogResponse: false, downloads: [], externalUris: [], replaySafe: false }],
     ['bc_wizard_navigate', WizardNavigateOutputSchema, { success: true, caption: 'c', fields: [], availableNav: [], closed: false, changedSections: [], dialogsOpened: [], downloads: [], externalUris: [], replaySafe: true }],
     ['bc_lookup', LookupOutputSchema, { rows: [{ bookmark: 'B1', cells: { Code: 'AJ', Name: null } }], returned: 1, truncated: false }],
@@ -233,8 +234,8 @@ describe('tool envelope contract — every tool success validates against its ou
     ['bc_api_invoke', ApiInvokeOutputSchema, { company: 'CRONUS Danmark A/S', actionName: 'Delete_Customer_PAG30009', replaySafe: true }],
   ];
 
-  it('covers all 25 tools', () => {
-    expect(cases).toHaveLength(25);
+  it('covers all 26 tools', () => {
+    expect(cases).toHaveLength(26);
   });
 
   it.each(cases)('%s success carries schema-valid structuredContent', async (name, schema, value) => {

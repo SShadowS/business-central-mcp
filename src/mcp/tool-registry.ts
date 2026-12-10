@@ -9,6 +9,7 @@ import type { NavigateOperation } from '../operations/navigate.js';
 import type { RespondDialogOperation } from '../operations/respond-dialog.js';
 import type { SwitchCompanyOperation } from '../operations/switch-company.js';
 import type { ListCompaniesOperation } from '../operations/list-companies.js';
+import type { ConnectionInfoOperation } from '../operations/connection-info.js';
 import type { RunReportOperation } from '../operations/run-report.js';
 import type { WizardNavigateOperation } from '../operations/wizard-navigate.js';
 import type { LookupOperation } from '../operations/lookup.js';
@@ -29,6 +30,7 @@ import { createToolDefinition as navigateTool } from '../operations/navigate.too
 import { createToolDefinition as respondDialogTool } from '../operations/respond-dialog.tool.js';
 import { createToolDefinition as switchCompanyTool } from '../operations/switch-company.tool.js';
 import { createToolDefinition as listCompaniesTool } from '../operations/list-companies.tool.js';
+import { createToolDefinition as connectionInfoTool } from '../operations/connection-info.tool.js';
 import { createToolDefinition as runReportTool } from '../operations/run-report.tool.js';
 import { createToolDefinition as wizardNavigateTool } from '../operations/wizard-navigate.tool.js';
 import { createToolDefinition as lookupTool } from '../operations/lookup.tool.js';
@@ -92,6 +94,7 @@ export interface Operations {
   respondDialog: RespondDialogOperation;
   switchCompany: SwitchCompanyOperation;
   listCompanies: ListCompaniesOperation;
+  connectionInfo: ConnectionInfoOperation;
   runReport: RunReportOperation;
   wizardNavigate: WizardNavigateOperation;
   lookup: LookupOperation;
@@ -116,6 +119,7 @@ export function buildToolRegistry(ops: Operations): ToolDefinition[] {
     respondDialogTool(ops),
     switchCompanyTool(ops),
     listCompaniesTool(ops),
+    connectionInfoTool(ops),
     runReportTool(ops),
     wizardNavigateTool(ops),
     lookupTool(ops),
