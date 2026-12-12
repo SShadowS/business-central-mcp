@@ -143,6 +143,22 @@ export class FormProjection {
 
     if (isHostedPartChange(event)) return form;
 
+    // The current-row control `{repeater}/cr` (RepeaterControl.ResolvePathName("cr") ->
+    // CurrentRowViewport.Children[0]) has no node of its own. Its changes name the current
+    // row: `Changes.Bookmark` when it moved (RepeaterRowControlObserver, not for
+    // continuous-scrolling repeaters), and the top-level `Bookmark` on every change of it
+    // (`IncludeRowBookmark`; captured: error-messages-page-2026-11-02, Selected:true on
+    // server:c[2]/cr with Bookmark). Keep it as the repeater's `bookmark`.
+    const currentRow = /^(.*)\/cr$/.exec(event.controlPath);
+    if (currentRow) {
+      const repeaterPath = currentRow[1]!;
+      const bookmark = typeof changes.Bookmark === 'string' && changes.Bookmark ? changes.Bookmark : event.rowBookmark;
+      const repeater = treeRepeaters(form.root).get(repeaterPath);
+      if (!bookmark || !repeater || repeater.properties.bookmark === bookmark) return form;
+      const root = applyPropertyChange(form.root, repeaterPath, { bookmark });
+      return root === form.root ? form : { ...form, root };
+    }
+
     // Translate BC's wire property names (PascalCase) → NodeProperties (camelCase)
     const nodeChanges: NodeProperties = {};
     if ('Visible' in changes && typeof changes.Visible === 'boolean') (nodeChanges as Record<string, unknown>).visible = changes.Visible;
@@ -191,11 +207,33 @@ export class FormProjection {
     return { ...form, root };
   }
 
+  /**
+   * A row re-key (PreviousValue -> Value): rename the loaded row, keeping its cells, so a
+   * later SetCurrentRow names a bookmark BC still has loaded (an old key would raise
+   * InvalidBookmarkException and end the session, #48) and the change set's following
+   * DataRowUpdated (new key) updates the row instead of appending a duplicate. The
+   * repeater's current-row bookmark follows when it named the old key. No-op when the
+   * repeater is not in this form's tree (the facade then tries the child form).
+   */
   private applyBookmarkChanged(form: FormState, event: BookmarkChangedEvent): FormState {
-    // Bookmark lives on the repeater's NodeProperties — route through the mutator.
-    const newRoot = applyPropertyChange(form.root, event.controlPath, { bookmark: event.bookmark });
-    if (newRoot === form.root) return form;
-    return { ...form, root: newRoot };
+    const repeaterNode = treeRepeaters(form.root).get(event.controlPath);
+    if (!repeaterNode) return form;
+    let next = form;
+    const existing = form.rows.get(event.controlPath);
+    const idx = existing ? existing.findIndex(r => r.bookmark === event.previousBookmark) : -1;
+    if (existing && idx >= 0) {
+      const copy = existing.filter((r, i) => i === idx || r.bookmark !== event.bookmark);
+      const at = copy.findIndex(r => r.bookmark === event.previousBookmark);
+      copy[at] = { ...copy[at]!, bookmark: event.bookmark };
+      const rows = new Map(form.rows);
+      rows.set(event.controlPath, copy);
+      next = { ...next, rows };
+    }
+    if (repeaterNode.properties.bookmark === event.previousBookmark) {
+      const root = applyPropertyChange(next.root, event.controlPath, { bookmark: event.bookmark });
+      if (root !== next.root) next = { ...next, root };
+    }
+    return next;
   }
 }
 
