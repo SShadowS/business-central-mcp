@@ -1,5 +1,5 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
+import { InvalidBookmarkError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
@@ -325,10 +325,7 @@ export class DataService {
     // BC answers SetCurrentRow on a bookmark it has not loaded with InvalidBookmarkException
     // and ends the session (#48), so refuse locally: rows mirror BC's loaded rows.
     if (!row) {
-      return err(new ProtocolError(
-        `Bookmark "${bookmark}" is not among the loaded rows of this section, so nothing was sent. A new line's DraftRecord bookmark is replaced once BC inserts the line. Re-read the section with bc_read_data for current bookmarks, or address the row by rowIndex.`,
-        { pageContextId, bookmark },
-      ));
+      return err(new InvalidBookmarkError(bookmark, { pageContextId }, false));
     }
     const cell = row.cells[col.columnBinder?.name ?? ''] as { editable?: unknown; enabled?: unknown } | undefined;
     const cellReasons = cell && typeof cell === 'object'
@@ -344,7 +341,7 @@ export class DataService {
     };
     const selectResult = await this.session.invoke(
       selectInteraction,
-      (event) => event.type === 'InvokeCompleted' || event.type === 'BookmarkChanged',
+      (event) => event.type === 'InvokeCompleted',
     );
     if (isErr(selectResult)) return invokeFailed(selectResult.error);
     this.repo.applyToPage(pageContextId, selectResult.value);

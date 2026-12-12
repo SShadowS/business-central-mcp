@@ -215,17 +215,21 @@ export class PageEventRouter {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
+    // A part's rows (and a row re-key) ride on the host's formId too, and refFormId names
+    // the part. Every part tree is rooted at `server:`, so the path alone is ambiguous: live
+    // cronus28, Bank Account Card 370 with an extension ListPart FactBox and the Notes part
+    // sends both parts' rows as formId=root `server:c[0]`. refFormId is the repeater's own
+    // form, so it decides: trying the host first would let a host list with a repeater at
+    // the same path take the part's rows.
+    if ((event.type === 'DataLoaded' || event.type === 'RowDelta' || event.type === 'BookmarkChanged') && event.refFormId
+        && event.refFormId !== formId && page.forms.has(event.refFormId)) {
+      return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
+    }
+
     let childRepeaterFormId: string | undefined;
     let factboxFormId: string | undefined;
 
-    // A part's rows ride on the host's formId too, and refFormId names the part. Every
-    // part tree is rooted at `server:`, so the path alone is ambiguous: live cronus28,
-    // Bank Account Card 370 with an extension ListPart FactBox and the Notes part sends
-    // both parts' rows as formId=root `server:c[0]`.
-    if ((event.type === 'DataLoaded' || event.type === 'RowDelta') && event.refFormId
-        && event.refFormId !== formId && page.forms.has(event.refFormId)) {
-      childRepeaterFormId = event.refFormId;
-    } else if (controlPath) {
+    if (controlPath) {
       // Child-repeater routing: BC sends DataLoaded with the root formId but
       // a controlPath that belongs to a child form's repeater.
       const childRepeater = findChildFormByRepeaterPath(page, formId, controlPath);

@@ -49,6 +49,14 @@ function makeDownloadService() {
   return { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) } as any;
 }
 
+/** Loads rows into a repeater, as BC's DataLoaded would: a selection's anchor must be among them. */
+function seedRows(repo: PageContextRepository, pcId: string, formId: string, controlPath: string, bookmarks: string[]): void {
+  repo.applyToPage(pcId, [{
+    type: 'DataLoaded', formId, controlPath, currentRowOnly: false,
+    rows: bookmarks.map((bookmark, i) => ({ DataRowInserted: [i, { bookmark, cells: {} }] })),
+  } as unknown as BCEvent]);
+}
+
 describe('ExecuteActionOperation — input validation (uncovered branches)', () => {
   it('returns INPUT_VALIDATION_ERROR when cue is provided without section, before calling service', async () => {
     const actionService = makeActionService();
@@ -363,9 +371,11 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
         Children: [
           { t: 'ac', SystemAction: 20, Caption: 'Delete' },
           { t: 'ac', SystemAction: 30, Caption: 'Refresh' },
+          { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] },
         ],
       },
     } as BCEvent]);
+    seedRows(repo, 'pc:1', 'root', 'server:c[2]', ['A', 'B']);
     return repo;
   }
 
@@ -392,8 +402,8 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
     const svc = new ActionService(session as any, repo, logger);
 
     const result = await svc.executeAction('pc:1', 'Delete', 'header', {
-      formId: 'f',
-      controlPath: 'server:c[0]',
+      formId: 'root',
+      controlPath: 'server:c[2]',
       bookmarks: ['A', 'B'],
     });
 
@@ -405,8 +415,8 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
     expect(interactions).toHaveLength(2);
     expect(interactions[0]).toMatchObject({
       type: 'SetCurrentRow',
-      formId: 'f',
-      controlPath: 'server:c[0]',
+      formId: 'root',
+      controlPath: 'server:c[2]',
       key: 'A',
       rowsToSelect: ['A', 'B'],
     });
@@ -448,10 +458,11 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
         ],
       },
     } as BCEvent]);
+    seedRows(repo, 'pc:2', 'F1', 'server:c[0]', ['A', 'B']);
     const svc = new ActionService(session as any, repo, logger);
 
     const result = await svc.executeAction('pc:2', 'Delete', 'header', {
-      formId: 'f',
+      formId: 'F1',
       controlPath: 'server:c[0]',
       bookmarks: ['A', 'B'],
     });
@@ -496,9 +507,13 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
       formId: 'F1',
       controlTree: {
         t: 'lf', ServerId: 'F1', PageType: 1,
-        Children: [{ t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: enabled }],
+        Children: [
+          { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] },
+          { t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: enabled },
+        ],
       },
     } as BCEvent]);
+    seedRows(repo, 'pc:1', 'F1', 'server:c[0]', ['A', 'B', 'C']);
     return repo;
   }
 
@@ -555,6 +570,20 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.dialog?.formId).toBe('confirm-1');
+  });
+
+  it('refuses an anchor that is not among the rows held for the repeater, sending nothing (sent:false)', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepoWithDelete(true), logger);
+    const result = await svc.executeAction('pc:1', 'Delete', 'header', {
+      formId: 'F1', controlPath: 'server:c[0]', bookmarks: ['GONE', 'A'],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('INVALID_BOOKMARK');
+    expect((result.error as any).sent).toBe(false);
+    expect(session.invokeSequence).not.toHaveBeenCalled();
+    expect(session.invoke).not.toHaveBeenCalled();
   });
 
   it('does not gate a single-bookmark selection (Delete stays enabled for one row)', async () => {

@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isErr, type Result } from '../core/result.js';
-import {
+import { InvalidBookmarkError,
   ProtocolError,
   MultiRowActionUnavailableError,
   PageContextNotFoundError,
@@ -478,6 +478,13 @@ export class ActionService {
 
     let result;
     if (selection) {
+      // BC ends the session on a SetCurrentRow whose anchor it has not loaded (#48): refuse
+      // an anchor missing from the rows we hold for that repeater, nothing sent.
+      const anchor = selection.bookmarks[0]!;
+      const held = this.repo.get(pageContextId)?.forms.get(selection.formId)?.rows.get(selection.controlPath) ?? [];
+      if (!held.some(r => r.bookmark === anchor)) {
+        return err(new InvalidBookmarkError(anchor, { pageContextId }, false));
+      }
       const selectInteraction: SetCurrentRowInteraction = {
         type: 'SetCurrentRow',
         formId: selection.formId,
