@@ -222,7 +222,7 @@ export class PageEventRouter {
     // part tree is rooted at `server:`, so the path alone is ambiguous: live cronus28,
     // Bank Account Card 370 with an extension ListPart FactBox and the Notes part sends
     // both parts' rows as formId=root `server:c[0]`.
-    if ((event.type === 'DataLoaded' || event.type === 'RowDelta') && event.refFormId
+    if ((event.type === 'DataLoaded' || event.type === 'RowDelta' || event.type === 'BookmarkChanged') && event.refFormId
         && event.refFormId !== formId && page.forms.has(event.refFormId)) {
       childRepeaterFormId = event.refFormId;
     } else if (controlPath) {

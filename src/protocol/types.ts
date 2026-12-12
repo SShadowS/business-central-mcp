@@ -146,6 +146,13 @@ export interface PropertyChangedEvent {
   readonly controlPath: string;
   readonly changes: Record<string, unknown>;
   /**
+   * The row the changed control belongs to, when BC names it: the top-level `Bookmark` of a
+   * `PropertyChanges` change (decompiled `LogicalControlObserver`: written when the observer's
+   * `IncludeRowBookmark`, always for the current-row control `{repeater}/cr`,
+   * `RepeaterRowControlObserver`). On `{repeater}/cr` it is the repeater's current row.
+   */
+  readonly rowBookmark?: string;
+  /**
    * `ControlReference.formId`: the changed control's own ParentForm
    * (decompiled `ClientLogicalControlReferenceSerializer`; a LogicalForm is its
    * own ParentForm). `formId` is the observed root form the change set was
@@ -155,11 +162,28 @@ export interface PropertyChangedEvent {
   readonly refFormId?: string;
 }
 
+/**
+ * A loaded row was re-keyed: its record bookmark changed from `previousBookmark` to
+ * `bookmark` (e.g. a `DraftRecordN` row getting its real key when BC inserts it, #54).
+ * NOT a current-row change: that arrives as a property change on `{repeater}/cr`
+ * (`PropertyChangedEvent.rowBookmark`).
+ *
+ * Wire (decompiled `LogicalChangeSetSerializer.Write(LogicalControlDataRowBookmarkChange)`):
+ * `{ t: 'DataRowBookmarkChange', ControlReference: <the repeater>, Value: <new key>, PreviousValue: <old key> }`,
+ * raised by `LogicalControlDataObserver.OnRowEntryPropertyChanged` when a row entry's
+ * `Bookmark` changes, and written before that change set's row inserts/updates.
+ */
 export interface BookmarkChangedEvent {
   readonly type: 'BookmarkChanged';
   readonly formId: string;
+  /** The repeater whose row was re-keyed. */
   readonly controlPath: string;
+  /** The row's new bookmark (`Value`). */
   readonly bookmark: string;
+  /** The row's old bookmark (`PreviousValue`). */
+  readonly previousBookmark: string;
+  /** `ControlReference.formId` (see DataLoadedEvent.refFormId). */
+  readonly refFormId?: string;
 }
 
 /**
@@ -524,7 +548,7 @@ export interface RepeaterState {
   readonly controlPath: string;
   readonly columns: RepeaterColumn[];
   readonly rows: RepeaterRow[];
-  readonly currentBookmark: string | null;     // per-repeater; set from BookmarkChanged events
+  readonly currentBookmark: string | null;     // per-repeater; set from property changes on {repeater}/cr
 }
 
 export interface RepeaterColumn {

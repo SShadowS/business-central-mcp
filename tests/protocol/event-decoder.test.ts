@@ -177,19 +177,39 @@ describe('EventDecoder', () => {
     }
   });
 
-  it('decodes BookmarkChanged (DataRowBookmarkChange)', () => {
+  // Shape from decompiled LogicalChangeSetSerializer.Write(LogicalControlDataRowBookmarkChange):
+  // ControlReference, Value (new key), PreviousValue (old key); no Bookmark property.
+  it('decodes a row re-key (DataRowBookmarkChange: Value / PreviousValue)', () => {
     const handlers = [{
       handlerType: HANDLER_TYPES.LogicalClientChange,
       parameters: ['formId999', [{
-        t: 'DataRowBookmarkChange',
-        ControlReference: { controlPath: 'server:c[1]' },
-        Bookmark: 'bookmark123',
+        t: 'drbch',
+        ControlReference: { controlPath: 'server:c[1]', formId: 'part1' },
+        Value: '1D_JAAAAACLAQAAAAJ7BjEAMAAxADAAMAA5',
+        PreviousValue: 'DraftRecord3',
       }]],
     }];
     const events = decoder.decode(handlers);
-    const bookmark = events.find(e => e.type === 'BookmarkChanged');
-    expect(bookmark).toBeDefined();
-    if (bookmark?.type === 'BookmarkChanged') expect(bookmark.bookmark).toBe('bookmark123');
+    expect(events.find(e => e.type === 'BookmarkChanged')).toEqual({
+      type: 'BookmarkChanged', formId: 'formId999', controlPath: 'server:c[1]',
+      bookmark: '1D_JAAAAACLAQAAAAJ7BjEAMAAxADAAMAA5', previousBookmark: 'DraftRecord3', refFormId: 'part1',
+    });
+  });
+
+  it('drops a DataRowBookmarkChange without Value/PreviousValue instead of inventing an empty key', () => {
+    const events = decoder.decode([{
+      handlerType: HANDLER_TYPES.LogicalClientChange,
+      parameters: ['f', [{ t: 'DataRowBookmarkChange', ControlReference: { controlPath: 'server:c[1]' }, Bookmark: 'x' }]],
+    }]);
+    expect(events.some(e => e.type === 'BookmarkChanged')).toBe(false);
+  });
+
+  it('keeps the row bookmark a PropertyChanges change names (captured: error-messages-page-2026-11-02)', () => {
+    const events = decoder.decode([{
+      handlerType: HANDLER_TYPES.LogicalClientChange,
+      parameters: ['BF', [{ t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[2]/cr', formId: 'BF' }, Bookmark: 'C_vAIAAACHBQ', Changes: { Selected: true } }]],
+    }]);
+    expect(events[0]).toMatchObject({ type: 'PropertyChanged', controlPath: 'server:c[2]/cr', rowBookmark: 'C_vAIAAACHBQ', changes: { Selected: true } });
   });
 
   it('handles abbreviated change types (drch)', () => {

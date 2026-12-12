@@ -104,7 +104,7 @@ export function createTargetDescriber(repo: Pick<PageContextRepository, 'get'>, 
       const wanted = Array.isArray(raw['bookmarks']) ? raw['bookmarks'] as string[]
         : typeof raw['bookmark'] === 'string' ? [raw['bookmark']] : undefined;
       // No explicit row: a row-scoped call runs against BC's current row
-      // ({repeater}/cr), tracked from BookmarkChanged on the repeater node.
+      // ({repeater}/cr), tracked as the repeater node's bookmark from the current-row control's changes ({repeater}/cr) and its CurrentRow at build.
       const resolved = resolveSection(ctx, section.sectionId);
       const current = 'error' in resolved ? undefined : resolved.repeater?.properties.bookmark;
       const picked = wanted ? rows.filter(r => wanted.includes(r.bookmark))

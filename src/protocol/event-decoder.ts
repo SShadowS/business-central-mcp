@@ -142,7 +142,11 @@ export class EventDecoder {
           // apply — decoding it as a cell would corrupt cells with a bogus key.
           break;
         case 'PropertyChanges':
-          events.push({ type: 'PropertyChanged', formId, controlPath, changes: (c.Changes as Record<string, unknown>) ?? {}, ...refFormId } satisfies PropertyChangedEvent);
+          events.push({
+            type: 'PropertyChanged', formId, controlPath, changes: (c.Changes as Record<string, unknown>) ?? {},
+            ...(typeof c.Bookmark === 'string' && c.Bookmark ? { rowBookmark: c.Bookmark } : {}),
+            ...refFormId,
+          } satisfies PropertyChangedEvent);
           break;
         case 'PropertyChange': {
           const propName = c.PropertyName as string;
@@ -152,7 +156,11 @@ export class EventDecoder {
           break;
         }
         case 'DataRowBookmarkChange':
-          events.push({ type: 'BookmarkChanged', formId, controlPath, bookmark: (c.Bookmark as string) ?? '' } satisfies BookmarkChangedEvent);
+          // A row re-key: Value = new key, PreviousValue = old key (decompiled
+          // LogicalChangeSetSerializer; there is no Bookmark property).
+          if (typeof c.Value === 'string' && typeof c.PreviousValue === 'string') {
+            events.push({ type: 'BookmarkChanged', formId, controlPath, bookmark: c.Value, previousBookmark: c.PreviousValue, ...refFormId } satisfies BookmarkChangedEvent);
+          }
           break;
         case 'ChildInserted': {
           const control = c.ControlInserted;

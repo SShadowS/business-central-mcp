@@ -198,7 +198,7 @@ function readRowActions(obj: Record<string, unknown>): RowAction[] {
 function buildRepeater(obj: Record<string, unknown>, controlPath: string): RepeaterNode {
   const columns: RepeaterColumnNode[] = [];
   const rawCols = obj.Columns;
-  const currentRow = obj.CurrentRow as { Children?: unknown } | undefined;
+  const currentRow = obj.CurrentRow as { Children?: unknown; Bookmark?: unknown } | undefined;
   const cellTemplates: Array<Record<string, unknown> | undefined> = Array.isArray(currentRow?.Children)
     ? currentRow.Children.map(t => (t && typeof t === 'object' ? t as Record<string, unknown> : undefined))
     : [];
@@ -262,10 +262,14 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
   }
 
   const rowActions = readRowActions(obj);
+  // The current row's bookmark rides on the CurrentRow control (RepeaterRowControlSerializer
+  // writes `Bookmark` when it has a row entry); later moves arrive on `{repeater}/cr`.
+  const repProps = readProperties(obj);
+  const currentBookmark = typeof currentRow?.Bookmark === 'string' && currentRow.Bookmark ? currentRow.Bookmark : undefined;
   return {
     type: 'rc',
     controlPath,
-    properties: readProperties(obj),
+    properties: currentBookmark ? { ...repProps, bookmark: currentBookmark } : repProps,
     columns,
     children,
     ...(rowActions.length > 0 ? { rowActions } : {}),

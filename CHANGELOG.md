@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A row BC re-keys (a `DraftRecordN` line getting its real key when it is inserted) kept its old
+  bookmark: `DataRowBookmarkChange` was decoded from a `Bookmark` property BC never sends and
+  applied as the repeater's current row. It is now read from `Value` / `PreviousValue` and renames
+  the loaded row, so the change set's following row update hits that row instead of appending a
+  duplicate, and a later call on the new key no longer names a bookmark BC has dropped (which ends
+  the session). The current row is now taken from the current-row control (`{repeater}/cr`) and
+  the repeater's `CurrentRow`, which `bc_get_operation`'s read-back descriptor falls back to.
+
 ## [3.3.0] - 2026-12-10
 
 ### Added
