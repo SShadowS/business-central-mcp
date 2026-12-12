@@ -103,7 +103,8 @@ describe('createTargetDescriber', () => {
     const repo = listRepo();
     const describe = createTargetDescriber(repo, () => undefined);
     expect(describe({ pageContextId: PC, action: 'Post' }).rows).toBeUndefined(); // no cursor yet
-    repo.applyToPage(PC, [{ type: 'BookmarkChanged', formId: 'F1', controlPath: 'server:c[0]', bookmark: 'BM2' } as BCEvent]);
+    // BC reports the current row as Data.CurrentBookmark on the repeater.
+    repo.applyToPage(PC, [{ type: 'PropertyChanged', formId: 'F1', controlPath: 'server:c[0]', changes: { 'Data.CurrentBookmark': 'BM2' } } as BCEvent]);
     expect(describe({ pageContextId: PC, action: 'Post' }).rows).toEqual([{ bookmark: 'BM2', cells: { 'No.': '20000', Name: 'Trey' } }]);
     expect(describe({ pageContextId: PC, action: 'Post', bookmark: 'BM1' }).rows?.map(r => r.bookmark)).toEqual(['BM1']);
   });

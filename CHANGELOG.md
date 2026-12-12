@@ -15,8 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offered only ok/cancel/close; when its buttons are all AL-defined it no longer offers an
   invented "ok" that pressed nothing.
 
+### Changed
+
+- A bookmark that is not among the rows this server holds for its section (after a filter or
+  sort replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK`,
+  `details.sent: false`, `retryable: false` and its own next step (the page stays open), by
+  `bc_navigate select`/`drill_down`, `bc_execute_action { bookmark }` / `{ bookmarks }` and
+  `bc_write_data` (which reported it as `PROTOCOL_ERROR` before). Before, the first two reached
+  BC, which ends the session on a stale bookmark, so every open page was lost.
+
 ### Fixed
 
+- A row BC re-keys (a `DraftRecordN` line getting its real key when it is inserted) kept its old
+  bookmark: `DataRowBookmarkChange` was decoded from a `Bookmark` property BC never sends and
+  applied as the repeater's current row. It is now read from `Value` / `PreviousValue` and renames
+  the loaded row, so the change set's following row update hits that row instead of appending a
+  duplicate, and a later call on the new key no longer names a bookmark BC has dropped (which ends
+  the session). The current row is now taken from BC's `Data.CurrentBookmark` on the repeater
+  and the row bookmark of changes on the current-row control (latest wins), which
+  `bc_get_operation`'s read-back descriptor falls back to.
+- A part's rows sent on the host's formId (`refFormId` naming the part) went to the host when the
+  host had a repeater at the same path (every part tree is rooted at `server:`). They now go to
+  the part `refFormId` names.
 - `bc_execute_action` by caption prefers the action the page shows when a hidden one shares the
   caption (a NavigatePage's "Next" on another step), instead of invoking the hidden one, which
   did nothing.

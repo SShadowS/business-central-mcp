@@ -156,6 +156,7 @@ function detailsFor(e: unknown): ErrorDetails {
     d.actualGeneration = e.actualGeneration;
   } else if (e instanceof InvalidBookmarkError) {
     d.bookmark = e.bookmark;
+    d.sent = e.sent;
   } else if (e instanceof MultiRowActionUnavailableError) {
     d.actionName = e.actionName;
     d.selectionCount = e.selectionCount;
@@ -207,15 +208,20 @@ export function toBcErrorBody(
   extraDetails?: ErrorDetails,
 ): ErrorBody {
   const rule = (like.code && RULES[like.code]) || FALLBACK;
+  // A bookmark refused locally (nothing sent): the session is intact, and the same call is
+  // refused again, so it is not retryable and the hint must not say BC ended the session.
+  const localBookmark = like instanceof InvalidBookmarkError && !like.sent;
   const nextSteps = [
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
-      : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
+      : localBookmark
+        ? 'Nothing was sent and the page is still open. Take a bookmark from the section\'s current rows (bc_read_data), or address the row by rowIndex, then call again.'
+        : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };
   return errorBody(
     tool,
-    new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, rule.retryable, details),
+    new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, localBookmark ? false : rule.retryable, details),
     nextSteps,
   );
 }

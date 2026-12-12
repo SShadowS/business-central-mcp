@@ -363,7 +363,7 @@ describe('a draft row re-keyed by BC mid-write', () => {
     const { data, invoke } = service(repo);
     const res = await data.writeField('pc:inv', 'Quantity', '1', { bookmark: 'DraftRecord0' });
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error.message).toContain('not among the loaded rows');
+    if (!res.ok) expect(res.error).toMatchObject({ code: 'INVALID_BOOKMARK', sent: false });
     expect(invoke).not.toHaveBeenCalled();
   });
 });

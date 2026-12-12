@@ -8,6 +8,7 @@ import {
   PageNotFoundError,
   FieldNotFoundError,
   ProtocolError,
+  InvalidBookmarkError,
   errorHint,
 } from '../../src/core/errors.js';
 import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
@@ -117,5 +118,20 @@ describe('PageService.openPage on a missing page', () => {
     const svc = new PageService(session as never, new PageContextRepository(), logger as never);
     const r = await svc.openPage('22');
     if (!r.ok) expect(r.error).toBe(other);
+  });
+});
+
+describe('INVALID_BOOKMARK envelope', () => {
+  it('a local refusal (sent:false) is not retryable and does not claim BC ended the session', () => {
+    const body = toBcErrorBody('bc_navigate', new InvalidBookmarkError('GONE', {}, false));
+    expect(body.error).toMatchObject({ code: 'INVALID_BOOKMARK', retryable: false, details: { bookmark: 'GONE', sent: false } });
+    expect(body.nextSteps.join(' ')).not.toMatch(/ended the session|bc_open_page/);
+    expect(body.nextSteps.join(' ')).toMatch(/Nothing was sent/);
+  });
+
+  it('BC\'s own InvalidBookmarkException keeps the session-ended hint and stays retryable', () => {
+    const body = toBcErrorBody('bc_navigate', new InvalidBookmarkError('GONE'));
+    expect(body.error).toMatchObject({ code: 'INVALID_BOOKMARK', retryable: true, details: { sent: true } });
+    expect(body.nextSteps.join(' ')).toMatch(/ended the session/);
   });
 });
