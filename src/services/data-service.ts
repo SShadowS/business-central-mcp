@@ -66,6 +66,25 @@ function emptyRowsHint(ctx: PageContext, rowCount: number): string {
  * read-only group carries the false itself. `visible` overrides the node's own
  * flag: inside an active wizard step BC leaves a stale Visible=false.
  */
+/**
+ * The string BC's selection control accepts for an option/enum/boolean write. BC matches a
+ * string SaveValue against the items' captions only (decompiled BC 29.0
+ * `SaveValueInteraction.HandleSelectionControlChanges` -> `SelectionControl.FindString`:
+ * case-insensitive, trimmed; an item's ordinal `Value` is compared only on filter controls),
+ * so "1" for Item "Type" is refused as an unknown caption. A value that names no caption but
+ * equals one option's `value` (the ordinal the read output lists) is sent as that caption.
+ */
+export function optionWriteValue(
+  options: ReadonlyArray<{ readonly text: string; readonly value: string }> | undefined,
+  value: string,
+): string {
+  if (!options || options.length === 0) return value;
+  const typed = value.trim().toLowerCase();
+  if (options.some(o => o.text.trim().toLowerCase() === typed)) return value;
+  const byValue = options.find(o => o.value === value.trim());
+  return byValue ? byValue.text : value;
+}
+
 function unwritableReasons(props: NodeProperties, visible = props.visible !== false): string[] {
   const reasons: string[] = [];
   if (!visible) reasons.push('hidden (Visible=false, the page does not show it)');
@@ -216,7 +235,7 @@ export class DataService {
       type: 'SaveValue',
       formId: form.formId,
       controlPath: fieldNode.controlPath,
-      newValue: value,
+      newValue: optionWriteValue(fieldNode.properties.options, value),
     };
 
     this.logger.debug('data', `writeField: ${fieldName} = ${value}`, { pageContextId, controlPath: fieldNode.controlPath });
@@ -355,7 +374,7 @@ export class DataService {
     const colIndex = parseInt(match[1]!, 10);
     const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
     const saveInteraction: SaveValueInteraction = {
-      type: 'SaveValue', formId, controlPath: cellPath, newValue: value,
+      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(col.properties.options, value),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${value} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
