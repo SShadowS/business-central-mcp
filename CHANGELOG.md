@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `bc_read_data { columns }` returns a card field the page builds but does not show (hidden at
-  runtime or inside a hidden group) when the list names it, marked `hidden: true`; BC sends its
-  value anyway. A FlowField hidden this way is uncalculated (blank or 0). Names that match no
-  column or field come back in `columnsNotFound` instead of being dropped silently; a field the
-  AL declares `Visible = false` is one of them, as BC does not send it.
+- `bc_read_data { columns }` returns every card field the list names that the page builds but
+  does not show (hidden at runtime or inside a hidden group), repeated captions included and
+  scoped to `tab`, marked `hidden: true` and `editable: false`; BC sends its value anyway.
+  `uncalculated: true` marks a FlowField BC did not calculate (its own Visible is false), whose
+  blank or 0 says nothing about the records. Names that return nothing from the section (and tab)
+  read come back in `columnsNotFound` instead of being dropped silently; a field the AL declares
+  `Visible = false` usually does, as BC generally does not send it.
 
 ## [3.3.0] - 2026-12-10
 
