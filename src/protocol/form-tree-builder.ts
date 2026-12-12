@@ -198,7 +198,7 @@ function readRowActions(obj: Record<string, unknown>): RowAction[] {
 function buildRepeater(obj: Record<string, unknown>, controlPath: string): RepeaterNode {
   const columns: RepeaterColumnNode[] = [];
   const rawCols = obj.Columns;
-  const currentRow = obj.CurrentRow as { Children?: unknown; Bookmark?: unknown } | undefined;
+  const currentRow = obj.CurrentRow as { Children?: unknown } | undefined;
   const cellTemplates: Array<Record<string, unknown> | undefined> = Array.isArray(currentRow?.Children)
     ? currentRow.Children.map(t => (t && typeof t === 'object' ? t as Record<string, unknown> : undefined))
     : [];
@@ -262,10 +262,12 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
   }
 
   const rowActions = readRowActions(obj);
-  // The current row's bookmark rides on the CurrentRow control (RepeaterRowControlSerializer
-  // writes `Bookmark` when it has a row entry); later moves arrive on `{repeater}/cr`.
+  // The current row: `Data.CurrentBookmark` when BC sent the repeater's data with it
+  // (LogicalControlSerializer, written once the binding manager is filled); later moves
+  // arrive as a `Data.CurrentBookmark` PropertyChanged on the repeater.
   const repProps = readProperties(obj);
-  const currentBookmark = typeof currentRow?.Bookmark === 'string' && currentRow.Bookmark ? currentRow.Bookmark : undefined;
+  const data = obj.Data as { CurrentBookmark?: unknown } | undefined;
+  const currentBookmark = typeof data?.CurrentBookmark === 'string' && data.CurrentBookmark ? data.CurrentBookmark : undefined;
   return {
     type: 'rc',
     controlPath,

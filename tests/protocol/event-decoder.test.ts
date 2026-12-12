@@ -183,7 +183,7 @@ describe('EventDecoder', () => {
     const handlers = [{
       handlerType: HANDLER_TYPES.LogicalClientChange,
       parameters: ['formId999', [{
-        t: 'drbch',
+        t: 'DataRowBookmarkChange', // the web client receives the long type name
         ControlReference: { controlPath: 'server:c[1]', formId: 'part1' },
         Value: '1D_JAAAAACLAQAAAAJ7BjEAMAAxADAAMAA5',
         PreviousValue: 'DraftRecord3',
@@ -204,12 +204,12 @@ describe('EventDecoder', () => {
     expect(events.some(e => e.type === 'BookmarkChanged')).toBe(false);
   });
 
-  it('keeps the row bookmark a PropertyChanges change names (captured: error-messages-page-2026-11-02)', () => {
+  it('drops a re-key whose Value equals PreviousValue', () => {
     const events = decoder.decode([{
       handlerType: HANDLER_TYPES.LogicalClientChange,
-      parameters: ['BF', [{ t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[2]/cr', formId: 'BF' }, Bookmark: 'C_vAIAAACHBQ', Changes: { Selected: true } }]],
+      parameters: ['f', [{ t: 'DataRowBookmarkChange', ControlReference: { controlPath: 'server:c[1]' }, Value: 'K', PreviousValue: 'K' }]],
     }]);
-    expect(events[0]).toMatchObject({ type: 'PropertyChanged', controlPath: 'server:c[2]/cr', rowBookmark: 'C_vAIAAACHBQ', changes: { Selected: true } });
+    expect(events.some(e => e.type === 'BookmarkChanged')).toBe(false);
   });
 
   it('handles abbreviated change types (drch)', () => {

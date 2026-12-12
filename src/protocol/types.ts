@@ -146,13 +146,6 @@ export interface PropertyChangedEvent {
   readonly controlPath: string;
   readonly changes: Record<string, unknown>;
   /**
-   * The row the changed control belongs to, when BC names it: the top-level `Bookmark` of a
-   * `PropertyChanges` change (decompiled `LogicalControlObserver`: written when the observer's
-   * `IncludeRowBookmark`, always for the current-row control `{repeater}/cr`,
-   * `RepeaterRowControlObserver`). On `{repeater}/cr` it is the repeater's current row.
-   */
-  readonly rowBookmark?: string;
-  /**
    * `ControlReference.formId`: the changed control's own ParentForm
    * (decompiled `ClientLogicalControlReferenceSerializer`; a LogicalForm is its
    * own ParentForm). `formId` is the observed root form the change set was
@@ -165,8 +158,8 @@ export interface PropertyChangedEvent {
 /**
  * A loaded row was re-keyed: its record bookmark changed from `previousBookmark` to
  * `bookmark` (e.g. a `DraftRecordN` row getting its real key when BC inserts it, #54).
- * NOT a current-row change: that arrives as a property change on `{repeater}/cr`
- * (`PropertyChangedEvent.rowBookmark`).
+ * NOT a current-row change: BC reports the current row as `Data.CurrentBookmark` on the
+ * repeater (a PropertyChanged, and in the repeater's `Data` at build).
  *
  * Wire (decompiled `LogicalChangeSetSerializer.Write(LogicalControlDataRowBookmarkChange)`):
  * `{ t: 'DataRowBookmarkChange', ControlReference: <the repeater>, Value: <new key>, PreviousValue: <old key> }`,
@@ -548,7 +541,7 @@ export interface RepeaterState {
   readonly controlPath: string;
   readonly columns: RepeaterColumn[];
   readonly rows: RepeaterRow[];
-  readonly currentBookmark: string | null;     // per-repeater; set from property changes on {repeater}/cr
+  readonly currentBookmark: string | null;     // per-repeater; set from the repeater's Data.CurrentBookmark
 }
 
 export interface RepeaterColumn {

@@ -176,7 +176,7 @@ describe('FormProjection', () => {
 
   it('moves the current row with a re-key of that row, and leaves other rows alone', () => {
     let form = makeRepeaterForm();
-    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Selected: true }, rowBookmark: 'DraftRecord1' });
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]', changes: { 'Data.CurrentBookmark': 'DraftRecord1' } });
     expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('DraftRecord1');
     const unrelated = projection.apply(form, { type: 'BookmarkChanged', formId: 'f1', controlPath: 'server:c[1]', bookmark: 'K9', previousBookmark: 'Other' });
     expect(unrelated).toBe(form);
@@ -184,17 +184,19 @@ describe('FormProjection', () => {
     expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('K1');
   });
 
-  it('tracks the current row from {repeater}/cr: Changes.Bookmark, else the change\'s row bookmark', () => {
+  // Captured (page22-control-tree.json, page42-debug.json): PropertyChanged on the repeater
+  // with changes { 'Data.CurrentBookmark': <key> }.
+  it('tracks the current row from Data.CurrentBookmark on the repeater, and clears it on null', () => {
     let form = makeRepeaterForm();
-    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Bookmark: 'B2', Selected: true }, rowBookmark: 'B2' });
-    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('B2');
-    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Selected: true }, rowBookmark: 'B3' });
-    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('B3');
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]', changes: { 'Data.CurrentBookmark': '15_EgAAAAJ7BTEAMAAwADAAMA' } });
+    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('15_EgAAAAJ7BTEAMAAwADAAMA');
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]', changes: { 'Data.CurrentBookmark': null } });
+    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBeUndefined();
   });
 
-  it('takes the current row from the repeater\'s CurrentRow at build', () => {
+  it('takes the current row from the repeater\'s Data.CurrentBookmark at build', () => {
     const root = buildFormTree({ t: 'lf', ServerId: 'f1', PageType: 1, Children: [
-      { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], CurrentRow: { t: 'rrc', Bookmark: 'C0', Children: [] } },
+      { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], Data: { Rows: { LoadedRows: [] }, CurrentBookmark: 'C0' } },
     ] });
     expect(treeRepeaters(root).get('server:c[0]')!.properties.bookmark).toBe('C0');
   });

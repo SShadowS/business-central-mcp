@@ -143,22 +143,6 @@ export class FormProjection {
 
     if (isHostedPartChange(event)) return form;
 
-    // The current-row control `{repeater}/cr` (RepeaterControl.ResolvePathName("cr") ->
-    // CurrentRowViewport.Children[0]) has no node of its own. Its changes name the current
-    // row: `Changes.Bookmark` when it moved (RepeaterRowControlObserver, not for
-    // continuous-scrolling repeaters), and the top-level `Bookmark` on every change of it
-    // (`IncludeRowBookmark`; captured: error-messages-page-2026-11-02, Selected:true on
-    // server:c[2]/cr with Bookmark). Keep it as the repeater's `bookmark`.
-    const currentRow = /^(.*)\/cr$/.exec(event.controlPath);
-    if (currentRow) {
-      const repeaterPath = currentRow[1]!;
-      const bookmark = typeof changes.Bookmark === 'string' && changes.Bookmark ? changes.Bookmark : event.rowBookmark;
-      const repeater = treeRepeaters(form.root).get(repeaterPath);
-      if (!bookmark || !repeater || repeater.properties.bookmark === bookmark) return form;
-      const root = applyPropertyChange(form.root, repeaterPath, { bookmark });
-      return root === form.root ? form : { ...form, root };
-    }
-
     // Translate BC's wire property names (PascalCase) → NodeProperties (camelCase)
     const nodeChanges: NodeProperties = {};
     if ('Visible' in changes && typeof changes.Visible === 'boolean') (nodeChanges as Record<string, unknown>).visible = changes.Visible;
@@ -168,6 +152,13 @@ export class FormProjection {
     if ('StringValue' in changes) (nodeChanges as Record<string, unknown>).stringValue = changes.StringValue == null ? undefined : String(changes.StringValue);
     if ('ObjectValue' in changes) (nodeChanges as Record<string, unknown>).objectValue = changes.ObjectValue;
     if ('Bookmark' in changes && typeof changes.Bookmark === 'string') (nodeChanges as Record<string, unknown>).bookmark = changes.Bookmark;
+    // A repeater's current row: `Data.CurrentBookmark` (LogicalControlDataObserver, and
+    // LogicalControlSerializer writes it in the repeater's `Data` at build; captured on pages 22
+    // and 42). Null means BC has no current row: clear it.
+    if ('Data.CurrentBookmark' in changes) {
+      const cur = changes['Data.CurrentBookmark'];
+      (nodeChanges as Record<string, unknown>).bookmark = typeof cur === 'string' && cur ? cur : undefined;
+    }
     if ('HasFiltersApplied' in changes && typeof changes.HasFiltersApplied === 'boolean') (nodeChanges as Record<string, unknown>).hasFiltersApplied = changes.HasFiltersApplied;
 
     // Option fields: BC echoes the selected index as CurrentIndex. When a
