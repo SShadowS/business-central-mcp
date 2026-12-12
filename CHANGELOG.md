@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A bookmark that is not among the rows this server holds for its section (after a filter or
+  sort replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK`,
+  `details.sent: false`, `retryable: false` and its own next step (the page stays open), by
+  `bc_navigate select`/`drill_down`, `bc_execute_action { bookmark }` / `{ bookmarks }` and
+  `bc_write_data` (which reported it as `PROTOCOL_ERROR` before). Before, the first two reached
+  BC, which ends the session on a stale bookmark, so every open page was lost.
+
 ### Fixed
 
 - A row BC re-keys (a `DraftRecordN` line getting its real key when it is inserted) kept its old

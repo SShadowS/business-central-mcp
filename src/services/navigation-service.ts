@@ -32,7 +32,9 @@ export class NavigationService {
    * member of the set, satisfying BC's "current row must be in SelectedRows"
    * requirement for selection-consuming actions (DeleteAction etc.). Non-anchor
    * bookmarks not in BC's loaded rows are silently skipped by BC; a stale ANCHOR
-   * makes BC throw InvalidBookmarkException, mapped here to InvalidBookmarkError.
+   * makes BC throw InvalidBookmarkException and end the session (#48), so an anchor
+   * missing from the section's rows (which mirror BC's loaded rows) is refused locally
+   * with nothing sent.
    */
   async selectRows(pageContextId: string, bookmarks: string[], sectionId?: string): Promise<Result<PageContext, ProtocolError>> {
     if (bookmarks.length === 0) return err(new ProtocolError('selectRows requires at least one bookmark.'));
@@ -45,6 +47,9 @@ export class NavigationService {
     const resolved = resolveSection(ctx, sectionId);
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
     if (!resolved.repeater) return err(new ProtocolError('Page has no repeater'));
+    if (!resolved.rows.some(r => r.bookmark === anchor)) {
+      return err(new InvalidBookmarkError(anchor, { pageContextId }, false));
+    }
 
     const interaction: SetCurrentRowInteraction = {
       type: 'SetCurrentRow',
