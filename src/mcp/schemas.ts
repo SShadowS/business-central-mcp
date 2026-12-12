@@ -29,7 +29,7 @@ export const ReadDataSchema = z.object({
     column: z.string().describe('Column caption name to sort by (e.g., "Name", "No."). Must match a repeater column on the section.'),
     direction: z.enum(['asc', 'desc']).describe('"asc" for ascending (A-Z, 0-9), "desc" for descending (Z-A, 9-0).'),
   }).optional().describe('Sort the repeater by a column before reading. Applied after filters, resets BC viewport to top of sorted result. Applies to list-shape sections only. Non-sortable columns (FlowFields, BLOBs) may be rejected by BC.'),
-  columns: z.array(z.string()).optional().describe('Column caption names to include in results. Omit to return all columns. Reduces output size.'),
+  columns: z.array(z.string()).optional().describe('Column or field captions to include in results. Omit to return all columns. Reduces output size. Also returns a named hidden card field (hidden: true); unmatched names come back in columnsNotFound.'),
   range: z.object({
     offset: z.number().int().min(0).describe('0-based starting row index.'),
     limit: z.number().int().min(1).describe('Maximum number of rows to return.'),
@@ -260,6 +260,7 @@ export function toMcpJsonSchema(schema: z.ZodType): Record<string, unknown> {
 // leaking wire internals breaks the contract tests instead of shipping.
 const SectionField = z.strictObject({
   name: z.string(),
+  hidden: z.literal(true).optional(),
   value: z.string().optional(),
   editable: z.boolean(),
   type: z.string(),
@@ -359,6 +360,7 @@ export const OpenPageOutputSchema = z.object({
 export const ReadDataOutputSchema = z.object({
   section: Section,
   stateVersion: z.number(),
+  columnsNotFound: z.array(z.string()).optional(),
 });
 
 export const WriteDataOutputSchema = z.object({

@@ -4,9 +4,10 @@ import type { DataService } from '../services/data-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { buildSection, type Section } from '../protocol/section-dto.js';
+import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns } from '../protocol/form-views.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility } from '../protocol/form-views.js';
+import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { AddInScriptScanner } from '../services/addin-scripts.js';
 
 export interface ReadDataInput {
@@ -33,6 +34,12 @@ export interface ReadDataOutput {
    * and reject stale-state writes.
    */
   stateVersion: number;
+  /**
+   * Names in `columns` that match no column or field of the section. BC sends no control and
+   * no value for a field the page's AL declares `Visible = false` (it builds a placeholder
+   * until the field is requested), so such a field lands here, not in the result.
+   */
+  columnsNotFound?: string[];
 }
 
 export class ReadDataOperation {
@@ -129,14 +136,28 @@ export class ReadDataOperation {
       }
     }
 
+    let columnsNotFound: string[] | undefined;
     if (input.columns && input.columns.length > 0) {
       const wanted = new Set(input.columns.map(c => c.toLowerCase()));
+      const found = new Set<string>();
       if (materialized.rows) {
+        // A column counts as found when the repeater has it, even if no loaded row has a cell.
+        const resolvedForCols = resolveSection(ctx, sectionId);
+        if (!('error' in resolvedForCols) && resolvedForCols.repeater) {
+          for (const c of resolvedForCols.repeater.columns) {
+            const cap = (c.properties.caption ?? '').toLowerCase();
+            if (wanted.has(cap)) found.add(cap);
+          }
+        }
         materialized = {
           ...materialized,
           rows: materialized.rows.map(r => ({
             bookmark: r.bookmark,
-            cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => wanted.has(k.toLowerCase()))),
+            cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => {
+              const hit = wanted.has(k.toLowerCase());
+              if (hit) found.add(k.toLowerCase());
+              return hit;
+            })),
           })),
         };
         if (materialized.cellActions) {
@@ -146,11 +167,28 @@ export class ReadDataOperation {
         }
       }
       if (materialized.fields) {
-        materialized = {
-          ...materialized,
-          fields: materialized.fields.filter(f => wanted.has(f.name.toLowerCase())),
-        };
+        const shown = materialized.fields.filter(f => wanted.has(f.name.toLowerCase()));
+        for (const f of shown) found.add(f.name.toLowerCase());
+        // A named field the page builds but does not show (Visible false at runtime, or in a
+        // hidden group): BC still sends its value (LogicalControlSerializer writes StringValue
+        // whatever Visible is), so return it, marked hidden.
+        const hidden: SectionField[] = [];
+        const resolvedForFields = resolveSection(ctx, sectionId);
+        if (!('error' in resolvedForFields)) {
+          const root = resolvedForFields.form.root;
+          const groupVis = treeGroupVisibility(root);
+          for (const node of treeFields(root)) {
+            const name = fieldName(node).toLowerCase();
+            if (!name || !wanted.has(name) || found.has(name)) continue;
+            if (isEffectivelyVisible(root, node.controlPath, groupVis)) continue;
+            found.add(name);
+            hidden.push({ ...toSectionField(node), hidden: true });
+          }
+        }
+        materialized = { ...materialized, fields: [...shown, ...hidden] };
       }
+      const missing = input.columns.filter(c => !found.has(c.toLowerCase()));
+      if (missing.length > 0) columnsNotFound = missing;
     }
 
     if (materialized.rows) {
@@ -183,6 +221,6 @@ export class ReadDataOperation {
       };
     }
 
-    return ok({ section: materialized, stateVersion: ctx.generation });
+    return ok({ section: materialized, stateVersion: ctx.generation, ...(columnsNotFound ? { columnsNotFound } : {}) });
   }
 }
