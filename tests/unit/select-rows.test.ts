@@ -41,6 +41,10 @@ function makeRepoWithRepeater(pcId: string, formId: string): PageContextReposito
     },
   } as unknown as BCEvent;
   repo.applyEvents([formCreated]);
+  repo.applyToPage(pcId, [{
+    type: 'DataLoaded', formId: formId, controlPath: 'server:c[0]', currentRowOnly: false,
+    rows: ['A', 'B', 'C', 'X'].map((bookmark, i) => ({ DataRowInserted: [i, { bookmark, cells: {} }] })),
+  } as unknown as BCEvent]);
   return repo;
 }
 
@@ -102,6 +106,20 @@ describe('NavigationService.selectRows', () => {
     expect(result.error).toBeInstanceOf(InvalidBookmarkError);
     expect((result.error as InvalidBookmarkError).bookmark).toBe('A');
     expect(result.error.code).toBe('INVALID_BOOKMARK');
+  });
+
+  it('refuses an anchor that is not among the loaded rows without sending anything (BC would end the session)', async () => {
+    const pcId = 'pc:1';
+    const repo = makeRepoWithRepeater(pcId, 'F1');
+    const { session, sent } = makeSession(async () => ok([]));
+    const nav = new NavigationService(session, repo, logger);
+    const result = await nav.selectRows(pcId, ['GONE', 'A']);
+    expect(isErr(result)).toBe(true);
+    if (!isErr(result)) return;
+    expect(result.error).toBeInstanceOf(InvalidBookmarkError);
+    expect((result.error as InvalidBookmarkError).sent).toBe(false);
+    expect(result.error.message).toMatch(/nothing was sent/);
+    expect(sent).toHaveLength(0);
   });
 
   it('returns a ProtocolError ("at least one bookmark") without calling session.invoke when bookmarks is empty', async () => {

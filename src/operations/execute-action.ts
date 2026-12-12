@@ -143,6 +143,10 @@ export class ExecuteActionOperation {
       if (!resolved.repeater) {
         return err(new InputValidationError([{ path: 'bookmarks', message: 'bookmarks supplied but the target section has no repeater.' }]));
       }
+      // A stale anchor makes BC end the session (#48); refuse it locally, nothing sent.
+      if (!resolved.rows.some(r => r.bookmark === deduped[0])) {
+        return err(new InvalidBookmarkError(deduped[0]!, { pageContextId: input.pageContextId }, false));
+      }
 
       const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, {
         formId: resolved.form.formId,

@@ -156,6 +156,7 @@ function detailsFor(e: unknown): ErrorDetails {
     d.actualGeneration = e.actualGeneration;
   } else if (e instanceof InvalidBookmarkError) {
     d.bookmark = e.bookmark;
+    d.sent = e.sent;
   } else if (e instanceof MultiRowActionUnavailableError) {
     d.actionName = e.actionName;
     d.selectionCount = e.selectionCount;
