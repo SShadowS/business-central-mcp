@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Writing an option, enum or boolean field by the `value` the read output lists (`"1"` for Item
+  "Type" = Service) failed: BC matches a written value against the option captions only. `bc_write_data`
+  now sends such a value as its caption (`text`); a caption is sent as written. The `bc_open_page`
+  and `bc_read_data` descriptions now say to write the `text`.
+
 ## [3.3.0] - 2026-12-10
 
 ### Added
