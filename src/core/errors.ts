@@ -308,13 +308,18 @@ export class StaleContextError extends BCError {
 
 export class InvalidBookmarkError extends BCError {
   public readonly bookmark: string;
-  constructor(bookmark: string, context?: Record<string, unknown>) {
+  /** False when the bookmark was refused locally and nothing reached BC: the session and its pages are intact. */
+  public readonly sent: boolean;
+  constructor(bookmark: string, context?: Record<string, unknown>, sent = true) {
     super(
-      `Bookmark "${bookmark}" is no longer in BC's loaded rows. BC ends the session on this error, so the next call starts a new one and every open page closes. Reopen the page with bc_open_page, read it with bc_read_data to get current bookmarks, then retry.`,
+      sent
+        ? `Bookmark "${bookmark}" is no longer in BC's loaded rows. BC ends the session on this error, so the next call starts a new one and every open page closes. Reopen the page with bc_open_page, read it with bc_read_data to get current bookmarks, then retry.`
+        : `Bookmark "${bookmark}" is not among the loaded rows of this section, so nothing was sent and the session and its pages are intact. A filter, sort or range read replaces the loaded rows. Re-read the section with bc_read_data for current bookmarks, then retry.`,
       'INVALID_BOOKMARK',
       context,
     );
     this.bookmark = bookmark;
+    this.sent = sent;
   }
 }
 

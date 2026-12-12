@@ -14,7 +14,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { ok, err } from '../../src/core/result.js';
-import { ProtocolError } from '../../src/core/errors.js';
+import { ProtocolError, InvalidBookmarkError } from '../../src/core/errors.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -51,6 +51,10 @@ function makeRepoWithRepeater() {
       Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] }],
     },
   } as BCEvent]);
+  repo.applyToPage('pc:1', [{
+    type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+    rows: ['A', 'B', 'C', 'X'].map((bookmark, i) => ({ DataRowInserted: [i, { bookmark, cells: {} }] })),
+  } as unknown as BCEvent]);
   return repo;
 }
 
@@ -179,6 +183,20 @@ describe('ExecuteActionOperation — bookmarks[] resolution + dispatch', () => {
     expect(actionName).toBe('Delete');
     expect(sectionId).toBeUndefined();
     expect(selection.bookmarks).toEqual(['A', 'B']);
+  });
+
+  it('refuses an anchor that is not among the loaded rows locally (sent:false), never calling executeAction', async () => {
+    const actionService = makeActionService();
+    const repo = makeRepoWithRepeater();
+    const op = new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), DEFAULT_MAX_SELECTION);
+
+    const result = await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmarks: ['GONE', 'A'] });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(InvalidBookmarkError);
+    expect((result.error as InvalidBookmarkError).sent).toBe(false);
+    expect(actionService.executeAction).not.toHaveBeenCalled();
   });
 
   it('calls executeAction with the selection descriptor for a consuming action (Delete)', async () => {
