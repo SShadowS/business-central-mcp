@@ -37,6 +37,11 @@ export interface NodeProperties {
   /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
   readonly flowField?: true;
   /**
+   * A PromptDialog button's role (wire `PromptAction`, ActionControlSerializer; None omitted):
+   * Ok 1, Cancel 2, Generate 3, Regenerate 4, Attach 5, Adjust 6 (decompiled `PromptAction`).
+   */
+  readonly promptAction?: number;
+  /**
    * True when the control's `ExpressionProperties` set includes `Visible`.
    * BC emits this marker on group containers (gc) that have a computed Visible
    * binding — typically wizard step gcs. Used to detect dynamic-step groups

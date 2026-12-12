@@ -4,7 +4,8 @@ import { SystemAction, type BCEvent, type DialogOpenedEvent, type MessageToShowE
 import type { PageContext } from './page-context.js';
 import type { PageContextRepository } from './page-context-repo.js';
 import { buildFormTree } from './form-tree-builder.js';
-import { fields as treeFields, actions as treeActions, fieldName } from './form-views.js';
+import { fields as treeFields, actions as treeActions, fieldName, plainCaption, groupVisibility as treeGroupVisibility } from './form-views.js';
+import { isEffectivelyVisible } from './visibility.js';
 import { toSectionField, type SectionField } from './section-dto.js';
 
 /**
@@ -130,6 +131,12 @@ export interface DialogInfo {
   responses: DialogResponse[];
   /** Fillable or informative fields, in the page-section field shape. */
   fields?: SectionField[];
+  /**
+   * The page's own actions (custom AL actions, e.g. a PromptDialog's "Generate"): run one with
+   * bc_execute_action { pageContextId: <this dialog's>, action: <caption> }. Not responses:
+   * bc_respond_dialog presses only the standard buttons.
+   */
+  actions?: string[];
 }
 
 /**
@@ -143,6 +150,7 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   let message = (raw.Message as string) || undefined;
   let fields: SectionField[] = [];
   let responses: DialogResponse[] = [];
+  let actions: string[] = [];
   if (typeof raw.Children !== 'undefined') {
     try {
       const root = buildFormTree(raw.t === 'lf' ? raw : { ...raw, t: 'lf' });
@@ -157,10 +165,24 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
         }
       }
       fields = shown.map(toSectionField);
-      responses = [...new Set(treeActions(root)
-        .filter(a => a.properties.visible !== false && a.properties.enabled !== false)
+      const groupVis = treeGroupVisibility(root);
+      const usable = treeActions(root).filter(a => isEffectivelyVisible(root, a.controlPath, groupVis) && a.properties.enabled !== false);
+      responses = [...new Set(usable
         .map(a => RESPONSE_BY_ACTION.get(a.systemAction))
         .filter((r): r is DialogResponse => r !== undefined))];
+      // A PromptDialog's own buttons are no response: bc_respond_dialog presses SystemAction
+      // buttons only, and an AL-defined `systemaction(Generate)` (or an AL-defined OK) is a
+      // trigger action with SystemAction 0 and the definition's PromptAction (decompiled
+      // ActionBuilder: `PromptAction = (PromptAction)definition.SystemActionType`;
+      // PromptDialogBuilder.BuildPromptActions). Live, BC Online sandbox: "Generate" was
+      // reachable only by guessing bc_execute_action on the dialog. Only PromptDialogs list
+      // them: a Page.RunModal card would list every action it has (Customer Card: 37).
+      if (kind === 'page' && 'pageType' in root && root.pageType === 'PromptDialog') {
+        actions = [...new Set(usable
+          .filter(a => a.children.length === 0 && (a.systemAction === 0 || (a.properties.promptAction ?? 0) >= 3))
+          .map(a => plainCaption(a.properties.caption ?? '').trim())
+          .filter(Boolean))];
+      }
     } catch {
       // Non-fatal: a tree we cannot read still yields kind, title and default responses.
     }
@@ -168,7 +190,10 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   // A request page opened with OpenForm(report=N) has Print/Preview/Cancel buttons but no OK
   // (live cronus29, report 6); OK on server:c[0] still runs it (CLAUDE.md "Report Execution Protocol").
   if (kind === 'requestPage' && responses.length > 0 && !responses.includes('ok')) responses.unshift('ok');
-  if (responses.length === 0) responses = [...DEFAULT_RESPONSES[kind]];
+  // Defaults stand in for a tree we could not read. A PromptDialog whose buttons are all its
+  // own (AL-defined, SystemAction 0) has no standard button: an invented "ok" would press
+  // nothing, so it offers only close (added below) beside its actions.
+  if (responses.length === 0 && actions.length === 0) responses = [...DEFAULT_RESPONSES[kind]];
   // A modal page closes the way the web client's close button does it: CloseForm. That saves
   // the page's record changes and sets DialogResult ??= FindExitActionFormResult (decompiled
   // NavFormCloseHandler.ExecuteCloseCore): with one visible exit action, that action's result,
@@ -183,6 +208,7 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
     ...(message ? { message } : {}),
     responses,
     ...(fields.length > 0 ? { fields } : {}),
+    ...(actions.length > 0 ? { actions } : {}),
   };
 }
 

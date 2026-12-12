@@ -187,7 +187,11 @@ export class ActionService {
     }
 
     const lower = actionKey(actionName);
-    const actionNode = allActions.find(a => actionKey(a.properties.caption ?? '') === lower);
+    // Prefer an action the page shows: a caption can match a hidden twin (a NavigatePage's
+    // "&Next" on another step), and invoking a hidden action is a silent no-op (#41).
+    const captionMatches = allActions.filter(a => actionKey(a.properties.caption ?? '') === lower);
+    const matchVis = treeGroupVisibility(form.root);
+    const actionNode = captionMatches.find(a => isEffectivelyVisible(form.root, a.controlPath, matchVis)) ?? captionMatches[0];
     if (!actionNode) {
       return err(this.actionNotFound(ctx, form, sectionId, actionName, a => actionKey(a.properties.caption ?? '') === lower));
     }
