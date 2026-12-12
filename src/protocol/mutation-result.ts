@@ -4,7 +4,7 @@ import { SystemAction, type BCEvent, type DialogOpenedEvent, type MessageToShowE
 import type { PageContext } from './page-context.js';
 import type { PageContextRepository } from './page-context-repo.js';
 import { buildFormTree } from './form-tree-builder.js';
-import { fields as treeFields, actions as treeActions, fieldName } from './form-views.js';
+import { fields as treeFields, actions as treeActions, fieldName, plainCaption } from './form-views.js';
 import { toSectionField, type SectionField } from './section-dto.js';
 
 /**
@@ -130,6 +130,12 @@ export interface DialogInfo {
   responses: DialogResponse[];
   /** Fillable or informative fields, in the page-section field shape. */
   fields?: SectionField[];
+  /**
+   * The page's own actions (custom AL actions, e.g. a PromptDialog's "Generate"): run one with
+   * bc_execute_action { pageContextId: <this dialog's>, action: <caption> }. Not responses:
+   * bc_respond_dialog presses only the standard buttons.
+   */
+  actions?: string[];
 }
 
 /**
@@ -143,6 +149,7 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   let message = (raw.Message as string) || undefined;
   let fields: SectionField[] = [];
   let responses: DialogResponse[] = [];
+  let actions: string[] = [];
   if (typeof raw.Children !== 'undefined') {
     try {
       const root = buildFormTree(raw.t === 'lf' ? raw : { ...raw, t: 'lf' });
@@ -157,10 +164,18 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
         }
       }
       fields = shown.map(toSectionField);
-      responses = [...new Set(treeActions(root)
-        .filter(a => a.properties.visible !== false && a.properties.enabled !== false)
+      const usable = treeActions(root).filter(a => a.properties.visible !== false && a.properties.enabled !== false);
+      responses = [...new Set(usable
         .map(a => RESPONSE_BY_ACTION.get(a.systemAction))
         .filter((r): r is DialogResponse => r !== undefined))];
+      // A page's own actions (systemAction 0) are no response: a PromptDialog's "Generate" was
+      // reachable only by guessing bc_execute_action on the dialog (live, BC Online sandbox).
+      if (kind === 'page' || kind === 'requestPage') {
+        actions = [...new Set(usable
+          .filter(a => a.systemAction === 0 && a.children.length === 0)
+          .map(a => plainCaption(a.properties.caption ?? '').trim())
+          .filter(Boolean))];
+      }
     } catch {
       // Non-fatal: a tree we cannot read still yields kind, title and default responses.
     }
@@ -183,6 +198,7 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
     ...(message ? { message } : {}),
     responses,
     ...(fields.length > 0 ? { fields } : {}),
+    ...(actions.length > 0 ? { actions } : {}),
   };
 }
 

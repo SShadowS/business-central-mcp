@@ -10,6 +10,7 @@ import { ok, err } from '../../src/core/result.js';
 import { ProtocolError } from '../../src/core/errors.js';
 import { PageService } from '../../src/services/page-service.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
+import { ClosePageOutputSchema } from '../../src/mcp/schemas.js';
 import type { BCEvent, DialogOpenedEvent } from '../../src/protocol/types.js';
 
 const fixture = (name: string) => JSON.parse(readFileSync(`tests/fixtures/dialogs/${name}.json`, 'utf8')) as DialogOpenedEvent;
@@ -46,6 +47,24 @@ describe('describeDialog', () => {
     expect(d.responses).toEqual(['cancel', 'close']);
     expect(describeDialog('P', { Caption: 'No. Series' }).responses).toEqual(['ok', 'cancel', 'close']);
     expect(describeDialog(confirm.formId, confirm.controlTree).responses).not.toContain('close');
+  });
+
+  it('a page dialog lists its own actions (a prompt dialog "Generate"), apart from responses', () => {
+    const d = describeDialog('PD', { t: 'lf', Caption: 'Draft with Copilot', Children: [
+      { t: 'ac', Caption: '&Generate', SystemAction: 0 },
+      { t: 'ac', Caption: 'Hidden', SystemAction: 0, Visible: false },
+      { t: 'ac', Caption: 'Disabled', SystemAction: 0, Enabled: false },
+      { t: 'ac', Caption: 'OK', SystemAction: 300 },
+      { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
+    ] });
+    expect(d.kind).toBe('page');
+    expect(d.actions).toEqual(['Generate']);
+    expect(d.responses).toEqual(['ok', 'cancel', 'close']);
+    expect(ClosePageOutputSchema.parse({ closed: false, dialogsOpened: [{ ...d, pageContextId: "pc:pd" }], requiresDialogResponse: true, replaySafe: true }).dialogsOpened[0]).toEqual({ ...d, pageContextId: "pc:pd" });
+    expect(describeDialog(confirm.formId, confirm.controlTree)).not.toHaveProperty('actions');
+    expect(describeDialog('TM', { t: 'lf', Caption: 'History', Children: [
+      { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
+    ] })).not.toHaveProperty('actions');
   });
 });
 

@@ -281,6 +281,7 @@ const OpenedDialog = z.strictObject({
   message: z.string().optional(),
   responses: z.array(DialogResponse),
   fields: z.array(SectionField).optional(),
+  actions: z.array(z.string()).optional(),
 });
 const Download = z.looseObject({
   fileName: z.string(),
