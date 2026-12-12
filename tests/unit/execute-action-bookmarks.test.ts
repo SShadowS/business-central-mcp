@@ -51,6 +51,10 @@ function makeRepoWithRepeater() {
       Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] }],
     },
   } as BCEvent]);
+  repo.applyToPage('pc:1', [{
+    type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+    rows: ['A', 'B', 'C', 'X'].map((bookmark, i) => ({ DataRowInserted: [i, { bookmark, cells: {} }] })),
+  } as unknown as BCEvent]);
   return repo;
 }
 
