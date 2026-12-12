@@ -57,8 +57,9 @@ export interface SectionField {
   readonly drillDown?: boolean;
   /**
    * For option/enum fields (`sec`) and boolean fields (`bc`): the allowed
-   * choices. Use the `value` string as the SaveValue payload when writing
-   * this field. Absent on plain text/numeric fields.
+   * choices. BC matches a written value against `text` (case-insensitive); a `value` is
+   * translated to its `text` by DataService before sending (`optionWriteValue`).
+   * Absent on plain text/numeric fields.
    *
    * Reference: live BC28 wire — Item Card page 30 "Type" field;
    * decompiled `LogicalControlSerializer.WriteItems`.

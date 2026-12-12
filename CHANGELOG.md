@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A part's rows sent on the host's formId (`refFormId` naming the part) went to the host when the
   host had a repeater at the same path (every part tree is rooted at `server:`). They now go to
   the part `refFormId` names.
+- Writing an option or enum field by the `value` the read output lists (`"1"` for Item "Type" =
+  Service) failed: BC matches a written value against the option captions only. `bc_write_data`
+  now sends such a value as its caption (`text`), for card fields and line cells; a caption is
+  sent as written, and a value whose caption an earlier option shares is sent unchanged (BC would
+  pick the earlier option). Booleans are unchanged. The `bc_open_page` and `bc_read_data`
+  descriptions now say to write the `text`.
 
 ## [3.3.0] - 2026-12-10
 
