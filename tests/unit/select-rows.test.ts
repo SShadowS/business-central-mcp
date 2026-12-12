@@ -136,4 +136,29 @@ describe('NavigationService.selectRows', () => {
     expect(result.error.message).toMatch(/at least one bookmark/i);
     expect(session.invoke).not.toHaveBeenCalled();
   });
+
+  it('drill_down refuses an unloaded bookmark before sending anything', async () => {
+    const repo = makeRepoWithRepeater('pc:d', 'FD');
+    const { session, sent } = makeSession(async () => ok([]));
+    const nav = new NavigationService(session, repo, logger);
+    const result = await nav.drillDown('pc:d', 'GONE');
+    expect(isErr(result) && result.error).toMatchObject({ code: 'INVALID_BOOKMARK', sent: false });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('checks a subpage anchor against the subpage\'s rows, not the host\'s', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:so', 'R');
+    repo.applyToPage('pc:so', [
+      { type: 'FormCreated', formId: 'R', isReload: false, controlTree: { t: 'lf', ServerId: 'R', PageType: 0, Children: [{ t: 'sc', Caption: 'No.' }] } },
+      { type: 'FormCreated', formId: 'L', parentFormId: 'R', controlTree: { t: 'lf', ServerId: 'L', PageType: 0, Caption: 'Lines', Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'Quantity' }] }] } },
+      { type: 'DataLoaded', formId: 'L', controlPath: 'server:c[0]', currentRowOnly: false, rows: [{ DataRowInserted: [0, { bookmark: 'LINE1', cells: {} }] }] },
+    ] as unknown as BCEvent[]);
+    const { session, sent } = makeSession(async () => ok([]));
+    const nav = new NavigationService(session, repo, logger);
+    expect(isErr(await nav.selectRows('pc:so', ['HOSTROW'], 'lines'))).toBe(true);
+    expect(sent).toHaveLength(0);
+    expect(isErr(await nav.selectRows('pc:so', ['LINE1'], 'lines'))).toBe(false);
+    expect(sent).toEqual([expect.objectContaining({ type: 'SetCurrentRow', formId: 'L', key: 'LINE1' })]);
+  });
 });

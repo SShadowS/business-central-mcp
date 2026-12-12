@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A bookmark that is not among the loaded rows of its section (after a filter, a sort or a
-  range read replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK` and
-  `details.sent: false`, by `bc_navigate select`/`drill_down` and `bc_execute_action { bookmark }` /
-  `{ bookmarks }`. Before, it reached BC, which ends the session on a stale bookmark, so every
-  open page was lost. `bc_write_data` already refused one locally.
+- A bookmark that is not among the rows this server holds for its section (after a filter or
+  sort replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK`,
+  `details.sent: false`, `retryable: false` and its own next step (the page stays open), by
+  `bc_navigate select`/`drill_down`, `bc_execute_action { bookmark }` / `{ bookmarks }` and
+  `bc_write_data` (which reported it as `PROTOCOL_ERROR` before). Before, the first two reached
+  BC, which ends the session on a stale bookmark, so every open page was lost.
 
 ## [3.3.0] - 2026-12-10
 

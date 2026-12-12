@@ -60,7 +60,7 @@ import { stubDownloadService } from './helpers/download-service.js';
 // validation runs. NOTE: unlike what tests/integration/clear-filters.test.ts
 // assumes for "BC28 pages", live verification here shows the "No." column on
 // THIS Cronus28 (28.3.52162) install has no ColumnBinder.Path either -- see
-// the skipped stale-anchor test below.
+// the stale-anchor test below, which filters on "Name" instead.
 const CUSTOMER_LIST_PAGE_ID = '22';
 
 describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integration, Cronus28)', () => {
@@ -243,35 +243,16 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
     console.error(`[MRS4] Payment Terms Delete enabled under 3-row selection: ${del!.properties.enabled ?? '(unset=enabled)'}`);
   }, 60_000);
 
-  // SKIPPED: cannot reliably force a stale-anchor condition on this
-  // environment. The intended approach -- read baseline rows, then apply a
-  // bc_read_data `filters: [{column:'No.', value}]` narrowing the Customer
-  // List (page 22) repeater so an already-captured bookmark is excluded from
-  // BC's loaded rows -- fails BEFORE it ever reaches BC: live on Cronus28
-  // (BC 28.3.52162), FilterService.applyFilters rejects the "No." column with
-  // "Column No. has no columnBinderPath for filtering" (verified with a
-  // standalone script). tests/integration/clear-filters.test.ts documents the
-  // identical limitation as BC27-only and assumes BC28 pages expose
-  // ColumnBinder.Path; that assumption does not hold for Customer List on
-  // THIS live BC28.3 install. advanced-workflows.test.ts B2/A9, which do
-  // exercise this same filter, never assert success (file header: "discover
-  // protocol gaps, not fix them") so the failure was never surfaced as a
-  // failing test before now. Without a working column filter there is no
-  // other supported way in this codebase to make BC forget a previously
-  // loaded bookmark (sorting reorders but does not evict rows; scrolling
-  // extends the loaded set, it does not truncate it), so the stale-anchor
-  // condition (InvalidBookmarkException, already covered at the unit level
-  // by tests/unit/select-rows.test.ts against a scripted RPC error) cannot be
-  // reproduced live here. NavigationService.selectRows' InvalidBookmarkError
-  // mapping itself is exercised live by test 1 below whenever BC's actual
-  // Delete response differs from the anchor's expected row -- see that test
-  // for the environment's real behavior.
-  it.skip('a stale anchor bookmark (excluded by a filter) maps to INVALID_BOOKMARK -- SKIPPED, see comment above', async () => {
+  // A filter replaces the rows we hold (a full DataRefreshChange), so a bookmark captured
+  // before it is no longer among them. The anchor is refused locally (sent: false) before any
+  // SetCurrentRow goes out: BC would end the session on it (#48). Filters on "Name": "No."
+  // has no columnBinderPath for filtering on Cronus28 (28.3).
+  it('a stale anchor bookmark (excluded by a filter) is refused locally; the session survives', async () => {
     const { pageContextId, rows } = await openCustomerListAndReadRows(2);
     const anchorRow = rows[rows.length - 1]!;
-    const keepNo = rows[0]!.cells['No.'] as string;
+    const keepName = rows[0]!.cells['Name'] as string;
 
-    const filterResult = await readDataOp.execute({ pageContextId, filters: [{ column: 'No.', value: keepNo }] });
+    const filterResult = await readDataOp.execute({ pageContextId, filters: [{ column: 'Name', value: keepName }] });
     expect(isOk(filterResult)).toBe(true);
 
     const result = await executeActionOp.execute({
@@ -282,5 +263,8 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
     expect(isErr(result)).toBe(true);
     if (!isErr(result)) return;
     expect(result.error.code).toBe('INVALID_BOOKMARK');
+    expect((result.error as { sent?: boolean }).sent).toBe(false);
+    expect(session.isAlive).toBe(true);
+    expect(isOk(await readDataOp.execute({ pageContextId, clearFilters: true }))).toBe(true);
   }, 60_000);
 });

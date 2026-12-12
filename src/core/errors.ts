@@ -314,7 +314,7 @@ export class InvalidBookmarkError extends BCError {
     super(
       sent
         ? `Bookmark "${bookmark}" is no longer in BC's loaded rows. BC ends the session on this error, so the next call starts a new one and every open page closes. Reopen the page with bc_open_page, read it with bc_read_data to get current bookmarks, then retry.`
-        : `Bookmark "${bookmark}" is not among the loaded rows of this section, so nothing was sent and the session and its pages are intact. A filter, sort or range read replaces the loaded rows. Re-read the section with bc_read_data for current bookmarks, then retry.`,
+        : `Bookmark "${bookmark}" is not among the rows this server holds for the section, so nothing was sent and the session and its pages are intact. A filter or sort replaces the rows, and a new line's DraftRecord bookmark is replaced once BC inserts the line. Use a bookmark from the section's current rows (bc_read_data), or address the row by rowIndex.`,
       'INVALID_BOOKMARK',
       context,
     );
