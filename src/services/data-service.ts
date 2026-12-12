@@ -344,7 +344,7 @@ export class DataService {
     };
     const selectResult = await this.session.invoke(
       selectInteraction,
-      (event) => event.type === 'InvokeCompleted' || event.type === 'BookmarkChanged',
+      (event) => event.type === 'InvokeCompleted',
     );
     if (isErr(selectResult)) return invokeFailed(selectResult.error);
     this.repo.applyToPage(pageContextId, selectResult.value);

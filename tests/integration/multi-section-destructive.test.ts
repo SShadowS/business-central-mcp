@@ -244,7 +244,7 @@ describe.sequential('Multi-Section: Sales Order (page 42)', () => {
     // Select the row first
     await session.invoke(
       { type: 'SetCurrentRow' as const, formId: linesSection.formId, controlPath: repeater.controlPath, key: bookmark },
-      (event: any) => event.type === 'InvokeCompleted' || event.type === 'BookmarkChanged',
+      (event: any) => event.type === 'InvokeCompleted',
     );
 
     // Find "No." column index
@@ -297,7 +297,7 @@ describe.sequential('Multi-Section: Sales Order (page 42)', () => {
     // New line: SystemAction 10 on repeater cr/c[0] with child formId
     const newResult = await session.invoke(
       { type: 'InvokeAction' as const, formId: linesSection.formId, controlPath: `${repeater.controlPath}/cr/c[0]`, systemAction: 10 },
-      (event: any) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded' || event.type === 'BookmarkChanged',
+      (event: any) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
     );
     expect(isOk(newResult)).toBe(true);
     console.error('New line result:', isOk(newResult) ? 'SUCCESS' : 'FAILED');

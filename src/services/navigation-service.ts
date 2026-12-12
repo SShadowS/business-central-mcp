@@ -56,7 +56,7 @@ export class NavigationService {
 
     const result = await this.session.invoke(
       interaction,
-      (event) => event.type === 'InvokeCompleted' || event.type === 'BookmarkChanged',
+      (event) => event.type === 'InvokeCompleted',
     );
     if (isErr(result)) {
       if (isInvalidBookmarkError(result.error.message)) {
