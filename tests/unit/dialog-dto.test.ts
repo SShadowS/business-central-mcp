@@ -49,18 +49,40 @@ describe('describeDialog', () => {
     expect(describeDialog(confirm.formId, confirm.controlTree).responses).not.toContain('close');
   });
 
-  it('a page dialog lists its own actions (a prompt dialog "Generate"), apart from responses', () => {
-    const d = describeDialog('PD', { t: 'lf', Caption: 'Draft with Copilot', Children: [
-      { t: 'ac', Caption: '&Generate', SystemAction: 0 },
-      { t: 'ac', Caption: 'Hidden', SystemAction: 0, Visible: false },
+  // Shape from the decompiled builders: OK/Cancel are ExitActions (SystemAction Ok 300 /
+  // Cancel 310, ExitAction ctor) unless the AL defines them; an AL `systemaction(Generate)` is a
+  // trigger action with SystemAction 0 and the definition's PromptAction (ActionBuilder:
+  // `PromptAction = (PromptAction)definition.SystemActionType`; ActionControlSerializer writes
+  // PromptAction, None omitted). No captured PromptDialog frame yet.
+  it('a PromptDialog lists its own buttons (Generate) as actions, apart from responses', () => {
+    const d = describeDialog('PD', { t: 'lf', PageType: 20, Caption: 'Draft with Copilot', Children: [
+      { t: 'ac', Caption: '&Generate', SystemAction: 0, PromptAction: 3 },
+      { t: 'ac', Caption: 'Regenerate', SystemAction: 0, PromptAction: 4, Visible: false },
+      { t: 'gc', Visible: false, Children: [{ t: 'ac', Caption: 'In hidden group', SystemAction: 0 }] },
       { t: 'ac', Caption: 'Disabled', SystemAction: 0, Enabled: false },
-      { t: 'ac', Caption: 'OK', SystemAction: 300 },
-      { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
+      { t: 'ac', Caption: 'OK', SystemAction: 300, PromptAction: 1 },
+      { t: 'ac', Caption: 'Cancel', SystemAction: 310, PromptAction: 2 },
     ] });
     expect(d.kind).toBe('page');
     expect(d.actions).toEqual(['Generate']);
     expect(d.responses).toEqual(['ok', 'cancel', 'close']);
-    expect(ClosePageOutputSchema.parse({ closed: false, dialogsOpened: [{ ...d, pageContextId: "pc:pd" }], requiresDialogResponse: true, replaySafe: true }).dialogsOpened[0]).toEqual({ ...d, pageContextId: "pc:pd" });
+    expect(ClosePageOutputSchema.parse({ closed: false, dialogsOpened: [{ ...d, pageContextId: 'pc:pd' }], requiresDialogResponse: true, replaySafe: true }).dialogsOpened[0]).toEqual({ ...d, pageContextId: 'pc:pd' });
+  });
+
+  it('an AL-defined OK on a PromptDialog (SystemAction 0) is an action, not the ok response', () => {
+    const d = describeDialog('PD', { t: 'lf', PageType: 20, Caption: 'Draft', Children: [
+      { t: 'ac', Caption: 'Generate', SystemAction: 0, PromptAction: 3 },
+      { t: 'ac', Caption: 'Keep it', SystemAction: 0, PromptAction: 1 },
+    ] });
+    expect(d.actions).toEqual(['Generate', 'Keep it']);
+    expect(d.responses).not.toContain('ok');
+  });
+
+  it('only a PromptDialog lists actions: not a Page.RunModal card, a confirm, or a Cancel-only page', () => {
+    expect(describeDialog('CARD', { t: 'lf', PageType: 0, Caption: 'Customer Card', Children: [
+      { t: 'ac', Caption: 'Statistics', SystemAction: 0 },
+      { t: 'ac', Caption: 'OK', SystemAction: 300 },
+    ] })).not.toHaveProperty('actions');
     expect(describeDialog(confirm.formId, confirm.controlTree)).not.toHaveProperty('actions');
     expect(describeDialog('TM', { t: 'lf', Caption: 'History', Children: [
       { t: 'ac', Caption: 'Cancel', SystemAction: 310 },
