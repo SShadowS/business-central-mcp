@@ -142,7 +142,11 @@ export class EventDecoder {
           // apply — decoding it as a cell would corrupt cells with a bogus key.
           break;
         case 'PropertyChanges':
-          events.push({ type: 'PropertyChanged', formId, controlPath, changes: (c.Changes as Record<string, unknown>) ?? {}, ...refFormId } satisfies PropertyChangedEvent);
+          events.push({
+            type: 'PropertyChanged', formId, controlPath, changes: (c.Changes as Record<string, unknown>) ?? {},
+            ...(typeof c.Bookmark === 'string' && c.Bookmark ? { rowBookmark: c.Bookmark } : {}),
+            ...refFormId,
+          } satisfies PropertyChangedEvent);
           break;
         case 'PropertyChange': {
           const propName = c.PropertyName as string;

@@ -194,6 +194,27 @@ describe('FormProjection', () => {
     expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBeUndefined();
   });
 
+  // Order seen live on Cronus28 (Sales Invoice 43 lines, review of #87): SetCurrentRow to a
+  // DraftRecord leaves Data.CurrentBookmark alone, while a {repeater}/cr change in the same
+  // response names the draft row; the insert then sends Data.CurrentBookmark (new key),
+  // DataRowBookmarkChange, a full DataRefreshChange and a cr { Draft } change with the new key.
+  it('takes the current row from Data.CurrentBookmark and {repeater}/cr changes, latest wins', () => {
+    let form = makeRepeaterForm();
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]', changes: { 'Data.CurrentBookmark': 'A' } });
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Editable: true, Enabled: true }, rowBookmark: 'DraftRecord28' });
+    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('DraftRecord28');
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]', changes: { 'Data.CurrentBookmark': '23_JQAAAA' } });
+    form = projection.apply(form, { type: 'BookmarkChanged', formId: 'f1', controlPath: 'server:c[1]', bookmark: '23_JQAAAA', previousBookmark: 'DraftRecord28' });
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Draft: false }, rowBookmark: '23_JQAAAA' });
+    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBe('23_JQAAAA');
+  });
+
+  it('does not read Changes.Bookmark on {repeater}/cr (never sent live), only the change\'s row bookmark', () => {
+    let form = makeRepeaterForm();
+    form = projection.apply(form, { type: 'PropertyChanged', formId: 'f1', controlPath: 'server:c[1]/cr', changes: { Bookmark: 'X' } });
+    expect(treeRepeaters(form.root).get('server:c[1]')!.properties.bookmark).toBeUndefined();
+  });
+
   it('takes the current row from the repeater\'s Data.CurrentBookmark at build', () => {
     const root = buildFormTree({ t: 'lf', ServerId: 'f1', PageType: 1, Children: [
       { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], Data: { Rows: { LoadedRows: [] }, CurrentBookmark: 'C0' } },

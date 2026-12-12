@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applied as the repeater's current row. It is now read from `Value` / `PreviousValue` and renames
   the loaded row, so the change set's following row update hits that row instead of appending a
   duplicate, and a later call on the new key no longer names a bookmark BC has dropped (which ends
-  the session). The current row is now taken from BC's `Data.CurrentBookmark` on the repeater,
-  which `bc_get_operation`'s read-back descriptor falls back to.
+  the session). The current row is now taken from BC's `Data.CurrentBookmark` on the repeater
+  and the row bookmark of changes on the current-row control (latest wins), which
+  `bc_get_operation`'s read-back descriptor falls back to.
 - A part's rows sent on the host's formId (`refFormId` naming the part) went to the host when the
   host had a repeater at the same path (every part tree is rooted at `server:`). They now go to
   the part `refFormId` names.

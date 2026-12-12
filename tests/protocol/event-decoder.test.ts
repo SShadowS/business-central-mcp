@@ -212,6 +212,14 @@ describe('EventDecoder', () => {
     expect(events.some(e => e.type === 'BookmarkChanged')).toBe(false);
   });
 
+  it('keeps the row bookmark a PropertyChanges change names (captured: error-messages-page-2026-11-02)', () => {
+    const events = decoder.decode([{
+      handlerType: HANDLER_TYPES.LogicalClientChange,
+      parameters: ['BF', [{ t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[2]/cr', formId: 'BF' }, Bookmark: 'C_vAIAAACHBQ', Changes: { Selected: true } }]],
+    }]);
+    expect(events[0]).toMatchObject({ type: 'PropertyChanged', controlPath: 'server:c[2]/cr', rowBookmark: 'C_vAIAAACHBQ', changes: { Selected: true } });
+  });
+
   it('handles abbreviated change types (drch)', () => {
     const handlers = [{
       handlerType: HANDLER_TYPES.LogicalClientChange,

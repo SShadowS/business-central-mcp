@@ -143,6 +143,22 @@ export class FormProjection {
 
     if (isHostedPartChange(event)) return form;
 
+    // The current-row control `{repeater}/cr` has no node of its own. BC names the current row
+    // in the top-level `Bookmark` of each of its changes (RepeaterRowControlObserver
+    // IncludeRowBookmark). Live Cronus28 (Sales Invoice 43 lines, SetCurrentRow to a
+    // DraftRecord): `Data.CurrentBookmark` did not move, but a `cr` change in the same response
+    // carried the draft row; `Changes.Bookmark` on `cr` never came, so it is not read. Events
+    // apply in order, so the latest of this and `Data.CurrentBookmark` wins.
+    const currentRow = /^(.*)\/cr$/.exec(event.controlPath);
+    if (currentRow) {
+      const repeaterPath = currentRow[1]!;
+      const bookmark = event.rowBookmark;
+      const repeater = treeRepeaters(form.root).get(repeaterPath);
+      if (!bookmark || !repeater || repeater.properties.bookmark === bookmark) return form;
+      const root = applyPropertyChange(form.root, repeaterPath, { bookmark });
+      return root === form.root ? form : { ...form, root };
+    }
+
     // Translate BC's wire property names (PascalCase) → NodeProperties (camelCase)
     const nodeChanges: NodeProperties = {};
     if ('Visible' in changes && typeof changes.Visible === 'boolean') (nodeChanges as Record<string, unknown>).visible = changes.Visible;
