@@ -262,10 +262,16 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
   }
 
   const rowActions = readRowActions(obj);
+  // The current row: `Data.CurrentBookmark` when BC sent the repeater's data with it
+  // (LogicalControlSerializer, written once the binding manager is filled); later moves
+  // arrive as a `Data.CurrentBookmark` PropertyChanged on the repeater.
+  const repProps = readProperties(obj);
+  const data = obj.Data as { CurrentBookmark?: unknown } | undefined;
+  const currentBookmark = typeof data?.CurrentBookmark === 'string' && data.CurrentBookmark ? data.CurrentBookmark : undefined;
   return {
     type: 'rc',
     controlPath,
-    properties: readProperties(obj),
+    properties: currentBookmark ? { ...repProps, bookmark: currentBookmark } : repProps,
     columns,
     children,
     ...(rowActions.length > 0 ? { rowActions } : {}),

@@ -1,5 +1,5 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
+import { InvalidBookmarkError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
@@ -10,7 +10,7 @@ import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
 import { findByControlPath } from '../protocol/form-tree-walk.js';
-import { isFieldNode, type NodeProperties, type RepeaterNode } from '../protocol/form-node.js';
+import { isFieldNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
 import { mapRowCellKeys, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
 import { valueEchoed } from '../protocol/replay-safety.js';
@@ -73,6 +73,40 @@ function unwritableReasons(props: NodeProperties, visible = props.visible !== fa
   if (props.editable === false) reasons.push('not editable (Editable=false)');
   return reasons;
 }
+
+/**
+ * The string BC's selection control accepts for an option/enum write. BC matches a string
+ * SaveValue against the items' captions only (decompiled
+ * `SaveValueInteraction.HandleSelectionControlChanges` -> `SelectionControl.FindString`:
+ * case-insensitive, trimmed, first match wins; an item's ordinal `Value` is compared only on
+ * filter controls), so "1" for Item "Type" is refused as an unknown caption. A value that
+ * names no caption but equals one option's `value` (the ordinal the read output lists) is
+ * sent as that option's caption, but only when that caption is the first with that text:
+ * otherwise BC would pick an earlier option with the same caption and the write would land
+ * the wrong value, so the value goes through unchanged and BC refuses it. Booleans are not
+ * translated (callers pass no options): BC tries `Convert.ToBoolean` before the captions.
+ */
+export function optionWriteValue(
+  options: ReadonlyArray<{ readonly text: string; readonly value: string }> | undefined,
+  value: string,
+): string {
+  if (!options || options.length === 0) return value;
+  const fold = (t: string) => t.trim().toLowerCase();
+  const typed = fold(value);
+  if (options.some(o => fold(o.text) === typed)) return value;
+  const byValue = options.find(o => o.value === value.trim());
+  if (!byValue) return value;
+  const first = options.find(o => fold(o.text) === fold(byValue.text));
+  return first === byValue ? byValue.text : value;
+}
+
+/** A column whose row-cell template (matched by column binder) is a boolean control (`bc`). */
+function isBooleanColumn(repeater: RepeaterNode, col: RepeaterColumnNode): boolean {
+  const binder = col.columnBinder?.name;
+  if (!binder) return false;
+  return repeater.children.some(c => 'columnBinder' in c && c.columnBinder?.name === binder && c.type === 'bc');
+}
+
 
 function notWritableError(kind: 'Field' | 'Column', name: string, reasons: string[], context: Record<string, unknown>): ProtocolError {
   return new ProtocolError(
@@ -216,10 +250,10 @@ export class DataService {
       type: 'SaveValue',
       formId: form.formId,
       controlPath: fieldNode.controlPath,
-      newValue: value,
+      newValue: optionWriteValue(fieldNode.type === 'bc' ? undefined : fieldNode.properties.options, value),
     };
 
-    this.logger.debug('data', `writeField: ${fieldName} = ${value}`, { pageContextId, controlPath: fieldNode.controlPath });
+    this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
 
     const result = await this.session.invoke(
       interaction,
@@ -325,10 +359,7 @@ export class DataService {
     // BC answers SetCurrentRow on a bookmark it has not loaded with InvalidBookmarkException
     // and ends the session (#48), so refuse locally: rows mirror BC's loaded rows.
     if (!row) {
-      return err(new ProtocolError(
-        `Bookmark "${bookmark}" is not among the loaded rows of this section, so nothing was sent. A new line's DraftRecord bookmark is replaced once BC inserts the line. Re-read the section with bc_read_data for current bookmarks, or address the row by rowIndex.`,
-        { pageContextId, bookmark },
-      ));
+      return err(new InvalidBookmarkError(bookmark, { pageContextId }, false));
     }
     const cell = row.cells[col.columnBinder?.name ?? ''] as { editable?: unknown; enabled?: unknown } | undefined;
     const cellReasons = cell && typeof cell === 'object'
@@ -344,7 +375,7 @@ export class DataService {
     };
     const selectResult = await this.session.invoke(
       selectInteraction,
-      (event) => event.type === 'InvokeCompleted' || event.type === 'BookmarkChanged',
+      (event) => event.type === 'InvokeCompleted',
     );
     if (isErr(selectResult)) return invokeFailed(selectResult.error);
     this.repo.applyToPage(pageContextId, selectResult.value);
@@ -355,9 +386,9 @@ export class DataService {
     const colIndex = parseInt(match[1]!, 10);
     const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
     const saveInteraction: SaveValueInteraction = {
-      type: 'SaveValue', formId, controlPath: cellPath, newValue: value,
+      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(isBooleanColumn(repeater, col) ? undefined : col.properties.options, value),
     };
-    this.logger.info(`writeLineCell: ${fieldName} = ${value} at ${cellPath} (formId=${formId})`);
+    this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
       saveInteraction,
       (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',

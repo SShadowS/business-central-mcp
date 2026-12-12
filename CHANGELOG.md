@@ -16,6 +16,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blank or 0 says nothing about the records. Names that return nothing from the section (and tab)
   read come back in `columnsNotFound` instead of being dropped silently; a field the AL declares
   `Visible = false` usually does, as BC generally does not send it.
+- A bookmark that is not among the rows this server holds for its section (after a filter or
+  sort replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK`,
+  `details.sent: false`, `retryable: false` and its own next step (the page stays open), by
+  `bc_navigate select`/`drill_down`, `bc_execute_action { bookmark }` / `{ bookmarks }` and
+  `bc_write_data` (which reported it as `PROTOCOL_ERROR` before). Before, the first two reached
+  BC, which ends the session on a stale bookmark, so every open page was lost.
+
+### Fixed
+
+- A row BC re-keys (a `DraftRecordN` line getting its real key when it is inserted) kept its old
+  bookmark: `DataRowBookmarkChange` was decoded from a `Bookmark` property BC never sends and
+  applied as the repeater's current row. It is now read from `Value` / `PreviousValue` and renames
+  the loaded row, so the change set's following row update hits that row instead of appending a
+  duplicate, and a later call on the new key no longer names a bookmark BC has dropped (which ends
+  the session). The current row is now taken from BC's `Data.CurrentBookmark` on the repeater
+  and the row bookmark of changes on the current-row control (latest wins), which
+  `bc_get_operation`'s read-back descriptor falls back to.
+- A part's rows sent on the host's formId (`refFormId` naming the part) went to the host when the
+  host had a repeater at the same path (every part tree is rooted at `server:`). They now go to
+  the part `refFormId` names.
+- Writing an option or enum field by the `value` the read output lists (`"1"` for Item "Type" =
+  Service) failed: BC matches a written value against the option captions only. `bc_write_data`
+  now sends such a value as its caption (`text`), for card fields and line cells; a caption is
+  sent as written, and a value whose caption an earlier option shares is sent unchanged (BC would
+  pick the earlier option). Booleans are unchanged. The `bc_open_page` and `bc_read_data`
+  descriptions now say to write the `text`.
 
 ## [3.3.0] - 2026-12-10
 
