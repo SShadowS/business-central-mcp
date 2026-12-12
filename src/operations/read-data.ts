@@ -4,9 +4,12 @@ import type { DataService } from '../services/data-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { buildSection, type Section } from '../protocol/section-dto.js';
+import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns } from '../protocol/form-views.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, tabs as treeTabs } from '../protocol/form-views.js';
+import { buildBinderToCaptionMap } from '../protocol/row-mapping.js';
+import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
+import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { AddInScriptScanner } from '../services/addin-scripts.js';
 
 export interface ReadDataInput {
@@ -33,6 +36,13 @@ export interface ReadDataOutput {
    * and reject stale-state writes.
    */
   stateVersion: number;
+  /**
+   * Names in `columns` that returned nothing from the section (and tab) read: no such column
+   * or field there, or a picture column (its cells carry no data). A field the page's AL
+   * declares `Visible = false` usually lands here: BC generally builds a placeholder for it and
+   * sends no control or value.
+   */
+  columnsNotFound?: string[];
 }
 
 export class ReadDataOperation {
@@ -129,16 +139,35 @@ export class ReadDataOperation {
       }
     }
 
+    let columnsNotFound: string[] | undefined;
     if (input.columns && input.columns.length > 0) {
       const wanted = new Set(input.columns.map(c => c.toLowerCase()));
+      // Names that returned something, tracked apart from the filters below.
+      const found = new Set<string>();
+      const resolvedForCols = resolveSection(ctx, sectionId);
       if (materialized.rows) {
+        const anyRows = materialized.rows.length > 0;
         materialized = {
           ...materialized,
           rows: materialized.rows.map(r => ({
             bookmark: r.bookmark,
-            cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => wanted.has(k.toLowerCase()))),
+            cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => {
+              const hit = wanted.has(k.toLowerCase());
+              if (hit) found.add(k.toLowerCase());
+              return hit;
+            })),
           })),
         };
+        // With no rows loaded a column still counts as found by its row key (caption, `#2` on
+        // a repeated caption). With rows, only a key the rows carry counts: a picture column's
+        // cells are dropped, so it returns nothing and is reported.
+        if (!anyRows && !('error' in resolvedForCols) && resolvedForCols.repeater) {
+          const keys = buildBinderToCaptionMap(resolvedForCols.repeater.columns.map(c => ({
+            controlPath: c.controlPath, caption: c.properties.caption ?? '', type: 'rcc' as const,
+            columnBinderName: c.columnBinder?.name,
+          })));
+          for (const key of keys.values()) if (wanted.has(key.toLowerCase())) found.add(key.toLowerCase());
+        }
         if (materialized.cellActions) {
           const cellActions = materialized.cellActions.filter(c => wanted.has(c.column.toLowerCase()));
           const { cellActions: _dropped, ...rest } = materialized;
@@ -146,11 +175,41 @@ export class ReadDataOperation {
         }
       }
       if (materialized.fields) {
-        materialized = {
-          ...materialized,
-          fields: materialized.fields.filter(f => wanted.has(f.name.toLowerCase())),
-        };
+        const shown = materialized.fields.filter(f => wanted.has(f.name.toLowerCase()));
+        for (const f of shown) found.add(f.name.toLowerCase());
+        // Every named field the page builds but does not show (Visible false at runtime, or
+        // in a hidden group), repeated captions included (Sales Order 42: Ship-to and Bill-to
+        // "Name"): BC sends its value whatever Visible is (LogicalControlSerializer). Scoped
+        // to `tab` like the shown fields.
+        const hidden: SectionField[] = [];
+        if (!('error' in resolvedForCols)) {
+          const root = resolvedForCols.form.root;
+          const groupVis = treeGroupVisibility(root);
+          const tabList = resolvedForCols.section.kind === 'header' ? treeTabs(root) : [];
+          const tabOf = (path: string) => tabList.find(t => path.startsWith(`${t.controlPath}/`))?.caption;
+          for (const node of treeFields(root)) {
+            const name = fieldName(node).toLowerCase();
+            if (!name || !wanted.has(name)) continue;
+            if (isEffectivelyVisible(root, node.controlPath, groupVis)) continue;
+            const tab = tabOf(node.controlPath);
+            if (input.tab && tab?.toLowerCase() !== input.tab.toLowerCase()) continue;
+            found.add(name);
+            // BC calculates a FlowField only when it is visible or its own LocalVisible is true
+            // (NavExecutionQuery.VisibleFlowField). The published Visible is the effective one,
+            // so only a FlowField whose ancestor groups are all visible is surely its own.
+            const groupsVisible = ancestorGroupPaths(root, node.controlPath).every(g => groupVis.get(g) !== false);
+            const uncalculated = node.properties.flowField === true && node.properties.visible === false && groupsVisible;
+            hidden.push({
+              ...toSectionField(node), editable: false, hidden: true,
+              ...(uncalculated ? { uncalculated: true as const } : {}),
+              ...(tab ? { tab } : {}),
+            });
+          }
+        }
+        materialized = { ...materialized, fields: [...shown, ...hidden] };
       }
+      const missing = input.columns.filter(c => !found.has(c.toLowerCase()));
+      if (missing.length > 0) columnsNotFound = missing;
     }
 
     if (materialized.rows) {
@@ -183,6 +242,6 @@ export class ReadDataOperation {
       };
     }
 
-    return ok({ section: materialized, stateVersion: ctx.generation });
+    return ok({ section: materialized, stateVersion: ctx.generation, ...(columnsNotFound ? { columnsNotFound } : {}) });
   }
 }

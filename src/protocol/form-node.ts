@@ -34,6 +34,8 @@ export interface NodeProperties {
   readonly controlIdentifier?: string;
   readonly bookmark?: string;
   readonly hasFiltersApplied?: boolean;
+  /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
+  readonly flowField?: true;
   /**
    * A PromptDialog button's role (wire `PromptAction`, ActionControlSerializer; None omitted):
    * Ok 1, Cancel 2, Generate 3, Regenerate 4, Attach 5, Adjust 6 (decompiled `PromptAction`).

@@ -26,6 +26,7 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ok, err } from '../../src/core/result.js';
 import { ProtocolError, SectionNotFoundError, TabNotFoundError } from '../../src/core/errors.js';
 import type { BCEvent, RepeaterRow } from '../../src/protocol/types.js';
+import { ReadDataOutputSchema } from '../../src/mcp/schemas.js';
 
 // Build a minimal list page context with a repeater section.
 function makeListPageContext(repo: PageContextRepository, pcId: string, formId: string) {
@@ -320,6 +321,116 @@ describe('ReadDataOperation — columns filtering (uncovered)', () => {
       expect(cellKeys).toContain('Name');
       expect(cellKeys).not.toContain('No');
     }
+  });
+});
+
+describe('ReadDataOperation — hidden fields and columnsNotFound', () => {
+  function cardWithHidden(repo: PageContextRepository) {
+    repo.create('pc:h', 'FH');
+    repo.applyToPage('pc:h', [{
+      type: 'FormCreated', formId: 'FH', isReload: false,
+      controlTree: {
+        t: 'lf', ServerId: 'FH', PageType: 2, Caption: 'Card',
+        Children: [
+          { t: 'gc', Caption: 'General', Children: [
+            { t: 'sc', Caption: 'Name', StringValue: 'Adatum', Editable: true },
+            { t: 'dc', Caption: 'Explained Amount', StringValue: '0', Editable: true, Visible: false, FieldClass: 1 },
+            { t: 'sc', Caption: 'City', StringValue: 'Bill-to city', Editable: true, Visible: false },
+          ] },
+          { t: 'gc', Caption: 'Shipping', Children: [
+            { t: 'sc', Caption: 'City', StringValue: 'Ship-to city', Editable: true, Visible: false },
+            { t: 'gc', Caption: 'More', Visible: false, Children: [
+              { t: 'dc', Caption: 'Source Summary', StringValue: '7', Editable: false, Visible: false, FieldClass: 1 },
+            ] },
+          ] },
+        ],
+      },
+    } as BCEvent]);
+  }
+  const op = (repo: PageContextRepository) => new ReadDataOperation(makeDataService(), makeFilterService(), makeSortService(), repo);
+
+  it('leaves hidden fields out of a plain read', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const r = await op(repo).execute({ pageContextId: 'pc:h' });
+    expect(r.ok && r.value.section.fields!.map(f => f.name)).toEqual(['Name']);
+    expect(r.ok && r.value).not.toHaveProperty('columnsNotFound');
+  });
+
+  it('returns every named hidden field, repeated captions included, not editable, and lists unknown names', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const r = await op(repo).execute({ pageContextId: 'pc:h', columns: ['Name', 'city', 'Common Cause'] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.section.fields).toEqual([
+      expect.objectContaining({ name: 'Name', value: 'Adatum' }),
+      expect.objectContaining({ name: 'City', value: 'Bill-to city', hidden: true, editable: false, tab: 'General' }),
+      expect.objectContaining({ name: 'City', value: 'Ship-to city', hidden: true, editable: false, tab: 'Shipping' }),
+    ]);
+    expect(r.value.section.fields![0]).not.toHaveProperty('hidden');
+    expect(r.value.columnsNotFound).toEqual(['Common Cause']);
+    expect(ReadDataOutputSchema.safeParse(r.value).success).toBe(true);
+  });
+
+  it('marks uncalculated only a FlowField hidden by its own Visible, not one hidden by its group', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const r = await op(repo).execute({ pageContextId: 'pc:h', columns: ['Explained Amount', 'Source Summary'] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const [own, inGroup] = r.value.section.fields!;
+    expect(own).toMatchObject({ name: 'Explained Amount', hidden: true, uncalculated: true });
+    expect(inGroup).toMatchObject({ name: 'Source Summary', hidden: true });
+    expect(inGroup).not.toHaveProperty('uncalculated');
+  });
+
+  it('scopes hidden fields to tab like the shown ones', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const dataService = makeDataService({
+      getTabs: vi.fn(() => ok([{ caption: 'Shipping', fields: [] }, { caption: 'General', fields: [{ caption: 'Name' }] }])),
+    });
+    const r = await new ReadDataOperation(dataService, makeFilterService(), makeSortService(), repo)
+      .execute({ pageContextId: 'pc:h', tab: 'Shipping', columns: ['City', 'Name'] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.section.fields!.map(f => [f.name, f.value])).toEqual([['City', 'Ship-to city']]);
+    expect(r.value.columnsNotFound).toEqual(['Name']);
+  });
+
+  it('counts a list column as found by its row key with no rows loaded, a repeated caption as Caption#2', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:l', 'FL');
+    repo.applyToPage('pc:l', [{
+      type: 'FormCreated', formId: 'FL', isReload: false,
+      controlTree: { t: 'lf', ServerId: 'FL', PageType: 1, Children: [{ t: 'rc', Columns: [
+        { t: 'rcc', Caption: 'Name', ColumnBinder: { Name: 'c1' } },
+        { t: 'rcc', Caption: 'Name', ColumnBinder: { Name: 'c2' } },
+      ] }] },
+    } as BCEvent]);
+    const r = await op(repo).execute({ pageContextId: 'pc:l', columns: ['Name', 'Name#2', 'Amount Basis'] });
+    expect(r.ok && r.value.columnsNotFound).toEqual(['Amount Basis']);
+  });
+
+  it('reports a picture column: its cells are dropped, so it returns nothing', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:p', 'FP');
+    repo.applyToPage('pc:p', [{
+      type: 'FormCreated', formId: 'FP', isReload: false,
+      controlTree: { t: 'lf', ServerId: 'FP', PageType: 1, Children: [{ t: 'rc', Columns: [
+        { t: 'rcc', Caption: 'No.', ColumnBinder: { Name: 'c1' } },
+        { t: 'rcc', Caption: 'Image', ColumnBinder: { Name: 'c2' } },
+      ] }] },
+    } as BCEvent, {
+      type: 'DataLoaded', formId: 'FP', controlPath: 'server:c[0]', currentRowOnly: false,
+      rows: [{ DataRowInserted: [0, { bookmark: 'B1', cells: { c1: { stringValue: '10000' }, c2: { type: 'image', objectValue: 'x', source: 'img?sessionid=s' } } }] }],
+    } as unknown as BCEvent]);
+    const r = await op(repo).execute({ pageContextId: 'pc:p', columns: ['No.', 'Image'] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.section.rows).toEqual([{ bookmark: 'B1', cells: { 'No.': '10000' } }]);
+    expect(r.value.columnsNotFound).toEqual(['Image']);
   });
 });
 
