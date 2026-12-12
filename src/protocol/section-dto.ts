@@ -29,6 +29,11 @@ import type { PageContext } from './page-context.js';
 export interface SectionField {
   /** Field caption as shown in the BC client. Display label only. */
   readonly name: string;
+  /**
+   * True for a field the page builds but does not show (Visible false at runtime, or inside a
+   * hidden group). Listed only when bc_read_data { columns } names it.
+   */
+  readonly hidden?: true;
   /** Display string. Undefined for fields that have no string projection (e.g. boolean tristate). */
   readonly value?: string;
   readonly editable: boolean;

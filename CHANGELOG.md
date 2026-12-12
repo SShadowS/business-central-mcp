@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `bc_read_data { columns }` returns a card field the page builds but does not show (hidden at
+  runtime or inside a hidden group) when the list names it, marked `hidden: true`; BC sends its
+  value anyway. A FlowField hidden this way is uncalculated (blank or 0). Names that match no
+  column or field come back in `columnsNotFound` instead of being dropped silently; a field the
+  AL declares `Visible = false` is one of them, as BC does not send it.
+
 ## [3.3.0] - 2026-12-10
 
 ### Added

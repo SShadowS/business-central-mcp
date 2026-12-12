@@ -18,7 +18,7 @@ clearFilters: true resets agent-applied filters and restores the page to its def
 
 Sorting: pass sort: { column, direction } to sort the repeater before reading. Applied server-side after any filters. Resets BC viewport to top of sorted result. "asc" = A-Z / 0-9, "desc" = Z-A / 9-0. The column must be a visible repeater column on the section. Non-sortable columns (FlowFields, BLOBs) may be rejected by BC with an error. Applies to list-shape sections only.
 
-Column selection: pass columns: ["No.", "Name"] to limit the cells in each row, or the fields[] entries on a card section.
+Column selection: pass columns: ["No.", "Name"] to limit the cells in each row, or the fields[] entries on a card section. On a card, a field the page builds but does not show (hidden at runtime or in a hidden group) is returned only when columns names it, marked hidden: true; a FlowField hidden this way comes back uncalculated (blank or 0), since BC calculates FlowFields only for visible controls. Names that match nothing come back in columnsNotFound: that includes a field the AL declares Visible = false, which BC does not send at all.
 
 Range slicing: { offset, limit } returns rows[offset..offset+limit] for list sections, with hasMore: true when more rows follow (BC reports no total count). Page on with offset += limit until hasMore is false.
 

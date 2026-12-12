@@ -26,6 +26,7 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ok, err } from '../../src/core/result.js';
 import { ProtocolError, SectionNotFoundError, TabNotFoundError } from '../../src/core/errors.js';
 import type { BCEvent, RepeaterRow } from '../../src/protocol/types.js';
+import { ReadDataOutputSchema } from '../../src/mcp/schemas.js';
 
 // Build a minimal list page context with a repeater section.
 function makeListPageContext(repo: PageContextRepository, pcId: string, formId: string) {
@@ -320,6 +321,57 @@ describe('ReadDataOperation — columns filtering (uncovered)', () => {
       expect(cellKeys).toContain('Name');
       expect(cellKeys).not.toContain('No');
     }
+  });
+});
+
+describe('ReadDataOperation — hidden fields and columnsNotFound', () => {
+  function cardWithHidden(repo: PageContextRepository) {
+    repo.create('pc:h', 'FH');
+    repo.applyToPage('pc:h', [{
+      type: 'FormCreated', formId: 'FH', isReload: false,
+      controlTree: {
+        t: 'lf', ServerId: 'FH', PageType: 2, Caption: 'Card',
+        Children: [
+          { t: 'sc', Caption: 'Name', StringValue: 'Adatum', Editable: true },
+          { t: 'dc', Caption: 'Explained Amount', StringValue: '12.50', Editable: false, Visible: false },
+          { t: 'gc', Caption: 'More', Visible: false, Children: [
+            { t: 'sc', Caption: 'Source Summary', StringValue: 'Bank', Editable: false },
+          ] },
+        ],
+      },
+    } as BCEvent]);
+  }
+  const op = (repo: PageContextRepository) => new ReadDataOperation(makeDataService(), makeFilterService(), makeSortService(), repo);
+
+  it('leaves hidden fields out of a plain read', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const r = await op(repo).execute({ pageContextId: 'pc:h' });
+    expect(r.ok && r.value.section.fields!.map(f => f.name)).toEqual(['Name']);
+    expect(r.ok && r.value).not.toHaveProperty('columnsNotFound');
+  });
+
+  it('returns a named hidden field (own Visible false or in a hidden group) marked hidden, and lists unknown names', async () => {
+    const repo = new PageContextRepository();
+    cardWithHidden(repo);
+    const r = await op(repo).execute({ pageContextId: 'pc:h', columns: ['Name', 'explained amount', 'Source Summary', 'Common Cause'] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.section.fields).toEqual([
+      expect.objectContaining({ name: 'Name', value: 'Adatum' }),
+      expect.objectContaining({ name: 'Explained Amount', value: '12.50', hidden: true }),
+      expect.objectContaining({ name: 'Source Summary', value: 'Bank', hidden: true }),
+    ]);
+    expect(r.value.section.fields![0]).not.toHaveProperty('hidden');
+    expect(r.value.columnsNotFound).toEqual(['Common Cause']);
+    expect(ReadDataOutputSchema.safeParse(r.value).success).toBe(true);
+  });
+
+  it('counts a list column as found even with no rows loaded, and lists unknown ones', async () => {
+    const repo = new PageContextRepository();
+    makeListPageContext(repo, 'pc:l', 'FL');
+    const r = await op(repo).execute({ pageContextId: 'pc:l', columns: ['Name', 'Amount Basis'] });
+    expect(r.ok && r.value.columnsNotFound).toEqual(['Amount Basis']);
   });
 });
 
