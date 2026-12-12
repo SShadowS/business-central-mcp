@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dialogs: a modal page or request page now lists its own actions as `actions` (for example
+  "Generate" on a Copilot prompt dialog), visible and enabled ones only. These are not
+  `responses`: `bc_respond_dialog` presses only the standard buttons, so run one with
+  `bc_execute_action { pageContextId: <the dialog's>, action: <caption> }`. Before, such a dialog
+  offered only ok/cancel/close and "ok" did nothing.
+
 ## [3.3.0] - 2026-12-10
 
 ### Added
