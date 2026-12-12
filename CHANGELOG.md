@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bc_read_data { columns }` returns every card field the list names that the page builds but
+  does not show (hidden at runtime or inside a hidden group), repeated captions included and
+  scoped to `tab`, marked `hidden: true` and `editable: false`; BC sends its value anyway.
+  `uncalculated: true` marks a FlowField BC did not calculate (its own Visible is false), whose
+  blank or 0 says nothing about the records. Names that return nothing from the section (and tab)
+  read come back in `columnsNotFound` instead of being dropped silently; a field the AL declares
+  `Visible = false` usually does, as BC generally does not send it.
 - A bookmark that is not among the rows this server holds for its section (after a filter or
   sort replaced them) is now refused before anything is sent, with `INVALID_BOOKMARK`,
   `details.sent: false`, `retryable: false` and its own next step (the page stays open), by

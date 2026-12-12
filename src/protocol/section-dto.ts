@@ -29,6 +29,19 @@ import type { PageContext } from './page-context.js';
 export interface SectionField {
   /** Field caption as shown in the BC client. Display label only. */
   readonly name: string;
+  /**
+   * True for a field the page builds but does not show (Visible false at runtime, or inside a
+   * hidden group). Listed only when bc_read_data { columns } names it, with editable false:
+   * bc_write_data refuses a hidden field.
+   */
+  readonly hidden?: true;
+  /**
+   * True when BC did not calculate this FlowField, so its value is blank or 0 whatever the
+   * records say: a FlowField whose own Visible is false (decompiled
+   * `NavExecutionQuery.VisibleFlowField`: calculated when Visible or its own LocalVisible).
+   * Absent on a FlowField hidden only by a hidden group: that one is calculated.
+   */
+  readonly uncalculated?: true;
   /** Display string. Undefined for fields that have no string projection (e.g. boolean tristate). */
   readonly value?: string;
   readonly editable: boolean;

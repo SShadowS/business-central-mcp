@@ -34,6 +34,8 @@ export interface NodeProperties {
   readonly controlIdentifier?: string;
   readonly bookmark?: string;
   readonly hasFiltersApplied?: boolean;
+  /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
+  readonly flowField?: true;
   /**
    * True when the control's `ExpressionProperties` set includes `Visible`.
    * BC emits this marker on group containers (gc) that have a computed Visible
