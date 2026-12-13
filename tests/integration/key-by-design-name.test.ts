@@ -99,7 +99,7 @@ describe('keyBy designName live (BC28)', () => {
     }
   }, 60_000);
 
-  it('Sales Order: the three repeated "Address" captions are three design names', async () => {
+  it('Sales Order: the repeated "Address" captions are distinct design names', async () => {
     const orders = await openPage.execute({ pageId: '9305' });
     expect(orders.ok).toBe(true);
     if (!orders.ok) return;
@@ -112,6 +112,13 @@ describe('keyBy designName live (BC28)', () => {
     opened.push(order.value.pageContextId);
     const names = order.value.sections.find(s => s.kind === 'header')!.fields!.map(f => f.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toEqual(expect.arrayContaining(['Sell-to Address', 'Bill-to Address']));
+
+    // Named in columns: the order's Bill-to group is hidden while it bills to its own customer.
+    const addresses = ['Sell-to Address', 'Bill-to Address'];
+    const read = await readData.execute({ pageContextId: order.value.pageContextId, keyBy: 'designName', columns: addresses });
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.value.columnsNotFound).toBeUndefined();
+    expect(read.value.section.fields!.map(f => f.name).sort()).toEqual([...addresses].sort());
   }, 60_000);
 });
