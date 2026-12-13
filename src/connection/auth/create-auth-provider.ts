@@ -5,6 +5,7 @@ import type { IBCAuthProvider } from './auth-provider.js';
 import { NTLMAuthProvider } from './ntlm-provider.js';
 import { OAuthAuthProvider } from './oauth-provider.js';
 import { SaasWebSessionProvider } from './saas-web-session-provider.js';
+import { SaasTokenSessionProvider } from './saas-token-session-provider.js';
 import type { BrowserOpener } from './saas/browser-opener.js';
 import { PlatformBrowserOpener } from './saas/browser-opener.js';
 import type { LoginFn } from './saas/login-window.js';
@@ -64,6 +65,24 @@ export function createAuthProvider(
         logger,
       });
     }
+    case 'SaasToken': {
+      const saas = parseSaasUrl(config.bc.baseUrl);
+      const oauth = config.bc.oauth;
+      if (!saas || !oauth) {
+        throw new Error('Internal error: authMode is SaasToken but the BC Online URL or BC_CLIENT_ID is missing');
+      }
+      return new SaasTokenSessionProvider({
+        saas,
+        clientId: oauth.clientId,
+        scope: oauth.scope,
+        stateDir: config.stateDir,
+        opener: saasOpts?.opener ?? new PlatformBrowserOpener(),
+        loginHint: config.bc.username,
+        loginTimeoutMs: saasOpts?.loginTimeoutMs ?? 5 * 60_000,
+        fetchFn: saasOpts?.fetchFn,
+        logger,
+      });
+    }
     default: {
       const _exhaustive: never = config.bc.authMode;
       throw new Error(`Unknown authMode: ${String(_exhaustive)}`);
@@ -81,7 +100,9 @@ export function composeAuthProviders(
   // instance over the same oauth-tokens.json/oauth-pending.json races
   // Entra's refresh-token rotation and clobbers pending device codes,
   // so UI and API must share the one instance.
-  const apiAuth = config.bc.authMode !== 'OAuth' && config.bc.oauth
+  // SaasToken signs the web client in with the same BC token bc_query uses (and the same
+  // oauth-tokens.json), so it serves both, like OAuth mode.
+  const apiAuth = config.bc.authMode !== 'OAuth' && config.bc.authMode !== 'SaasToken' && config.bc.oauth
     ? new OAuthAuthProvider({
         baseUrl: config.bc.baseUrl,
         aadTenantId: config.bc.oauth.aadTenantId,

@@ -144,6 +144,25 @@ describe('loadConfig OAuth / SaaS', () => {
     expect(loadConfig().bc.password).toBe('');
   });
 
+  it('BC_AUTH=microsoft on a SaaS URL selects SaasToken with the BC_CLIENT_ID app', () => {
+    process.env.BC_BASE_URL = `https://businesscentral.dynamics.com/${TENANT}/DEV`;
+    process.env.BC_AUTH = 'microsoft';
+    process.env.BC_CLIENT_ID = '11111111-1111-1111-1111-111111111111';
+    const c = loadConfig();
+    expect(c.bc.authMode).toBe('SaasToken');
+    expect(c.bc.oauth?.clientId).toBe('11111111-1111-1111-1111-111111111111');
+    expect(c.bc.password).toBe('');
+  });
+
+  it('BC_AUTH=microsoft requires BC_CLIENT_ID and a BC Online URL', () => {
+    process.env.BC_BASE_URL = `https://businesscentral.dynamics.com/${TENANT}/DEV`;
+    process.env.BC_AUTH = 'microsoft';
+    expect(() => loadConfig()).toThrow('BC_CLIENT_ID');
+    process.env.BC_BASE_URL = 'http://cronus28/BC';
+    process.env.BC_CLIENT_ID = '11111111-1111-1111-1111-111111111111';
+    expect(() => loadConfig()).toThrow('BC Online URL');
+  });
+
   it('BC_AUTH=OAuth on an on-prem URL requires BC_AAD_TENANT_ID', () => {
     process.env.BC_BASE_URL = 'http://cronus28/BC';
     process.env.BC_AUTH = 'OAuth';

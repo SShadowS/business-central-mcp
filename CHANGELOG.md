@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `BC_AUTH=microsoft` (BC Online, opt-in, needs `BC_CLIENT_ID`): the UI tools sign in on
+  Microsoft's own sign-in page in the default browser (authorization code + PKCE, loopback
+  redirect) instead of the local password window. The token opens the web-client session through
+  the cluster's `AUTHENTICATETOKEN`, is cached and refreshed silently, and also serves `bc_query`
+  and BC's MCP tools, so one sign-in covers everything.
+
 ## [3.4.0] - 2026-12-13
 
 ### Added

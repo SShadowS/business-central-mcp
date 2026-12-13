@@ -25,6 +25,16 @@ npx business-central-mcp login
 
 The WebSocket is not on the portal host. After sign-in the server discovers the cluster and sends `Origin: https://businesscentral.dynamics.com`. You never put a cluster URL in config.
 
+### Sign in with Microsoft's own page (`BC_AUTH=microsoft`)
+
+Opt-in. Instead of the local password window, the UI tools sign in on Microsoft's normal sign-in page, in your default browser:
+
+1. Set `BC_AUTH=microsoft` and `BC_CLIENT_ID` (an Entra app with delegated Dynamics 365 Business Central `user_impersonation`, see [below](#which-client-id-signs-in-bc_client_id); its "Mobile and desktop applications" platform needs the redirect URI `http://localhost`).
+2. The first UI tool opens Microsoft's page. If your browser is already signed in to that account it is one click; MFA, passkeys and Conditional Access are handled by Microsoft, and no password reaches the MCP server. The first time, Microsoft asks you (or your admin, depending on the tenant's consent settings) to approve the app.
+3. The token is cached in `{STATE_DIR}/oauth-tokens.json` (mode 0600) and renewed silently. The same sign-in covers `bc_query` and BC's MCP tools.
+
+How it connects: the cluster comes from `https://businesscentral.dynamics.com/<tenant>/<environment>/deployment/url`, and the token is sent to the cluster's `/auth` (`AUTHENTICATETOKEN`), the same call the browser portal makes with its own token. Verified on a BC Online 29.2 tenant.
+
 ### Config snippets
 
 Claude Desktop / VS Code:

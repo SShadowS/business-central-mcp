@@ -136,6 +136,18 @@ export class OAuthTokenClient {
     ));
   }
 
+  /** Authorization code + PKCE (public client, loopback redirect). */
+  async exchangeCode(code: string, verifier: string, redirectUri: string): Promise<Result<TokenSet, AuthenticationError>> {
+    return this.tokenRequest({
+      grant_type: 'authorization_code',
+      client_id: this.config.clientId,
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+      scope: this.config.scope,
+    });
+  }
+
   async refresh(refreshToken: string): Promise<Result<TokenSet, AuthenticationError>> {
     return this.tokenRequest({
       grant_type: 'refresh_token',

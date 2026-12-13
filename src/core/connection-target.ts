@@ -43,7 +43,7 @@ function safeServer(baseUrl: string): string {
 
 export function describeConnectionTarget(bc: BCConfig, resolution?: ConnectionResolution): ConnectionTarget {
   // Not from environmentName: loadConfig fills it from BC_ENVIRONMENT for every auth mode.
-  const saas = bc.authMode === 'SaasWeb' || parseSaasUrl(bc.baseUrl) !== undefined;
+  const saas = bc.authMode === 'SaasWeb' || bc.authMode === 'SaasToken' || parseSaasUrl(bc.baseUrl) !== undefined;
   return {
     kind: saas ? 'saas' : 'on-prem',
     server: saas ? 'businesscentral.dynamics.com' : safeServer(bc.baseUrl),

@@ -454,7 +454,7 @@ export const ConnectionInfoOutputSchema = z.strictObject({
     server: z.string(),
     environment: z.string().optional(),
     tenant: z.string(),
-    authMode: z.enum(['NavUserPassword', 'OAuth', 'SaasWeb']),
+    authMode: z.enum(['NavUserPassword', 'OAuth', 'SaasWeb', 'SaasToken']),
     user: z.string().optional(),
     connection: z.strictObject({ name: z.string(), source: z.string() }).optional(),
   }),

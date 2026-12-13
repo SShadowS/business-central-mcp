@@ -166,6 +166,25 @@ export class SaasClusterSession {
     return ok(parsed);
   }
 
+  /**
+   * Find the cluster without portal cookies: `{portal}/{tenant}/{env}/deployment/url` answers
+   * `{"status":"Ready","data":"https://<cluster>/?tenant=<runtimeId>&tid=...","runtimeId":...}`
+   * anonymously (live, BC Online 29.2, 2026-12-13). The portal's `/api/deployment` instead
+   * redirects to sign-in without the portal cookies.
+   */
+  async discoverByUrl(saas: SaasTarget): Promise<Result<DeploymentReady, ConnectionError>> {
+    const page = await this.request(new CookieJar(), `${saas.portalUrl}/deployment/url`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (page.res.status >= 400) {
+      return err(new ConnectionError(`deployment/url HTTP ${page.res.status}`));
+    }
+    const parsed = parseDeploymentJson(page.html);
+    if (!parsed) return err(new ConnectionError('deployment/url did not return Ready'));
+    this.log.info('saas-token: deployment Ready', { runtimeId: parsed.runtimeId, host: new URL(parsed.clusterAddress).host });
+    return ok(parsed);
+  }
+
   async shareAuthCookie(
     jar: CookieJar,
     saas: SaasTarget,

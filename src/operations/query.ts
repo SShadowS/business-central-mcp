@@ -50,7 +50,7 @@ export function createQueryOperation(config: AppConfig, authProvider: IBCAuthPro
     // In OAuth mode a failed token acquisition would otherwise fall back to
     // leftover BC_USERNAME/BC_PASSWORD (leaking on-prem credentials to the
     // cloud API, or masking a broken OAuth config against on-prem).
-    requireBearer: config.bc.authMode === 'SaasWeb' || config.bc.authMode === 'OAuth',
+    requireBearer: config.bc.authMode === 'SaasWeb' || config.bc.authMode === 'SaasToken' || config.bc.authMode === 'OAuth',
   });
 }
 
