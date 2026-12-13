@@ -143,6 +143,11 @@ describe('state order and errors behind the verdict (review of #89)', () => {
     expect(code(await on.svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ok');
   });
 
+  it('without a selection, a push that arrived before the reply moves the flag the action was sent under', async () => {
+    const { svc } = rig([{ pre: [[deleteEnabled(false)]] }], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete'))).toBe('ACTION_DISABLED');
+  });
+
   it('a push that arrived after the select reply does move the flag', async () => {
     const { svc } = rig([{ reply: [deleteEnabled(true)], post: [[deleteEnabled(false)]] }, {}], true);
     expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ACTION_DISABLED');

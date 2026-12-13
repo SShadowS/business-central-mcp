@@ -102,7 +102,11 @@ export interface FieldActionPlan {
 /** Events only the caller's result reports: never dropped behind a refusal, whoever sent them. */
 const REPORTED_EVENTS: ReadonlySet<BCEvent['type']> = new Set(['DialogOpened', 'FormCreated', 'FormClosed', 'MessageToShow', 'FileDownloadReady']);
 
-/** Where the last interaction's direct reply starts: BC writes its InvokeCompleted first. */
+/**
+ * Where the last interaction's direct reply starts: BC writes its InvokeCompleted first. Only an
+ * `InteractionResult.Empty` reply has none (no request of ours is known to get one); a sequence
+ * then falls back to the select's reply.
+ */
 function finalReplyStart(events: BCEvent[]): number {
   return Math.max(0, events.map(e => e.type === 'InvokeCompleted' && !e.pushed).lastIndexOf(true));
 }
@@ -483,7 +487,7 @@ export class ActionService {
     openedPagePrefix = 'action',
     selection?: RowSelection,
     /** The SystemAction's name: set to refuse it as ACTION_DISABLED when it was disabled and BC ran nothing. */
-    uncheckedAction?: string,
+    actionToCheck?: string,
   ): Promise<Result<ActionResult, ProtocolError>> {
     const interaction: InvokeActionInteraction = {
       type: 'InvokeAction',
@@ -518,9 +522,10 @@ export class ActionService {
     if (isErr(result)) return result;
 
     const events = result.value;
-    // With a selection the select half is applied first: its echo moves the flag (page 22 disables
-    // Delete at 2+ rows), and the flag that counts is the one the action was sent under.
-    const replyStart = selection ? finalReplyStart(events) : 0;
+    // What came before the action's own reply is applied first: a select echo (page 22 disables
+    // Delete at 2+ rows) or a push moves the flag, and the one that counts is the one BC had when
+    // it ran the action.
+    const replyStart = finalReplyStart(events);
     this.repo.applyToPage(pageContextId, events.slice(0, replyStart));
     const sentForm = this.repo.get(pageContextId)?.forms.get(form.formId) ?? form;
     // No visible action left counts as disabled: the caller checked there was one before the selection.
@@ -564,8 +569,8 @@ export class ActionService {
     }
 
     // The action read disabled when sent and BC's own reply holds nothing it ran: it did not run.
-    if (uncheckedAction !== undefined && disabledWhenSent && showsNothingRan(events, replyStart)) {
-      return err(new ActionDisabledError(uncheckedAction));
+    if (actionToCheck !== undefined && disabledWhenSent && showsNothingRan(events, replyStart)) {
+      return err(new ActionDisabledError(actionToCheck));
     }
 
     return this.finishInvoke(pageContextId, form, events, systemAction, openedPagePrefix, controlPath);
