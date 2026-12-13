@@ -9,6 +9,7 @@ import { InvalidBookmarkError,
   ActionDisabledError,
   AddInNotFoundError,
   FieldNotFoundError,
+  AmbiguousFieldError,
   InputValidationError,
   type BCError,
 } from '../core/errors.js';
@@ -19,9 +20,9 @@ import type { BCEvent, InvokeActionInteraction, SetCurrentRowInteraction } from 
 import { SystemAction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
-import type { ActionNode, RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
+import type { ActionNode, RepeaterNode, RepeaterColumnNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
+import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, resolveField, resolveColumn, unresolvedName, columnName, fieldName, type KeyBy, type NameMatch } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
 import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
@@ -308,8 +309,9 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
+    keyBy?: KeyBy,
   ): Promise<Result<ActionResult, BCError>> {
-    const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted);
+    const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted, keyBy);
     if (isErr(plan)) return plan;
     return this.runFieldAction(pageContextId, plan.value);
   }
@@ -331,26 +333,35 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
+    keyBy?: KeyBy,
   ): Result<FieldActionPlan, BCError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
     const { form, repeater } = resolved;
-    const want = field.toLowerCase();
     const systemAction = FIELD_ACTION_SYSTEM_ACTIONS[kind];
 
-    const columnIndex = repeater
-      ? repeater.columns.findIndex(c => (c.properties.caption ?? '').toLowerCase() === want || c.controlPath === field)
-      : -1;
-    if (repeater && columnIndex >= 0) {
-      const col = repeater.columns[columnIndex]!;
+    // A column by its controlPath or its name; in keyBy 'designName' the field of that name must
+    // not exist too (caption mode lets the column win, as it always did).
+    const pathHit = repeater?.columns.find(c => c.controlPath === field);
+    const colMatch: NameMatch<RepeaterColumnNode> = pathHit ? { kind: 'one', node: pathHit }
+      : repeater ? resolveColumn(repeater.columns, field, keyBy) : { kind: 'none', captionOf: [] };
+    const fieldMatch = resolveField(form.root, field, keyBy);
+    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(f => fieldName(f, keyBy)).filter(Boolean);
+    const columnsWithAction = () => repeater!.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined).map(c => columnName(c, keyBy)).filter(Boolean);
+    if (keyBy === 'designName') {
+      const hits = [colMatch, fieldMatch].flatMap(m => m.kind === 'one' ? [m.node] : m.kind === 'ambiguous' ? m.nodes : []);
+      if (hits.length > 1) {
+        return err(new AmbiguousFieldError(field, hits.map(n => ({ caption: n.properties.caption ?? '', controlPath: n.controlPath }))));
+      }
+    }
+
+    if (repeater && colMatch.kind === 'one') {
+      const col = colMatch.node;
       const enabled = col.properties.fieldActions?.[kind];
       if (enabled === undefined) {
-        return err(new FieldNotFoundError(`Column '${field}' has no ${kind}.`, {
-          availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined)
-            .map(c => c.properties.caption ?? '').filter(Boolean),
-        }));
+        return err(new FieldNotFoundError(`Column '${field}' has no ${kind}.`, { availableColumns: columnsWithAction() }));
       }
       if (!enabled) return err(new ActionDisabledError(`${kind} on ${field}`, `The ${kind} of column '${field}' is disabled.`));
       if (col.properties.visible === false) {
@@ -367,14 +378,15 @@ export class ActionService {
       });
     }
 
-    const node = findField(form.root, field);
-    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(fieldName).filter(Boolean);
-    if (!node) {
-      return err(new FieldNotFoundError(`Field not found: ${field}`, {
+    if (fieldMatch.kind !== 'one') {
+      // A caption may belong to a column rather than a field: name the design names of both.
+      const captionOf = [fieldMatch, colMatch].flatMap(m => m.kind === 'none' ? m.captionOf : []);
+      return err(unresolvedName(fieldMatch.kind === 'none' ? { kind: 'none', captionOf } : fieldMatch, field, new FieldNotFoundError(`Field not found: ${field}`, {
         availableFields: withAction(),
-        ...(repeater ? { availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined).map(c => c.properties.caption ?? '').filter(Boolean) } : {}),
-      }));
+        ...(repeater ? { availableColumns: columnsWithAction() } : {}),
+      })));
     }
+    const node = fieldMatch.node;
     const enabled = node.properties.fieldActions?.[kind];
     if (enabled === undefined) {
       return err(new FieldNotFoundError(`Field '${field}' has no ${kind}.`, { availableFields: withAction() }));

@@ -2,12 +2,14 @@ import { isOk, ok, err, type Result } from '../core/result.js';
 import { CardPartStubError, type ProtocolError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
-import { fields as treeFields, cues as treeCues } from '../protocol/form-views.js';
+import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
 
 export interface OpenPageInput {
   pageId: string;
   bookmark?: string;
   tenantId?: string;
+  /** Name space of field and column names in the returned sections: the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 export interface OpenPageOutput {
@@ -71,7 +73,7 @@ export class OpenPageOperation {
       pageType: ctx.pageType,
       caption: ctx.caption || ctx.rootFormId,
       isModal: ctx.isModal,
-      sections: buildAllSections(ctx),
+      sections: buildAllSections(ctx, input.keyBy),
       stateVersion: ctx.generation,
     });
   }

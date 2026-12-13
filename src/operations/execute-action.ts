@@ -12,7 +12,8 @@ import { cutLongStrings } from '../protocol/section-dto.js';
 import { decodeAddInCall } from '../protocol/business-chart.js';
 import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { fields as treeFields, groupVisibility as treeGroupVisibility } from '../protocol/form-views.js';
+import { fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
+import type { FieldNode } from '../protocol/form-node.js';
 import { isInvalidBookmarkError } from '../session/rpc-error-classifier.js';
 import { actionReplaySafe } from '../protocol/replay-safety.js';
 
@@ -45,6 +46,8 @@ export interface ExecuteActionInput {
    * error. Obtain the value from `stateVersion` in bc_open_page / bc_read_data.
    */
   expectedStateVersion?: number;
+  /** Name space of `field` and of updatedFields / fieldErrors: the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 export type { OpenedDialog };
@@ -155,9 +158,9 @@ export class ExecuteActionOperation {
         }
         return result;
       }
-      const bizErr = classifyBusinessError(result.value.events, this.repo);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value);
+      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -168,16 +171,16 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.executeOnCue(input.pageContextId, input.section, input.cue);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value);
+      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
     if (input.field !== undefined && input.fieldAction !== undefined) {
       const rowTargeted = input.bookmark !== undefined || input.rowIndex !== undefined;
       // Check first, then move the row: a refused field action sends nothing.
-      const plan = this.actionService.planFieldAction(input.pageContextId, input.section, input.field, input.fieldAction, rowTargeted);
+      const plan = this.actionService.planFieldAction(input.pageContextId, input.section, input.field, input.fieldAction, rowTargeted, input.keyBy);
       if (isErr(plan)) return plan;
       if (rowTargeted) {
         const positioned = await this.positionRow(input);
@@ -185,9 +188,9 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value);
+      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -205,9 +208,9 @@ export class ExecuteActionOperation {
 
     const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section);
     if (!isOk(result)) return result;
-    const bizErr = classifyBusinessError(result.value.events, this.repo);
+    const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
     if (bizErr !== null) return err(bizErr);
-    const out = await this.buildOutput(input.pageContextId, result.value);
+    const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
     const captured = await this.downloadService.capture(result.value.events);
     return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
   }
@@ -267,7 +270,7 @@ export class ExecuteActionOperation {
     return ok(undefined);
   }
 
-  private async buildOutput(pageContextId: string, ar: ActionResult): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
+  private async buildOutput(pageContextId: string, ar: ActionResult, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
     // Only the header fields whose value this action changed (a value PropertyChanged on the
     // root form); listing every visible field cost ~5 KB per action (recorded flow, step 15).
     let updatedFields: Array<{ name: string; value?: string }> | undefined;
@@ -281,10 +284,12 @@ export class ExecuteActionOperation {
             && ('StringValue' in e.changes || 'ObjectValue' in e.changes))
           .map(e => e.controlPath));
         const groupVis = treeGroupVisibility(root);
+        // A name is required: the caption (keyBy 'designName': the design name, else the caption).
+        const nameOf = (f: FieldNode) => (keyBy === 'designName' ? fieldName(f, keyBy) : f.properties.caption);
         const fields = treeFields(root)
-          .filter(f => changed.has(f.controlPath) && f.properties.caption
+          .filter(f => changed.has(f.controlPath) && nameOf(f)
             && isEffectivelyVisible(root, f.controlPath, groupVis))
-          .map(f => ({ name: f.properties.caption!, value: f.properties.stringValue }));
+          .map(f => ({ name: nameOf(f)!, value: f.properties.stringValue }));
         if (fields.length > 0) updatedFields = fields;
       }
     }

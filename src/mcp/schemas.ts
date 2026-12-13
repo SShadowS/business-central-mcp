@@ -10,10 +10,18 @@ const StringOrNumberInput = z.union([z.string(), z.number()]);
 // failures, and characters like `&` could inject extra OpenForm query params.
 const NumericId = StringOrNumber.refine(v => /^\d+$/.test(v), 'must be a numeric id');
 
+/**
+ * Which name space a call's field and column names use (#77), on the six page tools that take or
+ * return them. Omitted = caption, exactly as before (no zod default: the input digest of an
+ * existing call must not change).
+ */
+const keyBySchema = z.enum(['caption', 'designName']).optional().describe('Name space of the field and column names in this call, input and output: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. Exception: fields of a dialog in dialogsOpened are always named by caption; before writing them by design name, read them with bc_read_data { keyBy } on the dialog\'s pageContextId. Use the same keyBy on every call that uses those names. A shared name is refused (AMBIGUOUS_FIELD); a caption never matches a control that has a design name; controls without one (report request pages) keep their caption.');
+
 export const OpenPageSchema = z.object({
   pageId: NumericId.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
   bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data, or from the bookmark= parameter of a Business Central link (URL-decoded; the session must be in the link\'s company).'),
   tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
+  keyBy: keyBySchema,
 });
 
 export const ReadDataSchema = z.object({
@@ -22,42 +30,45 @@ export const ReadDataSchema = z.object({
   tab: z.string().optional().describe('Tab name to filter header fields by (e.g., "General", "Invoice Details", "Shipping and Billing"). Omit to return all header fields.'),
   clearFilters: z.boolean().optional().describe('Clears agent-applied filters and restores the page to its default/native filtered state. Page-defined SourceTableView filters (set in AL code) remain active — this is NOT a guaranteed blank filter set. Use before applying new filters to avoid stacking. Applies to list-shape sections only.'),
   filters: z.array(z.object({
-    column: z.string().describe('Column caption name to filter on (e.g., "City", "No.").'),
+    column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "City", "No.").'),
     value: z.string().describe('Filter value. Supports exact match ("London"), ranges ("10000..20000"), wildcards ("*consulting*"), expressions (">1000").'),
   })).optional().describe('Server-side filters to apply before reading. Multiple filters combine with AND logic.'),
   sort: z.object({
-    column: z.string().describe('Column caption name to sort by (e.g., "Name", "No."). Must match a repeater column on the section.'),
+    column: z.string().describe('Column name to sort by: its caption, or its design name with keyBy (e.g., "Name", "No."). Must match a repeater column on the section.'),
     direction: z.enum(['asc', 'desc']).describe('"asc" for ascending (A-Z, 0-9), "desc" for descending (Z-A, 9-0).'),
   }).optional().describe('Sort the repeater by a column before reading. Applied after filters, resets BC viewport to top of sorted result. Applies to list-shape sections only. Non-sortable columns (FlowFields, BLOBs) may be rejected by BC.'),
-  columns: z.array(z.string()).optional().describe('Column or field captions to include in results. Omit to return all columns. Reduces output size. Also returns every named hidden card field (hidden: true). Names that return nothing from the section (and tab) read come back in columnsNotFound.'),
+  columns: z.array(z.string()).optional().describe('Column or field names (captions, or design names with keyBy) to include in results. Omit to return all columns. Reduces output size. Also returns every named hidden card field (hidden: true). Names that return nothing from the section (and tab) read come back in columnsNotFound.'),
   range: z.object({
     offset: z.number().int().min(0).describe('0-based starting row index.'),
     limit: z.number().int().min(1).describe('Maximum number of rows to return.'),
   }).optional().describe('Slice a subset of repeater rows. Returns rows[offset..offset+limit]; the section then says hasMore: true when rows exist past the range (read on with offset + limit).'),
   includeActions: z.boolean().optional().describe('Also return the section\'s actions. Off by default: bc_open_page already returned them; ask again only when they may have changed (e.g. after a write).'),
   includeAddInEvents: z.boolean().optional().describe('Also list each control add-in\'s events (addIns[].events), found by reading the add-in\'s scripts; startup: true marks the event it raises when it starts (its ready event). A heuristic: an event raised indirectly is missed. For bc_addin_event.'),
+  keyBy: keyBySchema,
 });
 
 export const WriteDataSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID returned by bc_open_page. To fill a dialog or report request page, use the pageContextId of its dialogsOpened entry (any tool that returns one, bc_run_report included).'),
-  fields: z.record(z.string(), z.string()).refine(f => Object.keys(f).length > 0, { message: 'fields must contain at least one field to write' }).describe('Key-value pairs of field names (the name a read lists: the caption, or for a caption-less control its AL control name, e.g. "CompanyName") or controlPaths, and string values to write (e.g., { "Name": "Contoso", "City": "London" }).'),
+  fields: z.record(z.string(), z.string()).refine(f => Object.keys(f).length > 0, { message: 'fields must contain at least one field to write' }).describe('Key-value pairs of field names (the name a read lists: the caption, or for a caption-less control its AL control name, e.g. "CompanyName"; with keyBy designName the AL control name) or controlPaths, and string values to write (e.g., { "Name": "Contoso", "City": "London" }).'),
   section: z.string().optional().describe('Section to write to (e.g., "lines" for document line items). Omit for header fields.'),
   rowIndex: z.number().int().min(0).optional().describe('0-based row position in the repeater to write to. Use for line items. Prefer bookmark for stability.'),
   bookmark: z.string().optional().describe('Stable row identifier from bc_read_data results. Preferred over rowIndex when rows may be reordered.'),
   expectedStateVersion: z.number().optional().describe('Opt-in staleness guard. Pass the stateVersion from a prior bc_read_data or bc_open_page response. If the page state has changed since that read (async events or sibling writes mutated it), the call is rejected immediately with code STALE_CONTEXT before touching BC. Omit to skip the check.'),
+  keyBy: keyBySchema,
 });
 
 export const ExecuteActionSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID returned by bc_open_page.'),
   action: z.string().min(1).optional().describe('Action caption name to execute (case-insensitive). Use exactly one of action, cue, field. Must match a visible, enabled action from bc_open_page response.'),
   cue: z.string().min(1).optional().describe('Cue tile name to drill down on (e.g. "Sales Quotes", "Pending Approvals"). Use with section pointing at the subpage that owns the cuegroup. Use exactly one of action, cue, field.'),
-  field: z.string().min(1).optional().describe('Run a field\'s own action instead of a page action: the field name (caption, case-insensitive, or controlPath) whose fieldAction to run. A card field carries assistEdit / drillDown in its section fields; a list column is listed in the section\'s cellActions and needs bookmark or rowIndex for the row. Use exactly one of action, cue, field.'),
+  field: z.string().min(1).optional().describe('Run a field\'s own action instead of a page action: the field name (caption, or design name with keyBy; case-insensitive; or controlPath) whose fieldAction to run. A card field carries assistEdit / drillDown in its section fields; a list column is listed in the section\'s cellActions and needs bookmark or rowIndex for the row. Use exactly one of action, cue, field.'),
   fieldAction: z.enum(['assistEdit', 'drillDown']).optional().describe('With field: "assistEdit" runs the field\'s AssistEdit (the ... button, AL OnAssistEdit, e.g. pick a number series for "No."); "drillDown" runs its DrillDown (a FlowField\'s entries, or AL OnDrillDown, e.g. the ledger entries behind "Balance (LCY)").'),
   section: z.string().optional().describe('Section context. Required when using cue; optional for action and field. Examples: "lines", "factbox:Activities" (a Role Center part, as bc_open_page lists it), "factbox:Customer Statistics".'),
   rowIndex: z.number().int().min(0).optional().describe('0-based row position for row-scoped actions, or the row of a list cell\'s field action.'),
   bookmark: z.string().optional().describe('Stable row identifier for row-scoped actions, or the row of a list cell\'s field action.'),
   bookmarks: z.array(z.string().min(1)).optional().describe('Stable row identifiers for a MULTI-ROW action (batch delete, apply-entries). The first bookmark is the anchor/current row. Mutually exclusive with bookmark, rowIndex, cue and field. Bookmarks must come from a bc_read_data of the same section and must still be loaded. Only actions that consume a selection (e.g. Delete) act on all rows; Edit/View/DrillDown/New use the anchor only and are rejected with bookmarks[].'),
   expectedStateVersion: z.number().optional().describe('Opt-in staleness guard. Pass the stateVersion from a prior bc_read_data or bc_open_page response. If the page state has changed since that read (async events or sibling writes mutated it), the call is rejected immediately with code STALE_CONTEXT before touching BC. Omit to skip the check.'),
+  keyBy: keyBySchema,
 }).superRefine((d, ctx) => {
   if ([d.action, d.cue, d.field].filter(Boolean).length !== 1) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide exactly one of: action, cue, field' });
@@ -92,6 +103,7 @@ export const NavigateSchema = z.object({
   bookmark: z.string().min(1).describe('Row bookmark from bc_open_page or bc_read_data results identifying which record to navigate to.'),
   action: z.enum(['drill_down', 'select']).optional().describe('"select" moves cursor to row (default). "drill_down" opens the record detail page (returns new pageContextId). For field lookups use the bc_lookup tool.'),
   section: z.string().optional().describe('Section containing the row (e.g., "lines" for document line items). Omit for header/default repeater.'),
+  keyBy: keyBySchema,
 });
 
 export const RespondDialogSchema = z.object({
@@ -133,9 +145,10 @@ export const WizardNavigateSchema = z.object({
 
 export const LookupSchema = z.object({
   pageContextId: z.string().min(1).describe('Page context ID of the open page (card or list) returned by bc_open_page.'),
-  field: z.string().min(1).describe('Caption of the field to enumerate lookup candidates for (e.g., "Salesperson Code", "Gen. Bus. Posting Group"). Must be an editable FK/related-table field that has a lookup (isLookup=true in bc_open_page or bc_read_data response).'),
+  field: z.string().min(1).describe('Name of the field to enumerate lookup candidates for: its caption, or its design name with keyBy (e.g., "Salesperson Code", "Gen. Bus. Posting Group"). Must be an editable FK/related-table field that has a lookup (isLookup=true in bc_open_page or bc_read_data response).'),
   search: z.string().optional().describe('Optional search string to filter candidates (e.g., "AR" to narrow to codes starting with AR). Applied via BC\'s native search on the lookup list. Omit to return all rows up to maxRows.'),
   maxRows: z.number().int().min(1).max(500).optional().describe('Maximum number of candidate rows to return. Defaults to 50. Max 500. BC may return fewer if the table has fewer records.'),
+  keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. The returned row cells are keyed by column caption either way.'),
 });
 
 export const QuerySchema = z.object({
@@ -233,6 +246,7 @@ export function toMcpJsonSchema(schema: z.ZodType): Record<string, unknown> {
       pageId: StringOrNumberInput.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
       bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data.'),
       tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
+      keyBy: keyBySchema,
     });
     return z.toJSONSchema(safe) as Record<string, unknown>;
   }
@@ -260,6 +274,7 @@ export function toMcpJsonSchema(schema: z.ZodType): Record<string, unknown> {
 // leaking wire internals breaks the contract tests instead of shipping.
 const SectionField = z.strictObject({
   name: z.string(),
+  caption: z.string().optional(),
   hidden: z.literal(true).optional(),
   uncalculated: z.literal(true).optional(),
   value: z.string().optional(),

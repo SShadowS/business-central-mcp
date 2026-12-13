@@ -18,7 +18,10 @@ Examples:
 - Write to Card header: { "pageContextId": "abc", "fields": { "Name": "Contoso Ltd", "Address": "123 Main St" } }
 - Write to Sales Order line: { "pageContextId": "abc", "section": "lines", "rowIndex": 0, "fields": { "Quantity": "5", "Unit Price": "100" } }
 - Write with bookmark targeting: { "pageContextId": "abc", "section": "lines", "bookmark": "XXXX", "fields": { "Description": "Consulting Services" } }
-- Write with staleness guard: { "pageContextId": "abc", "fields": { "Name": "Contoso" }, "expectedStateVersion": 3 }`,
+- Write with staleness guard: { "pageContextId": "abc", "fields": { "Name": "Contoso" }, "expectedStateVersion": 3 }
+- Language-independent field names: { "pageContextId": "abc", "keyBy": "designName", "fields": { "Bill-to Address": "Main St 1" } }
+
+keyBy: "designName" names fields and line columns by their AL control name (the name bc_read_data returned with the same keyBy), which does not change with the user's language and tells repeated captions apart. A caption never matches a control that has a design name. A name shared by several controls (AMBIGUOUS_FIELD) or matching none (FIELD_NOT_FOUND) fails the whole call before anything is sent, so correct the name and repeat the full call. Fields of a dialog in dialogsOpened are still named by caption: read them with bc_read_data { keyBy } on the dialog's pageContextId before writing them by design name.`,
     inputSchema: toMcpJsonSchema(WriteDataSchema),
     outputSchema: toMcpJsonSchema(WriteDataOutputSchema),
     zodSchema: WriteDataSchema,

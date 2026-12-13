@@ -40,6 +40,14 @@ describe('advertised output schemas fit real payloads, and nothing else', () => 
     expect(r.success, JSON.stringify(r.error?.issues?.slice(0, 3))).toBe(true);
   });
 
+  it('sections built with keyBy designName (fields with a caption, design-named cells) validate', () => {
+    const card = { t: 'lf', ServerId: 'F', PageType: 0, Children: [{ t: 'sc', Caption: 'Address', DesignName: 'Sell-to Address', Editable: true, StringValue: 'a' }] };
+    const designSections = [...hostedForms(rcRoot), card].map(lf => buildSection(ctxFor(lf), 'header', 'designName')!).filter(Boolean);
+    expect(designSections.some(s => s.fields?.some(f => f.name === 'Sell-to Address' && f.caption === 'Address'))).toBe(true);
+    const r = OpenPageOutputSchema.safeParse({ pageContextId: 'pc:1', pageType: 'RoleCenter', caption: 'RC', isModal: false, sections: designSections, stateVersion: 1 });
+    expect(r.success, JSON.stringify(r.error?.issues?.slice(0, 3))).toBe(true);
+  });
+
   it('a section with an unknown key is rejected', () => {
     const bad = { ...sections[0]!, controlPath: 'server:c[0]' };
     expect(ReadDataOutputSchema.safeParse({ section: bad, stateVersion: 1 }).success).toBe(false);

@@ -5,6 +5,7 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { detectChangedSections, registerDialogs, extractValidationErrors, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
 import { classifyBusinessError, fieldMessages } from '../protocol/error-classifier.js';
 import { writeDataReplaySafe } from '../protocol/replay-safety.js';
+import type { KeyBy } from '../protocol/form-views.js';
 
 export interface WriteDataInput {
   pageContextId: string;
@@ -21,6 +22,8 @@ export interface WriteDataInput {
    * bc_open_page / bc_read_data response.
    */
   expectedStateVersion?: number;
+  /** Name space of the field names in `fields`, results and errors: the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 /** One written field as the caller sees it (no raw BC events or control paths). */
@@ -65,19 +68,20 @@ export class WriteDataOperation {
       sectionId: input.section,
       rowIndex: input.rowIndex,
       bookmark: input.bookmark,
+      keyBy: input.keyBy,
     });
     if (!isOk(result)) return result;
 
     const { results, events } = result.value;
 
     // Classify business errors before building the ok output.
-    const bizErr = classifyBusinessError(events, this.repo);
+    const bizErr = classifyBusinessError(events, this.repo, input.keyBy);
     if (bizErr !== null) return err(bizErr);
 
     const ctx = this.repo.get(input.pageContextId);
     const changedSections = ctx ? detectChangedSections(ctx, events) : [];
     const dialogsOpened = await registerDialogs(this.repo, input.pageContextId, events);
-    const validationWarnings = fieldMessages(extractValidationErrors(events).filter(v => v.Severity !== 'Error'), this.repo);
+    const validationWarnings = fieldMessages(extractValidationErrors(events).filter(v => v.Severity !== 'Error'), this.repo, input.keyBy);
 
     return ok({
       // Each result carried BC's whole event array: internal (replay-safety, echo checks), not output.

@@ -1,17 +1,24 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
+import { ProtocolError, PageContextNotFoundError, SectionNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type { BCEvent, ControlInsertedEvent, FilterInteraction } from '../protocol/types.js';
 import { FilterOperation } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { filterControlPath } from '../protocol/form-views.js';
+import { filterControlPath, pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
 import type { Logger } from '../core/logger.js';
 
 export interface Filter {
   column: string;
   value: string;
+}
+
+/** A filter this session applied: keyed by its column, named in either name space. */
+interface ActiveFilter {
+  controlPath: string;
+  value: string;
+  names: { caption: string; designName: string };
 }
 
 const ownForm = (e: { formId: string; refFormId?: string }) => e.refFormId ?? e.formId;
@@ -94,7 +101,7 @@ export class FilterService {
   /** Page contexts this session added a filter to, so close_page can clear it first (#57). */
   private readonly filtered = new Set<string>();
   /** Filters applied per page context + section, echoed by bc_read_data. */
-  private readonly active = new Map<string, Filter[]>();
+  private readonly active = new Map<string, ActiveFilter[]>();
 
   constructor(
     private readonly session: BCSession,
@@ -102,11 +109,11 @@ export class FilterService {
     private readonly logger: Logger,
   ) {}
 
-  async applyFilter(pageContextId: string, columnName: string, value: string, sectionId?: string): Promise<Result<PageContext, ProtocolError>> {
-    return this.applyFilters(pageContextId, [{ column: columnName, value }], sectionId);
+  async applyFilter(pageContextId: string, column: string, value: string, sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, ProtocolError>> {
+    return this.applyFilters(pageContextId, [{ column, value }], sectionId, keyBy);
   }
 
-  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string): Promise<Result<PageContext, ProtocolError>> {
+  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
@@ -137,15 +144,10 @@ export class FilterService {
       const fpath = filterControlPath(currentResolved.form.root);
       if (!fpath) return err(new ProtocolError('FilterControlPath lost during filter application'));
 
-      // Resolve column on the RepeaterNode by caption
-      const column = currentResolved.repeater.columns.find(c =>
-        (c.properties.caption ?? '').toLowerCase() === filter.column.toLowerCase()
-      );
-      if (!column) {
-        return err(new FieldNotFoundError(`Filter column not found: ${filter.column}`, {
-          availableColumns: currentResolved.repeater.columns.map(c => c.properties.caption ?? '').filter(Boolean),
-        }));
-      }
+      // Resolve column on the RepeaterNode by caption (keyBy 'designName': by design name)
+      const picked = pickColumn(currentResolved.repeater.columns, filter.column, keyBy, 'Filter column not found');
+      if (isErr(picked)) return picked;
+      const column = picked.value;
       const columnBinderPath = column.columnBinder?.path;
       if (!columnBinderPath) {
         return err(new ProtocolError(`Column ${filter.column} has no columnBinderPath for filtering`));
@@ -199,10 +201,15 @@ export class FilterService {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
       }
-      // A column has one filter line: a filter on a filtered column replaces its value.
+      // A column has one filter line: a filter on a filtered column replaces its value, whichever
+      // name space named it (the column's controlPath is the identity).
       const key = activeKey(pageContextId, sectionId);
-      const others = (this.active.get(key) ?? []).filter(f => f.column.toLowerCase() !== filter.column.toLowerCase());
-      this.active.set(key, [...others, { column: filter.column, value: filter.value }]);
+      const others = (this.active.get(key) ?? []).filter(f => f.controlPath !== column.controlPath);
+      this.active.set(key, [...others, {
+        controlPath: column.controlPath,
+        value: filter.value,
+        names: { caption: keyBy === 'designName' ? controlName(column.properties) : filter.column, designName: controlName(column.properties, 'designName') },
+      }]);
     }
 
     const updatedCtx = this.repo.get(pageContextId);
@@ -217,8 +224,9 @@ export class FilterService {
   }
 
   /** The filters this session applied to the section that clearFilters has not removed, in order. */
-  activeFilters(pageContextId: string, sectionId?: string): Filter[] {
-    return [...(this.active.get(activeKey(pageContextId, sectionId)) ?? [])];
+  activeFilters(pageContextId: string, sectionId?: string, keyBy?: KeyBy): Filter[] {
+    return (this.active.get(activeKey(pageContextId, sectionId)) ?? [])
+      .map(f => ({ column: keyBy === 'designName' ? f.names.designName : f.names.caption, value: f.value }));
   }
 
   async clearFilters(pageContextId: string, sectionId?: string): Promise<Result<PageContext, ProtocolError>> {

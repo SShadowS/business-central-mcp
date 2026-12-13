@@ -7,12 +7,12 @@
 import { fieldActionFlags, type FieldNode, type FormNode } from './form-node.js';
 import { ancestorGroupPaths } from './form-tree-walk.js';
 import type { ControlField } from './types.js';
-import { fieldName } from './form-views.js';
+import { fieldName, type KeyBy } from './form-views.js';
 
-export function fieldNodeToControlField(root: FormNode, f: FieldNode): ControlField {
+export function fieldNodeToControlField(root: FormNode, f: FieldNode, keyBy?: KeyBy): ControlField {
   return {
     controlPath: f.controlPath,
-    caption: fieldName(f),
+    caption: fieldName(f, keyBy),
     type: f.type,
     editable: f.properties.editable !== false,
     visible: f.properties.visible ?? true,
