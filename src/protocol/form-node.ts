@@ -187,7 +187,8 @@ export interface RepeaterNode extends NodeBase<'rc'> {
    * The repeater's own actions, outside the tree: wire `HeaderActions` (`ha[N]`) and `Actions`
    * (action lists included). BC finds them for a SystemAction (`FindFormActionToExecute` searches
    * every control section), e.g. Delete on the Notes/Links parts lives only in `HeaderActions`
-   * (live cronus28 page 21). Kept as of the open: no PropertyChanged updates them.
+   * (live cronus28 page 21). A PropertyChanged on an action's `controlPath` updates it (captured:
+   * `server:c[3]/ha[0]` { Enabled: true }).
    */
   readonly rowActions?: readonly RowAction[];
   /** The repeater has a DefaultAction (wire `DefaultAction` / `HasDefaultAction`), which BC runs for Edit. */
@@ -195,6 +196,8 @@ export interface RepeaterNode extends NodeBase<'rc'> {
 }
 
 export interface RowAction {
+  /** `{repeater}/ha[N]` (HeaderActions) or `{repeater}/a[N]` (Actions), `/c[M]` inside an action list. */
+  readonly controlPath: string;
   readonly systemAction: number;
   readonly caption?: string;
   readonly enabled: boolean;

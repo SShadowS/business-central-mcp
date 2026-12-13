@@ -7,7 +7,8 @@ import { childrenOf, isRepeaterNode, type FormNode, type NodeProperties, type Re
  *
  * Recurses into `children` for every container, AND into `columns` for
  * `RepeaterNode` — BC publishes PropertyChanged on column paths
- * (e.g. `…/co[N]`) to update column captions / visibility / etc.
+ * (e.g. `…/co[N]`) to update column captions / visibility / etc., and into its `rowActions`
+ * (`…/ha[N]`) for `Enabled` / `Visible`.
  *
  * Protocol invariant: a PropertyChanged never substitutes a node's type, only
  * its properties. The structural-share rebuild therefore preserves every
@@ -38,6 +39,13 @@ export function applyPropertyChange(
       if (updatedCol !== cols[j]) {
         return replaceColumn(root, j, updatedCol as RepeaterColumnNode);
       }
+    }
+    if (root.rowActions?.some(a => a.controlPath === controlPath)) {
+      return {
+        ...root,
+        rowActions: root.rowActions.map(a => a.controlPath !== controlPath ? a
+          : { ...a, enabled: changes.enabled ?? a.enabled, visible: changes.visible ?? a.visible }),
+      };
     }
   }
 
