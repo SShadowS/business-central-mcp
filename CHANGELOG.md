@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `error` as a SignalR ack, sent `OpenSession` in SignalR framing, and BC closed the socket, so no
   session opened. A JSON-RPC answer now means raw JSON-RPC, like a close (#93). So does an answer
   that is not a JSON object, which used to throw an uncaught error.
+- `bc_execute_action` with several `bookmarks` no longer answers `MULTI_ROW_ACTION_UNAVAILABLE` after
+  BC deleted the rows: an emptied list disables Delete itself, and that flag was read as a refusal
+  (#92).
+- Updates BC sends between two calls are applied to the open pages instead of being lost, so a late
+  disabled flag, value or row is no longer missed. They raise the page's `stateVersion`. What BC
+  sends while a stale dialog is being closed goes to the page too, and no longer into the result of
+  the call that was retried (#91).
 
 ## [3.4.0] - 2026-12-13
 

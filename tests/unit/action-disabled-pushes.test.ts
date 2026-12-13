@@ -31,13 +31,17 @@ const dialogToShow = (): Handler => ({
   handlerType: HANDLER_TYPES.LogicalClientEventRaising,
   parameters: ['DialogToShow', { ServerId: 'D1', OwnerForm: 'F1', Caption: 'Delete?', Children: [] }],
 });
+const removed = (bookmark: string): Handler => ({
+  handlerType: HANDLER_TYPES.LogicalClientChange,
+  parameters: ['F1', [{ t: 'DataRowRemoved', ControlReference: { controlPath: 'server:c[0]', formId: 'F1' }, Bookmark: bookmark }]],
+});
 const deleteEnabled = (enabled: boolean) => change({ Enabled: enabled }, 'server:c[1]');
 
 /**
  * A list page (repeater c[0]) with Delete (c[1]) and Refresh (c[2]) actions, rows A and B.
  * `deleteOnRepeater` moves Delete to the repeater's HeaderActions, like the Notes part.
  */
-function rig(steps: Step[], deleteIsEnabled = false, deleteOnRepeater = false) {
+function rig(steps: Step[], deleteIsEnabled = false, deleteOnRepeater = false, rowMenuDelete = false) {
   const del = { t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: deleteIsEnabled };
   let n = 0;
   const { bcws, server } = createFakeBCSocket((req, s) => {
@@ -57,7 +61,7 @@ function rig(steps: Step[], deleteIsEnabled = false, deleteOnRepeater = false) {
     controlTree: {
       t: 'lf', ServerId: 'F1', PageType: 1,
       Children: [
-        { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], ...(deleteOnRepeater ? { HeaderActions: [del] } : {}) },
+        { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], ...(deleteOnRepeater || rowMenuDelete ? { HeaderActions: [del] } : {}) },
         ...(deleteOnRepeater ? [] : [del]),
         { t: 'ac', SystemAction: 30, Caption: 'Refresh', Enabled: false },
       ],
@@ -90,8 +94,7 @@ describe('ACTION_DISABLED judges the direct reply, not pushed events (#88)', () 
   });
 
   it('a row removed in the reply counts as the action having run', async () => {
-    const removed = { handlerType: HANDLER_TYPES.LogicalClientChange, parameters: ['F1', [{ t: 'DataRowRemoved', ControlReference: { controlPath: 'server:c[0]' }, Bookmark: 'A' }]] };
-    const { svc } = rig([{ reply: [removed] }]);
+    const { svc } = rig([{ reply: [removed('A')] }]);
     expect(code(await svc.executeAction('pc:1', 'Delete'))).toBe('ok');
   });
 
@@ -114,6 +117,39 @@ describe('ACTION_DISABLED with bookmarks[] (#88)', () => {
   it('two bookmarks keep MULTI_ROW_ACTION_UNAVAILABLE', async () => {
     const { svc } = rig([select(), { post: [factboxRefresh()] }]);
     expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('MULTI_ROW_ACTION_UNAVAILABLE');
+  });
+
+  // Live cronus28, Customer list 22: BC disables the page's Delete but not the row menu's.
+  it('two bookmarks: one disabled Delete is enough when nothing happened', async () => {
+    const { svc } = rig([{ reply: [deleteEnabled(false)] }, {}], true, false, true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('MULTI_ROW_ACTION_UNAVAILABLE');
+  });
+
+  // #92: the list is empty after the delete, so BC disables Delete in the same reply.
+  it('two bookmarks whose rows BC removed are a success, though Delete now reads disabled', async () => {
+    const { svc } = rig([select(), { reply: [removed('A'), removed('B'), deleteEnabled(false)] }], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('ok');
+  });
+
+  it('removed rows prove the delete ran even when the flag read disabled before it', async () => {
+    const { svc } = rig([{}, { reply: [removed('A'), removed('B')] }]);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('ok');
+  });
+
+  it('two bookmarks: a page Bookmark in the reply does not prove the delete ran', async () => {
+    const { svc } = rig([{ reply: [deleteEnabled(false)] }, { reply: [change({ Bookmark: 'FB-2' }, 'server:', 'FB')] }], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('MULTI_ROW_ACTION_UNAVAILABLE');
+  });
+
+  it('two bookmarks: an Enabled=false that only comes with the bare action reply still refuses', async () => {
+    const { svc } = rig([{}, { reply: [deleteEnabled(false)] }], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B')))).toBe('MULTI_ROW_ACTION_UNAVAILABLE');
+  });
+
+  it('two bookmarks: a Failed result is reported as the error BC gave', async () => {
+    const { svc } = rig([{ reply: [deleteEnabled(false)] }, { result: { reason: 2, value: null } }], true);
+    const r = await svc.executeAction('pc:1', 'Delete', 'header', sel('A', 'B'));
+    expect(r.ok && classifyBusinessError(r.value.events)?.code).toBe('BUSINESS_ERROR');
   });
 
   it('reads the flag after the select echo: an action the selection disables is ACTION_DISABLED', async () => {

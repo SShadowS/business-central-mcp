@@ -108,14 +108,14 @@ describe('Modal stack reconciliation (integration)', () => {
 
   it('reconcileModalStack closes the dialog server-side (State=0 -> FormClosed)', async () => {
     const reconciled: BCEvent[] = [];
-    session.onReconciledClose = (ev) => reconciled.push(...ev);
+    session.onBackgroundEvents = (ev) => reconciled.push(...ev);
     const dialog = await openRequestPage(session);
 
     const reconcile = await session.reconcileModalStack();
     expect(isOk(reconcile)).toBe(true);
     expect(session.modalStackSnapshot()).toEqual([]);
     expect(session.openFormIds.has(dialog.formId)).toBe(false);
-    expect(reconciled).toEqual([{ type: 'FormClosed', formId: dialog.formId }]);
+    expect(reconciled.filter(e => e.type === 'FormClosed')).toEqual([{ type: 'FormClosed', formId: dialog.formId }]);
 
     // BC really closed it: a non-modal OpenForm no longer violates modality.
     const list = await session.invoke(
@@ -149,7 +149,7 @@ describe('Modal stack reconciliation (integration)', () => {
 
   it('reconcileModalStack closes a request page with errors: the discard confirm its close raises is answered Yes', async () => {
     const reconciled: BCEvent[] = [];
-    session.onReconciledClose = (ev) => reconciled.push(...ev);
+    session.onBackgroundEvents = (ev) => reconciled.push(...ev);
     const requestPage = await requestPageWithError(session);
     // A stale confirm on top (the Refresh's own discard question), as a caller
     // that dropped a dialog would leave it.
@@ -165,9 +165,10 @@ describe('Modal stack reconciliation (integration)', () => {
     const reconcile = await session.reconcileModalStack();
     expect(isOk(reconcile), isOk(reconcile) ? '' : reconcile.error.message).toBe(true);
     expect(session.modalStackSnapshot()).toEqual([]);
-    expect(reconciled[0]).toEqual({ type: 'FormClosed', formId: refreshConfirm!.formId });
-    expect(reconciled).toHaveLength(3);
-    expect(reconciled[2]).toEqual({ type: 'FormClosed', formId: requestPage.formId });
+    const closes = reconciled.filter(e => e.type === 'FormClosed');
+    expect(closes[0]).toEqual({ type: 'FormClosed', formId: refreshConfirm!.formId });
+    expect(closes).toHaveLength(3);
+    expect(closes[2]).toEqual({ type: 'FormClosed', formId: requestPage.formId });
     expect(session.openFormIds.has(requestPage.formId)).toBe(false);
     expect(session.isAlive).toBe(true);
 
