@@ -82,4 +82,30 @@ describe('BCWebSocket wire framing', () => {
     expect(server.connections()).toBe(3); // no second probe
     second.close();
   });
+
+  it('falls back to raw JSON-RPC when the server answers the handshake with a JSON-RPC message (BC Online 29.2)', async () => {
+    const server = await listen((ws) => {
+      ws.on('message', (data) => {
+        const text = data.toString();
+        // Live: the raw server answers the first message with FirstMessageAck and closes on a
+        // SignalR invocation it cannot read.
+        if (text.endsWith(RS)) {
+          if (text.startsWith('{"protocol"')) { ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'FirstMessageAck', params: [null] })); return; }
+          ws.close(1000, 'Client closed');
+          return;
+        }
+        const m = JSON.parse(text);
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { compressedResult: b64(HANDLERS) } }));
+      });
+    });
+
+    const bc = new BCWebSocket(logger);
+    expect(isOk(await bc.connect({ url: server.url, headers: {}, timeoutMs: 5000 }))).toBe(true);
+    expect(bc.wireFraming).toBe('jsonrpc');
+    const r = await bc.sendRpc('OpenSession', [{}], 5000);
+    expect(isOk(r) && r.value).toEqual(HANDLERS);
+    expect(server.connections()).toBe(2); // probe + raw
+    bc.close();
+  });
 });
+

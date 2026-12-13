@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- BC Online 29.2 answers the SignalR handshake probe on `/csh` with a raw JSON-RPC message
+  (`FirstMessageAck`) instead of closing the socket. `BCWebSocket` read any answer without an
+  `error` as a SignalR ack, sent `OpenSession` in SignalR framing, and BC closed the socket, so no
+  session opened. A JSON-RPC answer now means raw JSON-RPC, like a close.
+
 ## [3.4.0] - 2026-12-13
 
 ### Added

@@ -101,8 +101,8 @@ export class BCWebSocket {
 
   /**
    * Open the socket. A server not yet known to speak raw JSON-RPC gets a
-   * SignalR handshake first: an ack means SignalR, a close means raw JSON-RPC,
-   * and the connect is retried raw on a fresh socket.
+   * SignalR handshake first: an ack means SignalR, a close or a JSON-RPC answer means raw
+   * JSON-RPC, and the connect is retried raw on a fresh socket.
    */
   async connect(config: BCWebSocketConfig): Promise<Result<void, ConnectionError>> {
     const key = serverKey(config.url);
@@ -155,7 +155,16 @@ export class BCWebSocket {
           ws.off('message', onHandshake);
           ws.off('close', onClose);
           const [ack, ...rest] = data.toString().split(RS).filter(Boolean);
-          const parsed = JSON.parse(ack ?? '{}') as { error?: string };
+          const parsed = JSON.parse(ack ?? '{}') as { error?: string; jsonrpc?: string };
+          // A raw JSON-RPC server may answer the handshake instead of closing on it: live BC
+          // Online 29.2 sends {"jsonrpc":"2.0","method":"FirstMessageAck","params":[null]}.
+          // Not a SignalR ack (that is `{}`): reconnect raw, as when the server closes.
+          if (parsed.jsonrpc !== undefined) {
+            ws.off('close', onClose);
+            ws.close();
+            settle(ok(false));
+            return;
+          }
           if (parsed.error) {
             ws.close();
             settle(err(new ConnectionError(`SignalR handshake rejected: ${parsed.error}`)));
