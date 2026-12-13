@@ -70,13 +70,13 @@ describe('SessionManager', () => {
   });
 
   it('routes modal-reconcile FormClosed events to the page-context repository (#36)', async () => {
-    const mockSession = createMockSession() as ReturnType<typeof createMockSession> & { onReconciledClose?: (e: unknown[]) => void };
+    const mockSession = createMockSession() as ReturnType<typeof createMockSession> & { onBackgroundEvents?: (e: unknown[]) => void };
     const applyEvents = vi.fn();
     const mgr = new TestSessionManager(createMockSessionFactory(mockSession) as any, { ...repo, applyEvents } as any, logger as any);
 
     await mgr.getSession();
     const closed = [{ type: 'FormClosed', formId: 'M1' }];
-    mockSession.onReconciledClose!(closed);
+    mockSession.onBackgroundEvents!(closed);
     expect(applyEvents).toHaveBeenCalledWith(closed);
   });
 

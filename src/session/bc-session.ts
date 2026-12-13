@@ -68,6 +68,13 @@ const VERDICT_MESSAGES: Record<LivenessVerdict, (ceilingMs: number) => string> =
   'transport-dead': () => 'The connection stopped answering IsExecuting probes. Session killed and will reconnect on next request.',
 };
 
+/** What BC pushed (async `Message` frames) while one call is in flight. */
+interface PushCollector {
+  readonly events: BCEvent[];
+  /** How many of `events` had arrived when the last response frame came. */
+  beforeReply: number;
+}
+
 export class BCSession {
   private queue: Promise<void> = Promise.resolve();
   private readonly _openFormIds = new Set<string>();
@@ -76,12 +83,14 @@ export class BCSession {
   private readonly formsWithErrors = new Set<string>();
   private dead = false;
   /**
-   * Receives the FormClosed of each dialog a modal reconcile aborts. Set by
-   * SessionManager to PageContextRepository.applyEvents: the reconcile runs
-   * inside whatever invoke hit LogicalModalityViolation, and not every caller
-   * applies its invoke result to the repository (run_report, search).
+   * Receives every event that belongs to no call's result (#91): what BC pushes between calls or
+   * during a call that failed, and what a modal reconcile brings (the closed dialogs' FormClosed
+   * among it). Set by SessionManager to PageContextRepository.applyEvents, so page state stays
+   * current without another call's result claiming the events.
    */
-  onReconciledClose?: (closed: BCEvent[]) => void;
+  onBackgroundEvents?: (events: BCEvent[]) => void;
+  /** Takes the pushes of the call in flight; between calls they go to `onBackgroundEvents`. */
+  private collector: PushCollector | undefined;
   private wsClosed = false;
 
   private sessionId = '';
@@ -99,6 +108,7 @@ export class BCSession {
     private readonly profile: string = '',
     private readonly liveness: InvokeLiveness = DEFAULT_LIVENESS,
   ) {
+    this.ws.onMessage((raw) => this.onFrame(raw));
     if (typeof this.ws.setRequestHandler === 'function') {
       // Safe default handler for any server-initiated inbound JSON-RPC request.
       // BC's web-client protocol (/csh) does NOT send the FileActionDialog
@@ -146,6 +156,61 @@ export class BCSession {
   }
 
   /**
+   * One listener for the session's lifetime (#91). BC sends late updates (FactBox refreshes,
+   * Enabled flags, messages) as `Message` notifications at any time, also between calls.
+   */
+  private onFrame(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Record<string, unknown>;
+    if ('id' in msg) {
+      if (this.collector && !('method' in msg)) this.collector.beforeReply = this.collector.events.length;
+      return;
+    }
+    if (msg['method'] !== 'Message' || !Array.isArray(msg['params'])) return;
+    const messageData = (msg['params'] as unknown[])[0] as Record<string, unknown> | undefined;
+    let handlers: unknown;
+    if (messageData?.['compressedData'] && typeof messageData['compressedData'] === 'string') {
+      const decompressed = decompressPayload(messageData['compressedData']);
+      if (isOk(decompressed)) handlers = decompressed.value;
+    } else {
+      // Uncompressed ClientMessage (BC26 sends small ones this way).
+      handlers = messageData?.['data'];
+    }
+    if (!Array.isArray(handlers)) return;
+    const events = this.decoder.decode(handlers).map((e): BCEvent => ({ ...e, pushed: true }));
+    if (this.collector) this.collector.events.push(...events);
+    else this.applyInBackground(events);
+  }
+
+  /**
+   * Run `body` with its own collector. Nested calls (a reconcile inside an invoke) each keep
+   * their own pushes; what `body` leaves uncollected (it failed) is applied in the background.
+   */
+  private async collectPushes<T>(body: (pushes: PushCollector) => Promise<T>): Promise<T> {
+    const outer = this.collector;
+    const mine: PushCollector = { events: [], beforeReply: 0 };
+    this.collector = mine;
+    try {
+      return await body(mine);
+    } finally {
+      this.collector = outer;
+      this.applyInBackground(mine.events);
+    }
+  }
+
+  /** Track and apply pushed events no call reports. Runs in the socket's message handler: never throws. */
+  private applyInBackground(pushed: readonly BCEvent[]): void {
+    if (pushed.length === 0 || this.dead) return;
+    const events = this.updateFormTracking(pushed);
+    this.logger.debug('protocol', 'Applying pushed events outside any call', { types: events.map(e => e.type) });
+    try {
+      this.onBackgroundEvents?.(events);
+    } catch (e) {
+      this.logger.warn(`Pushed events could not be applied: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /**
    * Send an OpenSession RPC and process its response (decode events, wait for
    * the async-message quiescence window, extract session credentials). Shared
    * by `initialize` (first connect) and `changeCompany` (company re-bind).
@@ -153,6 +218,14 @@ export class BCSession {
    * can decide whether to reset stale form state (re-bind) or not (first open).
    */
   private async sendOpenSession(
+    tenantId: string,
+    company?: string,
+  ): Promise<Result<BCEvent[], ProtocolError>> {
+    return this.collectPushes((pushes) => this.sendOpenSessionCollecting(pushes, tenantId, company));
+  }
+
+  private async sendOpenSessionCollecting(
+    pushes: PushCollector,
     tenantId: string,
     company?: string,
   ): Promise<Result<BCEvent[], ProtocolError>> {
@@ -167,6 +240,7 @@ export class BCSession {
 
     // Wait for async messages
     await new Promise(resolve => setTimeout(resolve, QUIESCENCE_MS));
+    events.push(...pushes.events.splice(0));
 
     // Extract session credentials from response (recursively searches for fields)
     this.extractSessionCredentials(responseData);
@@ -421,34 +495,8 @@ export class BCSession {
     }
     const callbackId = uuid();
     const allEvents: BCEvent[] = [];
-    const asyncEvents: BCEvent[] = [];
-    /** How many `asyncEvents` had arrived when the last response frame came. */
-    let pushedBeforeReply = 0;
-    const pushed = (handlers: unknown[]): void => {
-      asyncEvents.push(...this.decoder.decode(handlers).map((e): BCEvent => ({ ...e, pushed: true })));
-    };
 
-    // Register message handler to capture async Message notifications during this invoke
-    const unsubscribe = this.ws.onMessage((raw) => {
-      if (!raw || typeof raw !== 'object') return;
-      const msg = raw as Record<string, unknown>;
-      if ('id' in msg && !('method' in msg)) pushedBeforeReply = asyncEvents.length;
-      // Only process async Message notifications (method: "Message", no id)
-      if (msg['method'] === 'Message' && !('id' in msg) && Array.isArray(msg['params'])) {
-        const messageData = (msg['params'] as unknown[])[0] as Record<string, unknown> | undefined;
-        if (messageData?.['compressedData'] && typeof messageData['compressedData'] === 'string') {
-          const decompResult = decompressPayload(messageData['compressedData'] as string);
-          if (isOk(decompResult) && Array.isArray(decompResult.value)) {
-            pushed(decompResult.value as unknown[]);
-          }
-        } else if (Array.isArray(messageData?.['data'])) {
-          // Uncompressed ClientMessage (BC26 sends small ones this way).
-          pushed(messageData['data'] as unknown[]);
-        }
-      }
-    });
-
-    try {
+    return this.collectPushes(async (pushes) => {
       // Encode the interaction
       const encoded = this.encoder.encode(interaction, this.encodeContext(callbackId));
 
@@ -459,7 +507,7 @@ export class BCSession {
 
       // Send and wait for synchronous response
       const rpcResult = await this.ws.sendRpc(encoded.method, encoded.params, timeoutMs);
-      let beforeReply = pushedBeforeReply;
+      let beforeReply = pushes.beforeReply;
       if (isErr(rpcResult)) {
         const msg = rpcResult.error.message;
         if (isFatalRpcError(msg)) {
@@ -473,10 +521,13 @@ export class BCSession {
           // outer enqueued task cannot resolve until reconcile finishes, and
           // a queued reconcile sub-invoke cannot start until the outer task
           // resolves. Each sub-invoke decodes its own response and updates
-          // _openFormIds / modalStack via updateFormTracking. The closed
-          // dialogs' FormClosed go to `onReconciledClose`, never into this
-          // invoke's result: the CloseForm's other events (an AL Error raised
-          // while closing) are not the outcome of the caller's interaction.
+          // _openFormIds / modalStack via updateFormTracking. Its events go to
+          // `onBackgroundEvents`, never into this invoke's result: an AL Error or
+          // message raised while closing is not the outcome of the caller's
+          // interaction. What was pushed before the violation goes there first, so
+          // an older value is not applied over a newer one.
+          this.applyInBackground(pushes.events.splice(0));
+          pushes.beforeReply = 0;
           this.logger.warn(`LogicalModalityViolation detected, reconciling modal stack (size=${this.modalStack.size})`);
           const reconcile = await this.reconcileModalStack();
           if (isErr(reconcile)) {
@@ -486,7 +537,7 @@ export class BCSession {
           // Re-encode -- sequence numbers / openFormIds may have advanced.
           const retryEncoded = this.encoder.encode(interaction, this.encodeContext(callbackId));
           const retryRpc = await this.ws.sendRpc(retryEncoded.method, retryEncoded.params, timeoutMs);
-          beforeReply = pushedBeforeReply;
+          beforeReply = pushes.beforeReply;
           if (isErr(retryRpc)) {
             const retryMsg = retryRpc.error.message;
             // Only a session-fatal error or the same violation again means reconcile did not
@@ -519,8 +570,9 @@ export class BCSession {
 
       // Merge async events in the order the frames came (a later value must win when they are
       // applied), then derive FormClosed and update form tracking
-      allEvents.unshift(...asyncEvents.slice(0, beforeReply));
-      allEvents.push(...asyncEvents.slice(beforeReply));
+      const pushed = pushes.events.splice(0);
+      allEvents.unshift(...pushed.slice(0, beforeReply));
+      allEvents.push(...pushed.slice(beforeReply));
       allEvents.splice(0, allEvents.length, ...this.updateFormTracking(allEvents));
 
       // Check completion gates for logging
@@ -546,9 +598,7 @@ export class BCSession {
       });
 
       return ok(allEvents);
-    } finally {
-      unsubscribe();
-    }
+    });
   }
 
   /**
@@ -608,10 +658,10 @@ export class BCSession {
    * Walk the modal stack from top to bottom, sending CloseForm to each modal
    * until the stack is empty. BC reports a closed dialog as State=0, which
    * updateFormTracking turns into FormClosed and pops. A close that spawns a
-   * nested dialog pushes it, and the loop closes that next. Each closed
-   * dialog's FormClosed (and only that) goes to `onReconciledClose`, so it
-   * reaches the page-context repository whichever caller's invoke triggered
-   * the reconcile.
+   * nested dialog pushes it, and the loop closes that next. Everything the
+   * closes bring goes to `onBackgroundEvents`, so it reaches the page-context
+   * repository whichever caller's invoke triggered the reconcile, and never
+   * that caller's result.
    *
    * CloseForm, not InvokeAction(Abort=320): `InvokeActionInteraction` only runs
    * an action the dialog actually has, and confirms (Yes/No), messages (OK) and
@@ -681,11 +731,10 @@ export class BCSession {
           return err(new ProtocolError(`reconcileModalStack: CloseForm on formId=${top} failed: ${result.error.message}`));
         }
         this.removeOpenForm(top);
-        this.onReconciledClose?.([{ type: 'FormClosed', formId: top }]);
+        this.onBackgroundEvents?.([{ type: 'FormClosed', formId: top }]);
         continue;
       }
-      const closed = result.value.filter(e => e.type === 'FormClosed');
-      if (closed.length > 0) this.onReconciledClose?.(closed);
+      this.onBackgroundEvents?.(result.value);
       if (this.modalStack.peek() === top) {
         return err(new ProtocolError(`reconcileModalStack: CloseForm on formId=${top} completed but BC did not report the dialog closed (no State=0)`));
       }
@@ -709,8 +758,7 @@ export class BCSession {
         if (isErr(yes)) {
           return err(new ProtocolError(`reconcileModalStack: Yes on discard confirm formId=${spawned} failed: ${yes.error.message}`));
         }
-        const closedByYes = yes.value.filter(e => e.type === 'FormClosed');
-        if (closedByYes.length > 0) this.onReconciledClose?.(closedByYes);
+        this.onBackgroundEvents?.(yes.value);
       }
     }
     if (this.modalStack.size > 0) {

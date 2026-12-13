@@ -173,7 +173,7 @@ export class SessionManager {
       const result = await this.sessionFactory.create();
 
       if (!isErr(result)) {
-        result.value.onReconciledClose = (closed) => this.pageContextRepo.applyEvents(closed);
+        result.value.onBackgroundEvents = (events) => this.pageContextRepo.applyEvents(events);
         return { session: result.value };
       }
 

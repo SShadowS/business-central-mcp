@@ -172,7 +172,7 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
 
 describe('a registered dialog context goes away when its form closes', () => {
   // Live cronus29 2026-11-24: a discard confirm closed by modal reconcile (FormClosed via
-  // onReconciledClose -> applyEvents) stayed listed as an open page context.
+  // onBackgroundEvents -> applyEvents) stayed listed as an open page context.
   it('removes the dialog context, keeps the owner page', async () => {
     const repo = new PageContextRepository();
     makePage(repo, 'pc:card', 'CARD', 0);

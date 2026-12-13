@@ -203,7 +203,7 @@ describe('BCSession.reconcileModalStack', () => {
   it('drops a dialog BC no longer knows (FormNotFoundException) and reports it closed', async () => {
     const s = new ReconcileProbe();
     const reported: BCEvent[] = [];
-    s.onReconciledClose = (ev: BCEvent[]) => reported.push(...ev);
+    s.onBackgroundEvents = (ev: BCEvent[]) => reported.push(...ev);
     s.feed([{ type: 'DialogOpened', formId: 'M1', controlTree: CONFIRM }]);
     (s as any).invokeUnqueued = vi.fn(async () => ({
       ok: false, error: { message: '{"errorType":"Microsoft.Dynamics.Framework.UI.FormNotFoundException"}' },
@@ -297,7 +297,7 @@ describe('BCSession.reconcileModalStack', () => {
     it('answers the first confirm the close raises with Yes, closing both', async () => {
       const s = new ReconcileProbe();
       const reported: BCEvent[] = [];
-      s.onReconciledClose = (ev: BCEvent[]) => reported.push(...ev);
+      s.onBackgroundEvents = (ev: BCEvent[]) => reported.push(...ev);
       s.feed([{ type: 'DialogOpened', formId: 'RP', controlTree: { MappingHint: 'RequestPage' } }, errorsOn('RP', [ERROR])]);
       const calls = script(s, [
         () => [{ type: 'DialogOpened', formId: 'C1', controlTree: CONFIRM }],
@@ -310,7 +310,7 @@ describe('BCSession.reconcileModalStack', () => {
         { type: 'CloseForm', formId: 'RP' },
         { type: 'InvokeAction', formId: 'C1', controlPath: 'server:', systemAction: SystemAction.Yes },
       ]);
-      expect(reported).toEqual([{ type: 'FormClosed', formId: 'C1' }, { type: 'FormClosed', formId: 'RP' }]);
+      expect(reported.filter(e => e.type === 'FormClosed')).toEqual([{ type: 'FormClosed', formId: 'C1' }, { type: 'FormClosed', formId: 'RP' }]);
     });
 
     it('answers Yes once per form: a later confirm on the same close is closed as No', async () => {
@@ -539,14 +539,14 @@ describe('BCSession invoke + reconcile end-to-end (no stubs)', () => {
   }, 10000);
 
   // #36: a reconciled dialog's FormClosed reaches the repository through
-  // onReconciledClose, even when the caller drops its invoke result
+  // onBackgroundEvents, even when the caller drops its invoke result
   // (run_report, search). The CloseForm's other events (an AL Error raised while
   // closing) must NOT land in the caller's result: services would classify
   // them as the retried interaction's BUSINESS_ERROR and release its operationId.
   it('a reconciled dialog leaves its page context', async () => {
     const s = new ReconcileProbe();
     const repo = new PageContextRepository();
-    s.onReconciledClose = (closedEvents: BCEvent[]) => repo.applyEvents(closedEvents);
+    s.onBackgroundEvents = (closedEvents: BCEvent[]) => repo.applyEvents(closedEvents);
     repo.create('pc1', 'F1');
     const opened: BCEvent[] = [
       { type: 'FormCreated', formId: 'F1', controlTree: {} } as BCEvent,
