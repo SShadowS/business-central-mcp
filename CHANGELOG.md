@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional `keyBy: "designName"` on `bc_open_page`, `bc_read_data`, `bc_write_data`,
+  `bc_execute_action`, `bc_lookup` and `bc_navigate` (#77). It names every field and list column
+  in that call, input and output, by its AL control name (wire `DesignName`) instead of its
+  caption: sections, rows, columns, filters, sort, writes, line cells, lookups, field actions,
+  `updatedFields` and `fieldErrors`. Design names do not change with the user's language and tell
+  repeated captions apart (Sales Order 42: "Sell-to Address", "Bill-to Address"). Fields then also
+  carry `caption` when it differs. A name shared by several controls is refused before anything
+  is sent (`AMBIGUOUS_FIELD`, with `candidates`), and in this mode a caption never matches a
+  control that has a design name (it answers `FIELD_NOT_FOUND` naming the design names to use).
+  Controls without a design name (report request page fields) keep their caption. Omitted,
+  `keyBy` is the caption and every output is unchanged. `bc_get_operation` reads an entry back in
+  the name space the recorded call used.
+
 ## [3.4.0] - 2026-12-13
 
 ### Added
