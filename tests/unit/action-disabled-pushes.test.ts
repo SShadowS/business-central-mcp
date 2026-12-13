@@ -8,6 +8,7 @@ import { EventDecoder } from '../../src/protocol/event-decoder.js';
 import { InteractionEncoder } from '../../src/protocol/interaction-encoder.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ActionService } from '../../src/services/action-service.js';
+import { classifyBusinessError } from '../../src/protocol/error-classifier.js';
 import { HANDLER_TYPES } from '../../src/protocol/handler-types.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 import { createFakeBCSocket, invokeCompleted } from '../helpers/fake-bc-socket.js';
@@ -32,8 +33,12 @@ const dialogToShow = (): Handler => ({
 });
 const deleteEnabled = (enabled: boolean) => change({ Enabled: enabled }, 'server:c[1]');
 
-/** A list page (repeater c[0]) with Delete (c[1]) and Refresh (c[2]) actions, rows A and B. */
-function rig(steps: Step[], deleteIsEnabled = false) {
+/**
+ * A list page (repeater c[0]) with Delete (c[1]) and Refresh (c[2]) actions, rows A and B.
+ * `deleteOnRepeater` moves Delete to the repeater's HeaderActions, like the Notes part.
+ */
+function rig(steps: Step[], deleteIsEnabled = false, deleteOnRepeater = false) {
+  const del = { t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: deleteIsEnabled };
   let n = 0;
   const { bcws, server } = createFakeBCSocket((req, s) => {
     const step = steps[n++] ?? {};
@@ -52,8 +57,8 @@ function rig(steps: Step[], deleteIsEnabled = false) {
     controlTree: {
       t: 'lf', ServerId: 'F1', PageType: 1,
       Children: [
-        { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] },
-        { t: 'ac', SystemAction: 20, Caption: 'Delete', Enabled: deleteIsEnabled },
+        { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], ...(deleteOnRepeater ? { HeaderActions: [del] } : {}) },
+        ...(deleteOnRepeater ? [] : [del]),
         { t: 'ac', SystemAction: 30, Caption: 'Refresh', Enabled: false },
       ],
     },
@@ -62,7 +67,7 @@ function rig(steps: Step[], deleteIsEnabled = false) {
     type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
     rows: ['A', 'B'].map((bookmark, i) => ({ DataRowInserted: [i, { bookmark, cells: {} }] })),
   } as unknown as BCEvent]);
-  return { svc: new ActionService(session, repo, logger), server };
+  return { svc: new ActionService(session, repo, logger), server, session };
 }
 
 const sel = (...bookmarks: string[]) => ({ formId: 'F1', controlPath: 'server:c[0]', bookmarks });
@@ -125,5 +130,59 @@ describe('ACTION_DISABLED with bookmarks[] (#88)', () => {
     const { svc } = rig([select(), { reply: [dialogToShow()] }]);
     const r = await svc.executeAction('pc:1', 'Delete', 'header', sel('A'));
     expect(r.ok && r.value.dialog?.formId).toBe('D1');
+  });
+});
+
+describe('state order and errors behind the verdict (review of #89)', () => {
+  const onRow = (enabled: boolean) => change({ Enabled: enabled }, 'server:c[0]/ha[0]');
+
+  it('a push that arrived before the select reply does not overwrite the flag that reply sets', async () => {
+    const off = rig([{ pre: [[deleteEnabled(true)]], reply: [deleteEnabled(false)] }, {}], true);
+    expect(code(await off.svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ACTION_DISABLED');
+    const on = rig([{ pre: [[deleteEnabled(false)]], reply: [deleteEnabled(true)] }, {}]);
+    expect(code(await on.svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ok');
+  });
+
+  it('a push that arrived after the select reply does move the flag', async () => {
+    const { svc } = rig([{ reply: [deleteEnabled(true)], post: [[deleteEnabled(false)]] }, {}], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ACTION_DISABLED');
+  });
+
+  it('a repeater-only action (HeaderActions) follows its Enabled updates', async () => {
+    const { svc } = rig([{ reply: [onRow(false)] }, {}], true, true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ACTION_DISABLED');
+  });
+
+  it('an action the selection hides is ACTION_DISABLED on a bare reply', async () => {
+    const { svc } = rig([{ reply: [change({ Visible: false }, 'server:c[1]')] }, {}], true);
+    expect(code(await svc.executeAction('pc:1', 'Delete', 'header', sel('A')))).toBe('ACTION_DISABLED');
+  });
+
+  it('a Failed result is an error, not a success and not ACTION_DISABLED', async () => {
+    const { svc } = rig([{ result: { reason: 2, value: null } }]);
+    const r = await svc.executeAction('pc:1', 'Delete');
+    expect(r.ok && classifyBusinessError(r.value.events)?.code).toBe('BUSINESS_ERROR');
+  });
+
+  it('a Failed result with a dialog keeps the dialog for the caller', async () => {
+    const { svc } = rig([{ result: { reason: 2, value: null }, reply: [dialogToShow()] }]);
+    const r = await svc.executeAction('pc:1', 'Delete');
+    expect(r.ok && classifyBusinessError(r.value.events)).toBeNull();
+    expect(r.ok && r.value.dialog?.formId).toBe('D1');
+  });
+
+  it('a validation error from the select half or a push is not hidden behind ACTION_DISABLED', async () => {
+    const invalid = change({ ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'Bad value' }] });
+    const selected = await rig([{ reply: [invalid] }, {}]).svc.executeAction('pc:1', 'Delete', 'header', sel('A'));
+    expect(selected.ok && classifyBusinessError(selected.value.events)?.code).toBe('VALIDATION_ERROR');
+    const pushedError = await rig([{ post: [[invalid]] }]).svc.executeAction('pc:1', 'Delete');
+    expect(pushedError.ok && classifyBusinessError(pushedError.value.events)?.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('a FormClosed derived from a pushed close is marked pushed too', async () => {
+    const { svc, session } = rig([{ post: [[change({ State: 0 })]] }]);
+    session.addOpenForm('F1');
+    const r = await svc.executeAction('pc:1', 'Delete');
+    expect(r.ok && r.value.events.filter(e => e.type === 'FormClosed')).toEqual([{ type: 'FormClosed', formId: 'F1', pushed: true }]);
   });
 });

@@ -422,6 +422,8 @@ export class BCSession {
     const callbackId = uuid();
     const allEvents: BCEvent[] = [];
     const asyncEvents: BCEvent[] = [];
+    /** How many `asyncEvents` had arrived when the last response frame came. */
+    let pushedBeforeReply = 0;
     const pushed = (handlers: unknown[]): void => {
       asyncEvents.push(...this.decoder.decode(handlers).map((e): BCEvent => ({ ...e, pushed: true })));
     };
@@ -430,6 +432,7 @@ export class BCSession {
     const unsubscribe = this.ws.onMessage((raw) => {
       if (!raw || typeof raw !== 'object') return;
       const msg = raw as Record<string, unknown>;
+      if ('id' in msg && !('method' in msg)) pushedBeforeReply = asyncEvents.length;
       // Only process async Message notifications (method: "Message", no id)
       if (msg['method'] === 'Message' && !('id' in msg) && Array.isArray(msg['params'])) {
         const messageData = (msg['params'] as unknown[])[0] as Record<string, unknown> | undefined;
@@ -456,6 +459,7 @@ export class BCSession {
 
       // Send and wait for synchronous response
       const rpcResult = await this.ws.sendRpc(encoded.method, encoded.params, timeoutMs);
+      let beforeReply = pushedBeforeReply;
       if (isErr(rpcResult)) {
         const msg = rpcResult.error.message;
         if (isFatalRpcError(msg)) {
@@ -482,6 +486,7 @@ export class BCSession {
           // Re-encode -- sequence numbers / openFormIds may have advanced.
           const retryEncoded = this.encoder.encode(interaction, this.encodeContext(callbackId));
           const retryRpc = await this.ws.sendRpc(retryEncoded.method, retryEncoded.params, timeoutMs);
+          beforeReply = pushedBeforeReply;
           if (isErr(retryRpc)) {
             const retryMsg = retryRpc.error.message;
             // Only a session-fatal error or the same violation again means reconcile did not
@@ -512,8 +517,10 @@ export class BCSession {
       // Quiescence window — wait for trailing async Messages
       await new Promise<void>(resolve => setTimeout(resolve, QUIESCENCE_MS));
 
-      // Collect async events, then derive FormClosed and update form tracking
-      allEvents.push(...asyncEvents);
+      // Merge async events in the order the frames came (a later value must win when they are
+      // applied), then derive FormClosed and update form tracking
+      allEvents.unshift(...asyncEvents.slice(0, beforeReply));
+      allEvents.push(...asyncEvents.slice(beforeReply));
       allEvents.splice(0, allEvents.length, ...this.updateFormTracking(allEvents));
 
       // Check completion gates for logging
@@ -572,7 +579,7 @@ export class BCSession {
       }
       if (isFormClosedChange(event) && this._openFormIds.has(event.formId)) {
         this.removeOpenForm(event.formId);
-        out.push({ type: 'FormClosed', formId: event.formId });
+        out.push({ type: 'FormClosed', formId: event.formId, ...(event.pushed ? { pushed: true } : {}) });
       }
     }
     return out;

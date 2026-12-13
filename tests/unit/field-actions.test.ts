@@ -220,7 +220,7 @@ describe('ActionService.executeFieldAction', () => {
     const { repo } = setup();
     const session: any = { invoke: vi.fn(async () => ok([
       { type: 'FormCreated', formId: 'LE', controlTree: { t: 'lf', ServerId: 'LE', PageType: 1, Caption: 'Customer Ledger Entries', Children: [] } },
-      { type: 'InvokeCompleted' },
+      { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] },
     ] as BCEvent[])) };
     const svc = new ActionService(session, repo, logger);
     const op = new ExecuteActionOperation(svc, repo, {} as any, { capture: async () => ({ downloads: [], externalUris: [] }) } as any, 100);

@@ -77,9 +77,11 @@ describe('ACTION_DISABLED is not hidden by pushed FactBox updates (#88, Cronus28
     const drill = await executeAction.execute({ pageContextId: pcId, section: 'lines', bookmark: row.bookmark, field: 'Reserved Quantity', fieldAction: 'drillDown' });
     expect(drill.ok).toBe(true);
     if (!drill.ok) return;
+    expect(drill.value.openedPages.length).toBeGreaterThan(0);
     for (const p of drill.value.openedPages) {
       opened.push(p.pageContextId);
-      await pageService.closePage(p.pageContextId, { discardChanges: true });
+      const closed = await pageService.closePage(p.pageContextId, { discardChanges: true });
+      expect(closed.ok).toBe(true);
     }
 
     const invoke = vi.spyOn(session, 'invoke');

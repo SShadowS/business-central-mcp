@@ -23,6 +23,7 @@ import type { ActionNode, RepeaterNode, FieldActionKind } from '../protocol/form
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
+import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
 
@@ -114,11 +115,13 @@ function finalReplyStart(events: BCEvent[]): number {
  * `Enabled`. A `Result` means BC ran or attempted the action; no `Result` proves nothing (New,
  * Edit and the Notes part's Delete return none), so a Bookmark or rows in the reply count as "ran"
  * (live: a Notes Delete with its flag off ran and showed only those).
+ * A validation error, wherever it came from, is the better answer: the caller reports it.
  */
 function showsNothingRan(events: BCEvent[], replyStart: number): boolean {
+  if (extractValidationErrors(events).some(v => v.Severity === 'Error')) return false;
   return events.every((e, i) => {
     if (REPORTED_EVENTS.has(e.type)) return false;
-    if (e.pushed || i < replyStart) return true;
+    if (e.pushed || i < replyStart || e.type === 'SessionInfo') return true;
     if (e.type === 'InvokeCompleted') return e.completedInteractions.every(c => c.result == null);
     return e.type === 'PropertyChanged' && Object.keys(e.changes).every(k => k === 'PendingUpdates' || k === 'Enabled');
   });
@@ -520,8 +523,8 @@ export class ActionService {
     const replyStart = selection ? finalReplyStart(events) : 0;
     this.repo.applyToPage(pageContextId, events.slice(0, replyStart));
     const sentForm = this.repo.get(pageContextId)?.forms.get(form.formId) ?? form;
-    const offered = uncheckedAction === undefined ? [] : offeredSystemAction(sentForm, systemAction);
-    const disabledWhenSent = offered.length > 0 && offered.every(enabled => !enabled);
+    // No visible action left counts as disabled: the caller checked there was one before the selection.
+    const disabledWhenSent = offeredSystemAction(sentForm, systemAction).every(enabled => !enabled);
     this.repo.applyToPage(pageContextId, events.slice(replyStart));
 
     // Multi-row selection gate. BC computes action enablement server-side

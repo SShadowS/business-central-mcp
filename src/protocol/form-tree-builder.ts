@@ -172,26 +172,27 @@ function buildAction(obj: Record<string, unknown>, controlPath: string, insideRe
 }
 
 /** Actions in a repeater's `HeaderActions` / `Actions`, flattened through action lists (`alc`). */
-function readRowActions(obj: Record<string, unknown>): RowAction[] {
+function readRowActions(obj: Record<string, unknown>, repeaterPath: string): RowAction[] {
   const out: RowAction[] = [];
-  const visit = (raw: unknown): void => {
+  const visit = (raw: unknown, collection: string): void => {
     if (!Array.isArray(raw)) return;
-    for (const item of raw) {
+    for (const [i, item] of raw.entries()) {
       if (!item || typeof item !== 'object') continue;
       const a = item as Record<string, unknown>;
       if (a.t === 'ac' && typeof a.SystemAction === 'number' && a.SystemAction !== 0) {
         out.push({
+          controlPath: `${collection}[${i}]`,
           systemAction: a.SystemAction,
           ...(typeof a.Caption === 'string' ? { caption: a.Caption } : {}),
           enabled: a.Enabled !== false,
           visible: a.Visible !== false,
         });
       }
-      visit(a.Children);
+      visit(a.Children, `${collection}[${i}]/c`);
     }
   };
-  visit(obj.HeaderActions);
-  visit(obj.Actions);
+  visit(obj.HeaderActions, `${repeaterPath}/ha`);
+  visit(obj.Actions, `${repeaterPath}/a`);
   return out;
 }
 
@@ -261,7 +262,7 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
     }
   }
 
-  const rowActions = readRowActions(obj);
+  const rowActions = readRowActions(obj, controlPath);
   // The current row: `Data.CurrentBookmark` when BC sent the repeater's data with it
   // (LogicalControlSerializer, written once the binding manager is filled); later moves
   // arrive as a `Data.CurrentBookmark` PropertyChanged on the repeater.

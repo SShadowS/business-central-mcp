@@ -258,7 +258,7 @@ describe('RespondDialogOperation — "abort" BC ignored (#38)', () => {
   ).execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg-x', response: 'abort' });
 
   it('fails definitely when BC answers Abort without closing the dialog (no Abort action)', async () => {
-    const result = await run([{ type: 'InvokeCompleted' } as BCEvent]);
+    const result = await run([{ type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.code).toBe('INPUT_VALIDATION_ERROR'); // not ambiguous: the replay gate releases the id
