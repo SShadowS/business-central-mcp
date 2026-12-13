@@ -422,6 +422,9 @@ export class BCSession {
     const callbackId = uuid();
     const allEvents: BCEvent[] = [];
     const asyncEvents: BCEvent[] = [];
+    const pushed = (handlers: unknown[]): void => {
+      asyncEvents.push(...this.decoder.decode(handlers).map((e): BCEvent => ({ ...e, pushed: true })));
+    };
 
     // Register message handler to capture async Message notifications during this invoke
     const unsubscribe = this.ws.onMessage((raw) => {
@@ -433,12 +436,11 @@ export class BCSession {
         if (messageData?.['compressedData'] && typeof messageData['compressedData'] === 'string') {
           const decompResult = decompressPayload(messageData['compressedData'] as string);
           if (isOk(decompResult) && Array.isArray(decompResult.value)) {
-            const events = this.decoder.decode(decompResult.value as unknown[]);
-            asyncEvents.push(...events);
+            pushed(decompResult.value as unknown[]);
           }
         } else if (Array.isArray(messageData?.['data'])) {
           // Uncompressed ClientMessage (BC26 sends small ones this way).
-          asyncEvents.push(...this.decoder.decode(messageData['data'] as unknown[]));
+          pushed(messageData['data'] as unknown[]);
         }
       }
     });

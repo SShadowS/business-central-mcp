@@ -1,6 +1,12 @@
 // -- BCEvent types --
 
-export type BCEvent =
+/**
+ * `pushed`: set by BCSession on events from an async `Message` notification, not the direct reply.
+ * BC puts what an interaction changed in its reply; pushes are background work (a FactBox refresh).
+ */
+export type BCEvent = BCEventBody & { readonly pushed?: true };
+
+export type BCEventBody =
   | FormCreatedEvent
   | FormClosedEvent
   | DialogOpenedEvent
