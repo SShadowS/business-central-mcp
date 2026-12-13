@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `bc_execute_action` no longer reports success for New, Delete, Edit, View or Refresh that BC
+  ignored because the action was disabled. FactBox updates BC pushed around its answer (for
+  example right after closing a page) used to read as proof the action ran, and one row in
+  `bookmarks` skipped the check altogether; both now answer `ACTION_DISABLED` (#88).
+
 ## [3.4.0] - 2026-12-13
 
 ### Added
