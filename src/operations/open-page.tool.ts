@@ -14,7 +14,7 @@ Typical workflow: bc_open_page -> bc_read_data (refresh / filter / paginate a se
 
 Optional bookmark parameter opens a Card page to a specific record. Bookmarks come from list rows in any prior section, or from a Business Central link: its page= is pageId and its bookmark= (URL-decoded) is bookmark, with the session in the link's company (bc_switch_company first if it differs).
 
-Optional keyBy: "designName" names every field and column in the returned sections by its AL control name instead of its caption (captions are translated and repeat; e.g. "Sell-to Address" and "Bill-to Address" instead of two "Address"). Fields then also carry caption when it differs. Pass the same keyBy to the page tools that take or return those names.
+Optional keyBy: "designName" names every field and column in the returned sections by its AL control name instead of its caption (captions are translated and repeat; e.g. "Sell-to Address" and "Bill-to Address" instead of two "Address"). Fields then also carry caption when it differs, and FactBox and subpage sectionIds use the AL name of the part's page ("factbox:Customer Statistics FactBox"), which does not change with the user's language either. Pass the same keyBy to the page tools that take or return those names.
 
 Examples:
 - { "pageId": 22 } opens Customer List. Sections: [{ "sectionId": "header", "kind": "header", "rows": [...], "actions": [...] }] (no fields[] on a list-shape header).

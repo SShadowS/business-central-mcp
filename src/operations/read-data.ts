@@ -4,8 +4,9 @@ import type { DataService } from '../services/data-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
+import type { PageContext } from '../protocol/page-context.js';
 import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
 import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
 import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
@@ -57,13 +58,19 @@ export class ReadDataOperation {
   ) {}
 
   async execute(input: ReadDataInput): Promise<Result<ReadDataOutput, ProtocolError>> {
-    const sectionId = input.section ?? 'header';
-
     // Fast-fail for unknown pageContextId before any service calls.
     const initial = this.repo.get(input.pageContextId);
     if (!initial) {
       return err(new PageContextNotFoundError(input.pageContextId));
     }
+    const section = resolveSectionId(initial, input.section, input.keyBy);
+    if (isErr(section)) return section;
+    return this.read({ ...input, section: section.value }, initial);
+  }
+
+  /** `input.section` is the internal section id here. */
+  private async read(input: ReadDataInput, initial: PageContext): Promise<Result<ReadDataOutput, ProtocolError>> {
+    const sectionId = input.section ?? 'header';
 
     // Design names are refused, not guessed, and the refusal says nothing was sent: resolve
     // every filter and sort column before the first clear/filter/sort goes out. Caption mode

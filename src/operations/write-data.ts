@@ -1,10 +1,11 @@
-import { isOk, ok, err, type Result } from '../core/result.js';
+import { isOk, isErr, ok, err, type Result } from '../core/result.js';
 import { StaleContextError, type BCError } from '../core/errors.js';
 import type { DataService, FieldWriteResult } from '../services/data-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { detectChangedSections, registerDialogs, extractValidationErrors, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
 import { classifyBusinessError, fieldMessages } from '../protocol/error-classifier.js';
 import { writeDataReplaySafe } from '../protocol/replay-safety.js';
+import { resolveSectionId } from '../protocol/section-resolver.js';
 import type { KeyBy } from '../protocol/form-views.js';
 
 export interface WriteDataInput {
@@ -64,8 +65,11 @@ export class WriteDataOperation {
       }
     }
 
+    const section = resolveSectionId(this.repo.get(input.pageContextId), input.section, input.keyBy);
+    if (isErr(section)) return section;
+
     const result = await this.dataService.writeFields(input.pageContextId, input.fields, {
-      sectionId: input.section,
+      sectionId: section.value,
       rowIndex: input.rowIndex,
       bookmark: input.bookmark,
       keyBy: input.keyBy,
@@ -79,7 +83,7 @@ export class WriteDataOperation {
     if (bizErr !== null) return err(bizErr);
 
     const ctx = this.repo.get(input.pageContextId);
-    const changedSections = ctx ? detectChangedSections(ctx, events) : [];
+    const changedSections = ctx ? detectChangedSections(ctx, events, input.keyBy) : [];
     const dialogsOpened = await registerDialogs(this.repo, input.pageContextId, events);
     const validationWarnings = fieldMessages(extractValidationErrors(events).filter(v => v.Severity !== 'Error'), this.repo, input.keyBy);
 

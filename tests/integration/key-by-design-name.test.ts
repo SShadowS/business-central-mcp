@@ -2,7 +2,7 @@
 //
 // #77: keyBy 'designName' against live BC28 (Cronus28). Read-only: opens, reads, filters, sorts
 // and one lookup; nothing is written. Language independence itself needs a second user
-// language and is not covered here; what is checked is that design names are on the wire,
+// language and is not covered here (checked by hand in Danish, 2026-12-13); what is checked is that design names are on the wire,
 // resolve back to the same controls, and that the default output is untouched.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -97,6 +97,25 @@ describe('keyBy designName live (BC28)', () => {
       const r = await readData.execute({ pageContextId: card.value.pageContextId, keyBy: 'designName', columns: [named.caption!] });
       expect(r.ok && r.value.columnsNotFound).toEqual([named.caption]);
     }
+  }, 60_000);
+
+  it('Customer Card: FactBox sections are named by their page and read by that name (#94)', async () => {
+    const card = await openPage.execute({ pageId: '21', keyBy: 'designName' });
+    expect(card.ok).toBe(true);
+    if (!card.ok) return;
+    const pageContextId = card.value.pageContextId;
+    opened.push(pageContextId);
+    const ids = card.value.sections.map(s => s.sectionId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain('factbox:Customer Statistics FactBox');
+    expect(ids).toContain('factbox:system:notes');
+    for (const section of ids) {
+      const r = await readData.execute({ pageContextId, section, keyBy: 'designName' });
+      expect(r.ok && r.value.section.sectionId, section).toBe(section);
+    }
+    const byCaption = await readData.execute({ pageContextId, section: 'factbox:Customer Statistics', keyBy: 'designName' });
+    expect(!byCaption.ok && byCaption.error.code).toBe('SECTION_NOT_FOUND');
+    expect((await readData.execute({ pageContextId, section: 'factbox:Customer Statistics' })).ok).toBe(true);
   }, 60_000);
 
   it('Sales Order: the repeated "Address" captions are distinct design names', async () => {

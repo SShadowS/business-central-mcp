@@ -19,7 +19,7 @@ Examples:
 - Drill down to Card: { "pageContextId": "abc", "bookmark": "XXXX", "action": "drill_down" }
 - Drill down from a document line: { "pageContextId": "abc", "bookmark": "XXXX", "action": "drill_down", "section": "lines" }
 
-keyBy: "designName" (drill_down only) names the opened page's fields and columns by their AL control name instead of their caption.`,
+keyBy: "designName" names the opened page's fields and columns (drill_down) by their AL control name instead of their caption; section then takes the sectionId bc_open_page returned with the same keyBy.`,
     inputSchema: toMcpJsonSchema(NavigateSchema),
     outputSchema: toMcpJsonSchema(NavigateOutputSchema),
     zodSchema: NavigateSchema,

@@ -40,7 +40,7 @@ export class NavigateOperation {
     }
 
     if (input.action === 'drill_down') {
-      const result = await this.navigationService.drillDown(input.pageContextId, input.bookmark, input.section);
+      const result = await this.navigationService.drillDown(input.pageContextId, input.bookmark, input.section, input.keyBy);
       return mapResult(result, (r) => ({
         openedPages: [{
           pageContextId: r.targetPageContext.pageContextId,
@@ -57,7 +57,7 @@ export class NavigateOperation {
 
     // Select only moves the cursor: say which row is current, not the whole section again
     // (re-read with bc_read_data when the row's data is needed).
-    const result = await this.navigationService.selectRow(input.pageContextId, input.bookmark, input.section);
+    const result = await this.navigationService.selectRow(input.pageContextId, input.bookmark, input.section, input.keyBy);
     if (isErr(result)) return result;
     return mapResult(result, () => ({
       selectedBookmark: input.bookmark,

@@ -33,7 +33,7 @@ Examples:
 - Read sales order lines: { "pageContextId": "abc", "section": "lines" }
 - Refresh a FactBox: { "pageContextId": "abc", "section": "factbox:Customer Statistics" }
 
-Language-independent names: captions are translated and repeat (Sales Order 42 has three "Address" fields), so pass keyBy: "designName" to name every field and column by its AL control name instead (e.g. "Sell-to Address", "Bill-to Address"), in filters, sort, columns, the returned names and rows. Fields then also carry caption when it differs. Use the same keyBy on bc_write_data and the other page tools. A name shared by several controls is refused (AMBIGUOUS_FIELD), and a caption never matches a control that has a design name.`,
+Language-independent names: captions are translated and repeat (Sales Order 42 has three "Address" fields), so pass keyBy: "designName" to name every field and column by its AL control name instead (e.g. "Sell-to Address", "Bill-to Address"), in filters, sort, columns, the returned names and rows. Fields then also carry caption when it differs, and section takes the sectionId bc_open_page returned with the same keyBy (a caption id is refused). Use the same keyBy on bc_write_data and the other page tools. A name shared by several controls is refused (AMBIGUOUS_FIELD), and a caption never matches a control that has a design name.`,
     inputSchema: toMcpJsonSchema(ReadDataSchema),
     outputSchema: toMcpJsonSchema(ReadDataOutputSchema),
     zodSchema: ReadDataSchema,

@@ -18,7 +18,7 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type { BCEvent, InvokeActionInteraction, SetCurrentRowInteraction } from '../protocol/types.js';
 import { SystemAction } from '../protocol/types.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, sectionIdFor } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
 import type { ActionNode, RepeaterNode, RepeaterColumnNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
@@ -184,6 +184,7 @@ export class ActionService {
     actionName: string,
     sectionId?: string,
     selection?: RowSelection,
+    keyBy?: KeyBy,
   ): Promise<Result<ActionResult, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
@@ -214,7 +215,7 @@ export class ActionService {
       if (offered.length === 0) {
         // No cross-section hint here: the same SystemAction in another section acts on another
         // record (the card's Delete is not the Notes part's Delete), so pointing there misleads.
-        return err(this.actionNotFound(ctx, form, undefined, actionName, () => false, false));
+        return err(this.actionNotFound(ctx, form, undefined, actionName, () => false, undefined, false));
       }
       // Enabled follows the current row and selection, so a disabled flag alone does not refuse
       // the call: it is sent, and only a response that shows BC did nothing turns into
@@ -230,7 +231,7 @@ export class ActionService {
     const matchVis = treeGroupVisibility(form.root);
     const actionNode = captionMatches.find(a => isEffectivelyVisible(form.root, a.controlPath, matchVis)) ?? captionMatches[0];
     if (!actionNode) {
-      return err(this.actionNotFound(ctx, form, sectionId, actionName, a => actionKey(a.properties.caption ?? '') === lower));
+      return err(this.actionNotFound(ctx, form, sectionId, actionName, a => actionKey(a.properties.caption ?? '') === lower, keyBy));
     }
     if (actionNode.properties.enabled === false) {
       // BC computes Enabled server-side (ActionControl.Enabled = Action.CanInvoke); invoking a
@@ -248,15 +249,18 @@ export class ActionService {
     sectionId: string | undefined,
     actionName: string,
     matches: (a: ActionNode) => boolean,
+    keyBy?: KeyBy,
     crossSection = true,
   ): ActionNotFoundError {
     for (const [otherId, otherSection] of crossSection ? ctx.sections : []) {
       if (otherId === (sectionId ?? 'header')) continue;
       const otherForm = ctx.forms.get(otherSection.formId);
       if (otherForm && treeActions(otherForm.root).some(matches)) {
+        const here = sectionIdFor(ctx, sectionId ?? 'header', keyBy);
+        const there = sectionIdFor(ctx, otherId, keyBy);
         return new ActionNotFoundError(
-          `Action '${actionName}' not found in section '${sectionId ?? 'header'}'. It exists in section '${otherId}'. Use section: '${otherId}' to target it.`,
-          { foundInSection: otherId },
+          `Action '${actionName}' not found in section '${here}'. It exists in section '${there}'. Use section: '${there}' to target it.`,
+          { foundInSection: there },
         );
       }
     }

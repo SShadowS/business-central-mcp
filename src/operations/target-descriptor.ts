@@ -1,9 +1,10 @@
+import { isOk } from '../core/result.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { FilterNode, FormNode, LogicalFormNode } from '../protocol/form-node.js';
 import { walkTree } from '../protocol/form-tree-walk.js';
 import { primaryKeyFields, keyByOf } from '../protocol/form-views.js';
 import { buildSection } from '../protocol/section-dto.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
 import { decodeBookmark } from '../protocol/record-bookmark.js';
 
 /**
@@ -98,7 +99,10 @@ export function createTargetDescriber(repo: Pick<PageContextRepository, 'get'>, 
     out.page = { pageContextId: pcId, ...(pageId ? { pageId } : {}), ...(bookmark ? { bookmark } : {}), caption: ctx.caption, pageType: String(ctx.pageType), isModal: ctx.isModal };
 
     // Names are stored in the name space the call used (args.keyBy), so bc_get_operation reads them back the same way.
-    const section = buildSection(ctx, typeof raw['section'] === 'string' ? raw['section'] : 'header', keyByOf(raw['keyBy']));
+    const keyBy = keyByOf(raw['keyBy']);
+    const named = resolveSectionId(ctx, typeof raw['section'] === 'string' ? raw['section'] : 'header', keyBy);
+    const sectionId = isOk(named) ? named.value! : '';
+    const section = buildSection(ctx, sectionId, keyBy);
     if (section) {
       out.section = { sectionId: section.sectionId, kind: section.kind, caption: section.caption };
       const rows = section.rows ?? [];
@@ -106,7 +110,7 @@ export function createTargetDescriber(repo: Pick<PageContextRepository, 'get'>, 
         : typeof raw['bookmark'] === 'string' ? [raw['bookmark']] : undefined;
       // No explicit row: a row-scoped call runs against BC's current row
       // ({repeater}/cr), tracked as the repeater node's bookmark from BC's Data.CurrentBookmark and {repeater}/cr changes.
-      const resolved = resolveSection(ctx, section.sectionId);
+      const resolved = resolveSection(ctx, sectionId);
       const current = 'error' in resolved ? undefined : resolved.repeater?.properties.bookmark;
       const picked = wanted ? rows.filter(r => wanted.includes(r.bookmark))
         : typeof raw['rowIndex'] === 'number' ? (rows[raw['rowIndex']] ? [rows[raw['rowIndex']]!] : [])

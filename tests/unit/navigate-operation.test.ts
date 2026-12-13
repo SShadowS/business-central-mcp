@@ -47,7 +47,7 @@ describe('NavigateOperation routing', () => {
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk1', action: 'drill_down' });
 
-    expect(svc.drillDown).toHaveBeenCalledWith('pc:list:1', 'bk1', undefined);
+    expect(svc.drillDown).toHaveBeenCalledWith('pc:list:1', 'bk1', undefined, undefined);
     expect(svc.selectRow).not.toHaveBeenCalled();
   });
 
@@ -57,7 +57,7 @@ describe('NavigateOperation routing', () => {
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk5', action: 'drill_down', section: 'lines' });
 
-    expect(svc.drillDown).toHaveBeenCalledWith('pc:list:1', 'bk5', 'lines');
+    expect(svc.drillDown).toHaveBeenCalledWith('pc:list:1', 'bk5', 'lines', undefined);
   });
 
   it('calls selectRow when action is "select"', async () => {
@@ -66,7 +66,7 @@ describe('NavigateOperation routing', () => {
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk2', action: 'select' });
 
-    expect(svc.selectRow).toHaveBeenCalledWith('pc:list:1', 'bk2', undefined);
+    expect(svc.selectRow).toHaveBeenCalledWith('pc:list:1', 'bk2', undefined, undefined);
     expect(svc.drillDown).not.toHaveBeenCalled();
   });
 
@@ -98,7 +98,7 @@ describe('NavigateOperation routing', () => {
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk2', action: 'select', section: 'header' });
 
-    expect(svc.selectRow).toHaveBeenCalledWith('pc:list:1', 'bk2', 'header');
+    expect(svc.selectRow).toHaveBeenCalledWith('pc:list:1', 'bk2', 'header', undefined);
   });
 });
 
