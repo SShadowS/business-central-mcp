@@ -6,7 +6,7 @@ import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
 import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
@@ -60,8 +60,24 @@ export class ReadDataOperation {
     const sectionId = input.section ?? 'header';
 
     // Fast-fail for unknown pageContextId before any service calls.
-    if (!this.repo.get(input.pageContextId)) {
+    const initial = this.repo.get(input.pageContextId);
+    if (!initial) {
       return err(new PageContextNotFoundError(input.pageContextId));
+    }
+
+    // Design names are refused, not guessed, and the refusal says nothing was sent: resolve
+    // every filter and sort column before the first clear/filter/sort goes out. Caption mode
+    // keeps its first match and its sequence. No section or repeater: the services say so.
+    if (input.keyBy === 'designName') {
+      const resolved = resolveSection(initial, input.section);
+      if (!('error' in resolved) && resolved.repeater) {
+        const named: Array<[string, string]> = (input.filters ?? []).map(f => [f.column, 'Filter column not found']);
+        if (input.sort) named.push([input.sort.column, 'Sort column not found']);
+        for (const [column, notFound] of named) {
+          const picked = pickColumn(resolved.repeater.columns, column, input.keyBy, notFound);
+          if (isErr(picked)) return picked;
+        }
+      }
     }
 
     if (input.clearFilters) {

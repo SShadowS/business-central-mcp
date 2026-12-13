@@ -183,7 +183,7 @@ export class LookupService {
 
     // 10. Always cancel in finally (non-mutating cleanup)
     try {
-      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search, keyBy);
+      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search);
     } finally {
       try {
         await this.session.invoke(
@@ -207,7 +207,6 @@ export class LookupService {
     fieldCaption: string,
     maxRows: number,
     search?: string,
-    keyBy?: KeyBy,
   ): Promise<Result<LookupResult, ProtocolError>> {
     // Rows are already seeded from inline rc.Data.Rows.LoadedRows (see caller).
     // No LoadForm call is needed: BC returns only InvokeCompleted with no DataLoaded
@@ -234,9 +233,9 @@ export class LookupService {
     const repeaterNode = repeaterEntry.value;
     const rawRows = lookupForm.rows.get(repeaterNode.controlPath) ?? [];
 
-    // keyBy 'designName': a lookup form's columns are generated (data column names such as "1"),
-    // so these keys are not language-independent labels; caption keys are the readable ones.
-    const remapped = mapRowCellKeys([...rawRows], repeaterNode.columns.map(toRepeaterColumn), keyBy);
+    // Always caption keys: keyBy names the source page's field. A lookup form's columns are
+    // generated from data columns, so their design names would not be readable labels.
+    const remapped = mapRowCellKeys([...rawRows], repeaterNode.columns.map(toRepeaterColumn));
     const rows: LookupRow[] = remapped.slice(0, maxRows);
 
     this.logger.info(`bc_lookup: "${fieldCaption}" -> ${rows.length} of ${remapped.length} loaded candidates (maxRows ${maxRows})`);

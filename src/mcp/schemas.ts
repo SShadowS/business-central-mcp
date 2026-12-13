@@ -15,7 +15,7 @@ const NumericId = StringOrNumber.refine(v => /^\d+$/.test(v), 'must be a numeric
  * return them. Omitted = caption, exactly as before (no zod default: the input digest of an
  * existing call must not change).
  */
-const keyBySchema = z.enum(['caption', 'designName']).optional().describe('Name space of every field and column name in this call, input and output: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. Use the same keyBy on every call that uses those names. A shared name is refused (AMBIGUOUS_FIELD); a caption never matches a control that has a design name; controls without one (report request pages) keep their caption.');
+const keyBySchema = z.enum(['caption', 'designName']).optional().describe('Name space of the field and column names in this call, input and output: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. Exception: fields of a dialog in dialogsOpened are always named by caption; before writing them by design name, read them with bc_read_data { keyBy } on the dialog\'s pageContextId. Use the same keyBy on every call that uses those names. A shared name is refused (AMBIGUOUS_FIELD); a caption never matches a control that has a design name; controls without one (report request pages) keep their caption.');
 
 export const OpenPageSchema = z.object({
   pageId: NumericId.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
@@ -148,7 +148,7 @@ export const LookupSchema = z.object({
   field: z.string().min(1).describe('Name of the field to enumerate lookup candidates for: its caption, or its design name with keyBy (e.g., "Salesperson Code", "Gen. Bus. Posting Group"). Must be an editable FK/related-table field that has a lookup (isLookup=true in bc_open_page or bc_read_data response).'),
   search: z.string().optional().describe('Optional search string to filter candidates (e.g., "AR" to narrow to codes starting with AR). Applied via BC\'s native search on the lookup list. Omit to return all rows up to maxRows.'),
   maxRows: z.number().int().min(1).max(500).optional().describe('Maximum number of candidate rows to return. Defaults to 50. Max 500. BC may return fewer if the table has fewer records.'),
-  keyBy: keyBySchema,
+  keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. The returned row cells are keyed by column caption either way.'),
 });
 
 export const QuerySchema = z.object({

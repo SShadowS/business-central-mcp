@@ -11,7 +11,7 @@ Use bc_lookup when the field has isLookup=true in the bc_open_page or bc_read_da
 
 Do NOT use bc_lookup for option/enum fields — those already expose their fixed choices in the options array of bc_open_page and bc_read_data responses. Do NOT use for fields where isLookup is false or absent. Do NOT use for fields that carry lookupCustom=true in the bc_open_page or bc_read_data response: isLookup=true together with lookupCustom=true means the field drives a custom AL OnLookup trigger that BC does not expose as an enumerable lookup form — bc_lookup returns a clear error for these. Do NOT use for a field's AssistEdit (assistEdit) or DrillDown (drillDown): those run AL and go through bc_execute_action { field, fieldAction }.
 
-Optional keyBy: "designName" names the field (input) and the row cells (output) by AL control name. A lookup form's columns are generated and their design names are data column names ("1", "2"), so read lookup rows with the default caption keys and use keyBy only to name the field.
+Optional keyBy: "designName" names the field (input) by its AL control name. The row cells stay keyed by column caption.
 
 Workflow: bc_open_page → inspect field isLookup=true → bc_lookup to list candidates → bc_write_data with chosen value.`,
     inputSchema: toMcpJsonSchema(LookupSchema),

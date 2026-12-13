@@ -111,12 +111,30 @@ describe('DataService writes', () => {
     expect(s.invoke.mock.calls[0]![0]).toMatchObject({ controlPath: 'server:c[4]' });
   });
 
-  it('writeFields: a bad name is that field\'s failure, the others are still written', async () => {
-    const s = stub([echo('F1', 'server:c[0]', 'x'), completed]);
-    const r = await new DataService(s as never, open('pc', 'F1', CARD), logger)
-      .writeFields('pc', { Address: 'x', 'Sell-to Address': 'x' }, { keyBy: 'designName' });
-    expect(r.ok && r.value.results.map(x => x.success)).toEqual([false, true]);
-    expect(s.invoke).toHaveBeenCalledTimes(1);
+  it('writeFields: an unresolved name fails the whole call before the first SaveValue, code and candidates kept', async () => {
+    for (const [bad, code] of [['Address', 'FIELD_NOT_FOUND'], ['Dup', 'AMBIGUOUS_FIELD']] as const) {
+      const s = stub();
+      const r = await new DataService(s as never, open('pc', 'F1', CARD), logger)
+        .writeFields('pc', { 'Sell-to Address': 'x', [bad]: 'x' }, { keyBy: 'designName' });
+      expect(!r.ok && r.error.code).toBe(code);
+      expect(s.invoke).not.toHaveBeenCalled();
+    }
+    const s = stub();
+    const line = await new DataService(s as never, open('pc', 'F1', LIST, ROWS), logger)
+      .writeFields('pc', { Name: 'x', Twice: 'x' }, { keyBy: 'designName', bookmark: 'B1' });
+    expect(!line.ok && line.error.code).toBe('AMBIGUOUS_FIELD');
+    expect(s.invoke).not.toHaveBeenCalled();
+  });
+
+  it('writeFields: caption mode, and a control that cannot be written, stay per-field failures', async () => {
+    const run = async (fields: Record<string, string>, keyBy?: 'designName') => {
+      const s = stub();
+      const r = await new DataService(s as never, open('pc', 'F1', CARD), logger).writeFields('pc', fields, { keyBy });
+      expect(s.invoke).toHaveBeenCalledTimes(1);
+      return r.ok && r.value.results.map(x => x.success);
+    };
+    expect(await run({ Nope: 'x', Address: 'x' })).toEqual([false, true]);
+    expect(await run({ Balance: 'x', 'Sell-to Address': 'x' }, 'designName')).toEqual([false, true]);
   });
 
   it('a line cell is written by column design name; keyBy survives the bookmark -> row index re-key', async () => {
@@ -172,17 +190,6 @@ describe('FilterService / SortService', () => {
     expect(svc.activeFilters('pc', undefined, 'designName')).toEqual([{ column: 'Shortcut Dimension 1 Code', value: 'SALG' }]);
   });
 
-  it('resolves every filter column before the first AddLine: an ambiguous second filter sends nothing', async () => {
-    const s = stub(filcEvents('server:c[0]'));
-    const svc = new FilterService(s as never, open('pc', 'F1', LIST, ROWS), logger);
-    const r = await svc.applyFilters('pc', [{ column: 'Name', value: 'A' }, { column: 'Twice', value: 'B' }], undefined, 'designName');
-    expect(!r.ok && r.error.code).toBe('AMBIGUOUS_FIELD');
-    expect(s.invoke).not.toHaveBeenCalled();
-    const cap = await svc.applyFilters('pc', [{ column: 'Afdeling Kode', value: 'A' }], undefined, 'designName');
-    expect(!cap.ok && cap.error.code).toBe('FIELD_NOT_FOUND');
-    expect(s.invoke).not.toHaveBeenCalled();
-  });
-
   it('sort: design name resolves, ambiguous and caption are refused unsent, echo follows keyBy', async () => {
     const s = stub();
     const svc = new SortService(s as never, open('pc', 'F1', LIST, ROWS), logger);
@@ -205,6 +212,15 @@ describe('LookupService and field actions', () => {
     expect(s.invoke).not.toHaveBeenCalled();
     await svc.lookup('pc', 'SalespersonCode', { keyBy: 'designName' });
     expect(s.invoke.mock.calls[0]![0]).toMatchObject({ systemAction: 110, controlPath: 'server:c[5]' });
+  });
+
+  it('bc_lookup rows stay keyed by column caption: keyBy names only the field', async () => {
+    const controlTree = { t: 'lf', ServerId: 'L1', Children: [{ t: 'rc',
+      Columns: [{ t: 'rcc', Caption: 'Kode', DesignName: '1', ColumnBinder: { Name: '1' } }],
+      Data: { Rows: { LoadedRows: [{ bookmark: 'B', cells: { '1': { stringValue: 'JO' } } }] } } }] };
+    const s = stub([{ type: 'FormCreated', formId: 'L1', isReload: false, controlTree } as BCEvent, completed]);
+    const r = await new LookupService(s as never, open('pc', 'F1', CARD), logger as never).lookup('pc', 'SalespersonCode', { keyBy: 'designName' });
+    expect(r.ok && r.value.rows).toEqual([{ bookmark: 'B', cells: { Kode: 'JO' } }]);
   });
 
   it('bc_lookup on an ambiguous design name sends nothing', async () => {
@@ -246,8 +262,7 @@ describe('LookupService and field actions', () => {
 });
 
 describe('bc_read_data', () => {
-  const read = (repo: PageContextRepository, input: Record<string, unknown>) => {
-    const s = stub();
+  const read = (repo: PageContextRepository, input: Record<string, unknown>, s = stub()) => {
     const data = new DataService(s as never, repo, logger);
     const op = new ReadDataOperation(data, new FilterService(s as never, repo, logger), new SortService(s as never, repo, logger), repo);
     return op.execute({ pageContextId: 'pc', ...input } as never);
@@ -273,6 +288,21 @@ describe('bc_read_data', () => {
     expect(withRows.ok && withRows.value.section.rows).toEqual([{ bookmark: 'B1', cells: { 'Shortcut Dimension 1 Code': 'SALG' } }]);
     const empty = await read(open('pc', 'F1', LIST), { columns: ['Shortcut Dimension 1 Code', 'Afdeling Kode'], keyBy: 'designName' });
     expect(empty.ok && empty.value.columnsNotFound).toEqual(['Afdeling Kode']);
+  });
+
+  it('every filter and sort column is resolved before clearFilters: a refused name sends nothing', async () => {
+    const good = { column: 'Name', value: 'A' };
+    for (const [input, code] of [
+      [{ filters: [good, { column: 'Twice', value: 'B' }] }, 'AMBIGUOUS_FIELD'],
+      [{ filters: [good, { column: 'Afdeling Kode', value: 'B' }] }, 'FIELD_NOT_FOUND'],
+      [{ filters: [good], sort: { column: 'Twice', direction: 'asc' } }, 'AMBIGUOUS_FIELD'],
+      [{ filters: [good], sort: { column: 'Afdeling Kode', direction: 'asc' } }, 'FIELD_NOT_FOUND'],
+    ] as const) {
+      const s = stub();
+      const r = await read(open('pc', 'F1', LIST, ROWS), { ...input, clearFilters: true, keyBy: 'designName' }, s);
+      expect(!r.ok && r.error.code).toBe(code);
+      expect(s.invoke).not.toHaveBeenCalled();
+    }
   });
 
   it('tab filters by the design name of the tab fields', async () => {
@@ -310,7 +340,7 @@ describe('errors, replay and read-back', () => {
     const repo = open('pc', 'F1', CARD);
     const op = new WriteDataOperation(new DataService(s as never, repo, logger), repo);
     const r = await op.execute({ pageContextId: 'pc', fields: { Dup: 'x' }, keyBy: 'designName' });
-    expect(r.ok && r.value.results[0]).toMatchObject({ success: false });
+    expect(!r.ok && (r.error as { code: string; candidates?: unknown[] })).toMatchObject({ code: 'AMBIGUOUS_FIELD', candidates: [{}, {}] });
     expect(s.invoke).not.toHaveBeenCalled();
   });
 });

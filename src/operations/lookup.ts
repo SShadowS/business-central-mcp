@@ -9,7 +9,7 @@ export interface LookupInput {
   field: string;
   search?: string;
   maxRows?: number;
-  /** Name space of `field` and of the row cell keys: the caption (default) or the AL control name. */
+  /** Name space of `field`: the caption (default) or the AL control name. Row cells are always keyed by column caption. */
   keyBy?: KeyBy;
 }
 

@@ -38,7 +38,7 @@ Examples:
 
 If the action produces a file (Open in Excel, Print, export), its bytes appear in \`downloads[]\` (an operationId replay returns the metadata with error code NOT_REPLAYED instead of the bytes); links BC would open externally appear in \`externalUris[]\` and are never fetched by the server.
 
-With keyBy: "designName", field names (field + fieldAction) and the names in updatedFields and fieldErrors are AL control names; action, cue and section names are unchanged.`,
+With keyBy: "designName", field names (field + fieldAction) and the names in updatedFields and fieldErrors are AL control names; action, cue and section names are unchanged, and fields of a dialog in dialogsOpened are still named by caption (read them with bc_read_data { keyBy } on the dialog's pageContextId before writing them by design name).`,
     inputSchema: toMcpJsonSchema(ExecuteActionSchema),
     outputSchema: toMcpJsonSchema(ExecuteActionOutputSchema),
     zodSchema: ExecuteActionSchema,

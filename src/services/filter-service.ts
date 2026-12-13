@@ -133,16 +133,6 @@ export class FilterService {
       return err(new ProtocolError(`Filter value for '${empty.column}' is empty: BC ignores an empty filter value, so it cannot remove a filter. Pass clearFilters: true to remove the filters, then the ones to keep. Nothing was sent.`));
     }
 
-    // Design names can repeat (AL does not stop it): refuse before the first AddLine, so an
-    // ambiguous later filter does not leave the earlier ones applied. Caption mode keeps its
-    // first-match behaviour and its sequence.
-    if (keyBy === 'designName') {
-      for (const filter of filters) {
-        const picked = pickColumn(resolved.repeater.columns, filter.column, keyBy, 'Filter column not found');
-        if (isErr(picked)) return picked;
-      }
-    }
-
     for (const filter of filters) {
       const currentCtx = this.repo.get(pageContextId);
       if (!currentCtx) return err(new ProtocolError('State lost during filter application'));
