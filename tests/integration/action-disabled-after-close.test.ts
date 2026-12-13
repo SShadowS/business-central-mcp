@@ -5,10 +5,15 @@
 // refreshes; one entry in `bookmarks` used to skip the check altogether. Read-only: the Sales
 // Order opens in view mode, so New and Delete are disabled and BC does nothing.
 //
+// Only the one-row Delete fails every time without the fix. New fails without it only when a
+// refresh outlasts closePage's 150 ms quiescence window and rides in on the New call, which the test cannot
+// force; it logs whether that happened. The race itself is covered by
+// tests/unit/action-disabled-pushes.test.ts.
+//
 // Run with:
 //   npx vitest run --config vitest.integration.config.ts tests/integration/action-disabled-after-close.test.ts
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createNullLogger } from '../../src/core/logger.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
@@ -48,13 +53,13 @@ describe('ACTION_DISABLED is not hidden by pushed FactBox updates (#88, Cronus28
     if (lease) await integrationPool.checkIn(lease, { poisoned: !session?.isAlive });
   });
 
-  it('New and one-row Delete on a view-mode order\'s lines, right after closing a drill-down page', async () => {
+  it('New and one-row Delete on a view-mode order\'s lines, right after closing a drill-down page', async (ctx) => {
     const list = await openPage.execute({ pageId: '9305' });
     expect(list.ok).toBe(true);
     if (!list.ok) return;
     opened.push(list.value.pageContextId);
     const orderBookmark = list.value.sections.find(s => s.kind === 'header')?.rows?.[0]?.bookmark;
-    if (!orderBookmark) { console.error('Skip: no sales order to open'); return; }
+    if (!orderBookmark) { ctx.skip('no sales order to open'); return; }
 
     const order = await openPage.execute({ pageId: '42', bookmark: orderBookmark });
     expect(order.ok).toBe(true);
@@ -64,7 +69,7 @@ describe('ACTION_DISABLED is not hidden by pushed FactBox updates (#88, Cronus28
     const lines = order.value.sections.find(s => s.kind === 'lines');
     const row = lines?.rows?.[0];
     if (!lines || !row || !lines.cellActions?.some(c => c.column === 'Reserved Quantity' && c.drillDown)) {
-      console.error('Skip: the order has no line with a Reserved Quantity drill-down');
+      ctx.skip('the order has no line with a Reserved Quantity drill-down');
       return;
     }
 
@@ -77,7 +82,13 @@ describe('ACTION_DISABLED is not hidden by pushed FactBox updates (#88, Cronus28
       await pageService.closePage(p.pageContextId, { discardChanges: true });
     }
 
+    const invoke = vi.spyOn(session, 'invoke');
     const add = await executeAction.execute({ pageContextId: pcId, section: 'lines', action: 'New' });
+    const replies = await Promise.all(invoke.mock.results.map(r => r.value as ReturnType<BCSession['invoke']>));
+    invoke.mockRestore();
+    const raced = replies.flatMap(r => (r.ok ? r.value : [])).some(e => e.pushed
+      && !(e.type === 'PropertyChanged' && Object.keys(e.changes).every(k => k === 'PendingUpdates' || k === 'Enabled')));
+    console.error(`#88 push race ${raced ? 'hit' : 'not hit'} on the New call`);
     expect(add.ok ? 'success' : add.error.code).toBe('ACTION_DISABLED');
 
     const del = await executeAction.execute({ pageContextId: pcId, section: 'lines', action: 'Delete', bookmarks: [row.bookmark] });
