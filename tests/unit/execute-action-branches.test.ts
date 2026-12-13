@@ -586,11 +586,20 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
     expect(session.invoke).not.toHaveBeenCalled();
   });
 
-  it('does not gate a single-bookmark selection (Delete stays enabled for one row)', async () => {
-    // Even if the seeded flag were false, a length-1 selection must not trip the
-    // multi-row gate -- single-row Delete is always allowed where Delete exists.
+  it('a single-bookmark selection is not a multi-row case: a disabled flag with a bare reply is ACTION_DISABLED (#88)', async () => {
     const session = makeSession();
     const svc = new ActionService(session as any, makeRepoWithDelete(false), logger);
+
+    const result = await svc.executeAction('pc:1', 'Delete', 'header', {
+      formId: 'F1', controlPath: 'server:c[0]', bookmarks: ['A'],
+    });
+
+    expect(!result.ok && result.error.code).toBe('ACTION_DISABLED');
+  });
+
+  it('a single-bookmark selection on an enabled action succeeds', async () => {
+    const session = makeSession();
+    const svc = new ActionService(session as any, makeRepoWithDelete(true), logger);
 
     const result = await svc.executeAction('pc:1', 'Delete', 'header', {
       formId: 'F1', controlPath: 'server:c[0]', bookmarks: ['A'],

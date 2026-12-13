@@ -19,16 +19,20 @@ import {
   tabs as treeTabs,
   plainCaption,
   fieldName,
+  controlName,
+  type KeyBy,
 } from './form-views.js';
 import { isEffectivelyVisible } from './visibility.js';
-import { mapRowCellKeys, isEmptyDraftRow, visibleRows } from './row-mapping.js';
+import { mapRowCellKeys, buildBinderToCaptionMap, toRepeaterColumn, isEmptyDraftRow, visibleRows } from './row-mapping.js';
 import { classifyWizardNav } from './wizard-classify.js';
 import { decodeAddInCall } from './business-chart.js';
 import type { PageContext } from './page-context.js';
 
 export interface SectionField {
-  /** Field caption as shown in the BC client. Display label only. */
+  /** Field caption as shown in the BC client; with keyBy 'designName' the AL control name. Display label only. */
   readonly name: string;
+  /** keyBy 'designName' only: the caption, when it differs from `name` (some design names are opaque, e.g. "1160040002" = "User ID"). */
+  readonly caption?: string;
   /**
    * True for a field the page builds but does not show (Visible false at runtime, or inside a
    * hidden group). Listed only when bc_read_data { columns } names it, with editable false:
@@ -208,7 +212,7 @@ const FIELD_TYPE_NAMES: Record<FieldType, FieldTypeName> = {
 };
 
 /** The one MCP field shape, shared by page sections and dialogs. */
-export function toSectionField(f: FieldNode): SectionField {
+export function toSectionField(f: FieldNode, keyBy?: KeyBy): SectionField {
   const opts = f.properties.options;
   let selectedOption: { text?: string; value?: string } | undefined;
   if (opts && opts.length > 0) {
@@ -222,8 +226,11 @@ export function toSectionField(f: FieldNode): SectionField {
       if (match) selectedOption = match;
     }
   }
+  const name = fieldName(f, keyBy);
+  const caption = f.properties.caption;
   return {
-    name: fieldName(f),
+    name,
+    ...(keyBy === 'designName' && caption && caption !== name ? { caption } : {}),
     value: f.properties.stringValue,
     editable: f.properties.editable !== false,
     type: FIELD_TYPE_NAMES[f.type],
@@ -243,7 +250,7 @@ export function toSectionField(f: FieldNode): SectionField {
  * always include `actions[]` because actions are reachable only from the root
  * form.
  */
-export function buildSection(ctx: PageContext, sectionId: string): Section | null {
+export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy): Section | null {
   const resolved = resolveSection(ctx, sectionId);
   if ('error' in resolved) return null;
   const { section, form, repeater, rows } = resolved;
@@ -274,22 +281,14 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
 
   if (repeater) {
     // TODO(tier-2/T25): replace mapRowCellKeys adapter with direct tree-node reads
-    out.rows = mapRowCellKeys(
-      [...rows],
-      repeater.columns.map(c => ({
-        controlPath: c.controlPath,
-        caption: c.properties.caption ?? '',
-        type: 'rcc' as const,
-        columnBinderName: c.columnBinder?.name,
-        columnBinderPath: c.columnBinder?.path,
-      })),
-    ).map(r => ({ bookmark: r.bookmark, cells: r.cells }));
+    out.rows = mapRowCellKeys([...rows], repeater.columns.map(toRepeaterColumn), keyBy)
+      .map(r => ({ bookmark: r.bookmark, cells: r.cells }));
     // BC keeps empty DraftRecordN rows ready for new lines (live cronus29: 1 real Sales Order
     // line + 15 drafts of 38 empty cells each). Collapse them into one bookmark to write to.
     const draft = out.rows.find(isEmptyDraftRow);
     out.rows = visibleRows(out.rows);
     if (draft) out.newRowBookmark = draft.bookmark;
-    const cellActions = columnCellActions(repeater);
+    const cellActions = columnCellActions(repeater, keyBy);
     if (cellActions.length > 0) out.cellActions = cellActions;
   } else {
     // Tabs (FastTabs) are the captioned top-level groups; bc_read_data { tab } filters by them.
@@ -302,10 +301,10 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
     // write. Captionless inputs stay (some dialogs only name their fields that way).
     const addInHost = (f: FieldNode) => !f.properties.caption && f.properties.editable === false && !f.properties.stringValue;
     out.fields = treeFields(root)
-      .filter(f => fieldName(f) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
+      .filter(f => fieldName(f, keyBy) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
       .map(f => {
         const tab = tabOf(f.controlPath);
-        return tab ? { ...toSectionField(f), tab } : toSectionField(f);
+        return tab ? { ...toSectionField(f, keyBy), tab } : toSectionField(f, keyBy);
       });
     if (tabList.length > 0) out.tabs = tabList.map(t => t.caption);
   }
@@ -351,16 +350,21 @@ export function buildSection(ctx: PageContext, sectionId: string): Section | nul
   return out as Section;
 }
 
-/** The repeater's visible captioned columns that carry an AssistEdit or DrillDown, in column order. */
-export function columnCellActions(repeater: RepeaterNode): SectionCellAction[] {
+/**
+ * The repeater's visible named columns that carry an AssistEdit or DrillDown, in column order.
+ * Caption mode lists captioned columns by caption; keyBy 'designName' lists every named column
+ * by its row key, so `column` always equals the cell key.
+ */
+export function columnCellActions(repeater: RepeaterNode, keyBy?: KeyBy): SectionCellAction[] {
   const out: SectionCellAction[] = [];
+  const rowKeys = keyBy === 'designName' ? buildBinderToCaptionMap(repeater.columns.map(toRepeaterColumn), keyBy) : undefined;
   for (const col of repeater.columns) {
-    const caption = col.properties.caption;
-    if (!caption || col.properties.visible === false) continue;
+    const column = rowKeys ? rowKeys.get(col.columnBinder?.name ?? '') ?? controlName(col.properties, keyBy) : col.properties.caption;
+    if (!column || col.properties.visible === false) continue;
     const { assistEdit, drillDown } = fieldActionFlags(col.properties);
     if (assistEdit === undefined && drillDown === undefined) continue;
     out.push({
-      column: caption,
+      column,
       ...(assistEdit !== undefined ? { assistEdit } : {}),
       ...(drillDown !== undefined ? { drillDown } : {}),
     });
@@ -381,13 +385,13 @@ const SECTION_KIND_ORDER: Record<SectionKind, number> = {
  * subpages, factboxes, requestPage. Returns an empty array for a context
  * with no sections (defensive — should not occur in practice).
  */
-export function buildAllSections(ctx: PageContext): Section[] {
+export function buildAllSections(ctx: PageContext, keyBy?: KeyBy): Section[] {
   const out: Section[] = [];
   const ordered = Array.from(ctx.sections.values())
     .filter(s => s.valid)
     .sort((a, b) => SECTION_KIND_ORDER[a.kind] - SECTION_KIND_ORDER[b.kind]);
   for (const desc of ordered) {
-    const built = buildSection(ctx, desc.sectionId);
+    const built = buildSection(ctx, desc.sectionId, keyBy);
     if (built !== null) out.push(built);
   }
   return out;

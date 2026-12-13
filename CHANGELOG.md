@@ -7,12 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional `keyBy: "designName"` on `bc_open_page`, `bc_read_data`, `bc_write_data`,
+  `bc_execute_action`, `bc_lookup` and `bc_navigate` (#77). It names the fields and list columns
+  in that call, input and output, by its AL control name (wire `DesignName`) instead of its
+  caption: sections, rows, columns, filters, sort, writes, line cells, the looked-up field, field actions,
+  `updatedFields` and `fieldErrors`. Design names do not change with the user's language and tell
+  repeated captions apart (Sales Order 42: "Sell-to Address", "Bill-to Address"). Fields then also
+  carry `caption` when it differs. A name shared by several controls fails the whole call before
+  anything is sent (`AMBIGUOUS_FIELD`, with `candidates`), and in this mode a caption never matches a
+  control that has a design name (it answers `FIELD_NOT_FOUND` naming the design names to use).
+  Controls without a design name (report request page fields) keep their caption, and so do
+  `bc_lookup` rows and `dialogsOpened[].fields`. Omitted,
+  `keyBy` is the caption and every output is unchanged. `bc_get_operation` reads an entry back in
+  the name space the recorded call used.
+
 ### Fixed
 
+- `bc_execute_action` no longer reports success for New, Delete, Edit, View or Refresh that BC
+  ignored because the action was disabled. FactBox updates BC pushed around its answer (for
+  example right after closing a page) used to read as proof the action ran, and one row in
+  `bookmarks` skipped the check altogether; both now answer `ACTION_DISABLED` (#88). A FactBox
+  refresh that BC puts inside the answer itself can still read as success.
+- An action BC itself reports as failed, without a message, is now a `BUSINESS_ERROR` instead of a
+  success (`bc_execute_action`, `bc_respond_dialog`, `bc_wizard_navigate`, `bc_write_data`).
+- Updates BC pushes before its answer are applied before it, so an older value no longer overwrites
+  a newer one.
+- Actions that exist only on a list (Delete on the Notes part) follow BC's enabled and disabled
+  updates instead of keeping the state from when the page opened.
 - BC Online 29.2 answers the SignalR handshake probe on `/csh` with a raw JSON-RPC message
   (`FirstMessageAck`) instead of closing the socket. `BCWebSocket` read any answer without an
   `error` as a SignalR ack, sent `OpenSession` in SignalR framing, and BC closed the socket, so no
-  session opened. A JSON-RPC answer now means raw JSON-RPC, like a close.
+  session opened. A JSON-RPC answer now means raw JSON-RPC, like a close (#93). So does an answer
+  that is not a JSON object, which used to throw an uncaught error.
 
 ## [3.4.0] - 2026-12-13
 

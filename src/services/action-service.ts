@@ -9,6 +9,7 @@ import { InvalidBookmarkError,
   ActionDisabledError,
   AddInNotFoundError,
   FieldNotFoundError,
+  AmbiguousFieldError,
   InputValidationError,
   type BCError,
 } from '../core/errors.js';
@@ -19,10 +20,11 @@ import type { BCEvent, InvokeActionInteraction, SetCurrentRowInteraction } from 
 import { SystemAction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
-import type { ActionNode, RepeaterNode, FieldActionKind } from '../protocol/form-node.js';
+import type { ActionNode, RepeaterNode, RepeaterColumnNode, FieldActionKind } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, findField, fieldName } from '../protocol/form-views.js';
+import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, resolveField, resolveColumn, unresolvedName, columnName, fieldName, type KeyBy, type NameMatch } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
+import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
 
@@ -98,15 +100,36 @@ export interface FieldActionPlan {
   readonly column?: { readonly repeaterPath: string; readonly columnPath: string };
 }
 
+/** Events only the caller's result reports: never dropped behind a refusal, whoever sent them. */
+const REPORTED_EVENTS: ReadonlySet<BCEvent['type']> = new Set(['DialogOpened', 'FormCreated', 'FormClosed', 'MessageToShow', 'FileDownloadReady']);
+
 /**
- * An event that a SystemAction BC did not run can still produce: the completion itself, and
- * form-level bookkeeping (`PendingUpdates`) or an action's own `Enabled`. Anything else (a dialog,
- * a form, rows, a field value, an Editable flip from Edit) means the action ran.
+ * Where the last interaction's direct reply starts: BC writes its InvokeCompleted first. Only an
+ * `InteractionResult.Empty` reply has none (no request of ours is known to get one); a sequence
+ * then falls back to the select's reply.
  */
-function isNoOpEvent(event: BCEvent): boolean {
-  if (event.type === 'InvokeCompleted') return true;
-  if (event.type !== 'PropertyChanged') return false;
-  return Object.keys(event.changes).every(k => k === 'PendingUpdates' || k === 'Enabled');
+function finalReplyStart(events: BCEvent[]): number {
+  return Math.max(0, events.map(e => e.type === 'InvokeCompleted' && !e.pushed).lastIndexOf(true));
+}
+
+/**
+ * Whether the response shows BC did not run the action. Only the acting interaction's own direct
+ * reply (from `replyStart`) is judged; `pushed` events and the select half of a sequence are
+ * background work (a FactBox refresh) and say nothing about the action. The reply may hold the
+ * completion without a `Result` and form bookkeeping (`PendingUpdates`) or an action's own
+ * `Enabled`. A `Result` means BC ran or attempted the action; no `Result` proves nothing (New,
+ * Edit and the Notes part's Delete return none), so a Bookmark or rows in the reply count as "ran"
+ * (live: a Notes Delete with its flag off ran and showed only those).
+ * A validation error, wherever it came from, is the better answer: the caller reports it.
+ */
+function showsNothingRan(events: BCEvent[], replyStart: number): boolean {
+  if (extractValidationErrors(events).some(v => v.Severity === 'Error')) return false;
+  return events.every((e, i) => {
+    if (REPORTED_EVENTS.has(e.type)) return false;
+    if (e.pushed || i < replyStart || e.type === 'SessionInfo') return true;
+    if (e.type === 'InvokeCompleted') return e.completedInteractions.every(c => c.result == null);
+    return e.type === 'PropertyChanged' && Object.keys(e.changes).every(k => k === 'PendingUpdates' || k === 'Enabled');
+  });
 }
 
 /**
@@ -178,12 +201,8 @@ export class ActionService {
       // Enabled follows the current row and selection, so a disabled flag alone does not refuse
       // the call: it is sent, and only a response that shows BC did nothing turns into
       // ACTION_DISABLED. A stale flag then costs nothing when BC does run the action.
-      const disabled = offered.every(enabled => !enabled);
       const controlPath = this.resolveActionControlPath(form, repeater, systemActionByName);
-      return this.invokeAction(
-        pageContextId, form, controlPath, systemActionByName, 'action', selection,
-        disabled ? actionName : undefined,
-      );
+      return this.invokeAction(pageContextId, form, controlPath, systemActionByName, 'action', selection, actionName);
     }
 
     const lower = actionKey(actionName);
@@ -290,8 +309,9 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
+    keyBy?: KeyBy,
   ): Promise<Result<ActionResult, BCError>> {
-    const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted);
+    const plan = this.planFieldAction(pageContextId, sectionId, field, kind, rowTargeted, keyBy);
     if (isErr(plan)) return plan;
     return this.runFieldAction(pageContextId, plan.value);
   }
@@ -313,26 +333,35 @@ export class ActionService {
     field: string,
     kind: InvocableFieldAction,
     rowTargeted: boolean,
+    keyBy?: KeyBy,
   ): Result<FieldActionPlan, BCError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
     const { form, repeater } = resolved;
-    const want = field.toLowerCase();
     const systemAction = FIELD_ACTION_SYSTEM_ACTIONS[kind];
 
-    const columnIndex = repeater
-      ? repeater.columns.findIndex(c => (c.properties.caption ?? '').toLowerCase() === want || c.controlPath === field)
-      : -1;
-    if (repeater && columnIndex >= 0) {
-      const col = repeater.columns[columnIndex]!;
+    // A column by its controlPath or its name; in keyBy 'designName' the field of that name must
+    // not exist too (caption mode lets the column win, as it always did).
+    const pathHit = repeater?.columns.find(c => c.controlPath === field);
+    const colMatch: NameMatch<RepeaterColumnNode> = pathHit ? { kind: 'one', node: pathHit }
+      : repeater ? resolveColumn(repeater.columns, field, keyBy) : { kind: 'none', captionOf: [] };
+    const fieldMatch = resolveField(form.root, field, keyBy);
+    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(f => fieldName(f, keyBy)).filter(Boolean);
+    const columnsWithAction = () => repeater!.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined).map(c => columnName(c, keyBy)).filter(Boolean);
+    if (keyBy === 'designName') {
+      const hits = [colMatch, fieldMatch].flatMap(m => m.kind === 'one' ? [m.node] : m.kind === 'ambiguous' ? m.nodes : []);
+      if (hits.length > 1) {
+        return err(new AmbiguousFieldError(field, hits.map(n => ({ caption: n.properties.caption ?? '', controlPath: n.controlPath }))));
+      }
+    }
+
+    if (repeater && colMatch.kind === 'one') {
+      const col = colMatch.node;
       const enabled = col.properties.fieldActions?.[kind];
       if (enabled === undefined) {
-        return err(new FieldNotFoundError(`Column '${field}' has no ${kind}.`, {
-          availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined)
-            .map(c => c.properties.caption ?? '').filter(Boolean),
-        }));
+        return err(new FieldNotFoundError(`Column '${field}' has no ${kind}.`, { availableColumns: columnsWithAction() }));
       }
       if (!enabled) return err(new ActionDisabledError(`${kind} on ${field}`, `The ${kind} of column '${field}' is disabled.`));
       if (col.properties.visible === false) {
@@ -349,14 +378,15 @@ export class ActionService {
       });
     }
 
-    const node = findField(form.root, field);
-    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(fieldName).filter(Boolean);
-    if (!node) {
-      return err(new FieldNotFoundError(`Field not found: ${field}`, {
+    if (fieldMatch.kind !== 'one') {
+      // A caption may belong to a column rather than a field: name the design names of both.
+      const captionOf = [fieldMatch, colMatch].flatMap(m => m.kind === 'none' ? m.captionOf : []);
+      return err(unresolvedName(fieldMatch.kind === 'none' ? { kind: 'none', captionOf } : fieldMatch, field, new FieldNotFoundError(`Field not found: ${field}`, {
         availableFields: withAction(),
-        ...(repeater ? { availableColumns: repeater.columns.filter(c => c.properties.fieldActions?.[kind] !== undefined).map(c => c.properties.caption ?? '').filter(Boolean) } : {}),
-      }));
+        ...(repeater ? { availableColumns: columnsWithAction() } : {}),
+      })));
     }
+    const node = fieldMatch.node;
     const enabled = node.properties.fieldActions?.[kind];
     if (enabled === undefined) {
       return err(new FieldNotFoundError(`Field '${field}' has no ${kind}.`, { availableFields: withAction() }));
@@ -468,8 +498,8 @@ export class ActionService {
     systemAction: number,
     openedPagePrefix = 'action',
     selection?: RowSelection,
-    /** Set when every action node for this SystemAction reads disabled: the action's name. */
-    disabledAction?: string,
+    /** The SystemAction's name: set to refuse it as ACTION_DISABLED when it was disabled and BC ran nothing. */
+    actionToCheck?: string,
   ): Promise<Result<ActionResult, ProtocolError>> {
     const interaction: InvokeActionInteraction = {
       type: 'InvokeAction',
@@ -504,12 +534,15 @@ export class ActionService {
     if (isErr(result)) return result;
 
     const events = result.value;
-    this.repo.applyToPage(pageContextId, events);
-
-    // The action read disabled and BC answered with nothing but InvokeCompleted: it did not run.
-    if (disabledAction !== undefined && !selection && events.every(isNoOpEvent)) {
-      return err(new ActionDisabledError(disabledAction));
-    }
+    // What came before the action's own reply is applied first: a select echo (page 22 disables
+    // Delete at 2+ rows) or a push moves the flag, and the one that counts is the one BC had when
+    // it ran the action.
+    const replyStart = finalReplyStart(events);
+    this.repo.applyToPage(pageContextId, events.slice(0, replyStart));
+    const sentForm = this.repo.get(pageContextId)?.forms.get(form.formId) ?? form;
+    // No visible action left counts as disabled: the caller checked there was one before the selection.
+    const disabledWhenSent = offeredSystemAction(sentForm, systemAction).every(enabled => !enabled);
+    this.repo.applyToPage(pageContextId, events.slice(replyStart));
 
     // Multi-row selection gate. BC computes action enablement server-side
     // (decompiled ActionControl.Enabled = Action.CanInvoke) and pushes
@@ -545,6 +578,11 @@ export class ActionService {
           { pageContextId, systemAction },
         ));
       }
+    }
+
+    // The action read disabled when sent and BC's own reply holds nothing it ran: it did not run.
+    if (actionToCheck !== undefined && disabledWhenSent && showsNothingRan(events, replyStart)) {
+      return err(new ActionDisabledError(actionToCheck));
     }
 
     return this.finishInvoke(pageContextId, form, events, systemAction, openedPagePrefix, controlPath);

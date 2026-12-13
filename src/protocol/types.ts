@@ -1,6 +1,12 @@
 // -- BCEvent types --
 
-export type BCEvent =
+/**
+ * `pushed`: set by BCSession on events from an async `Message` notification, not the direct reply.
+ * BC puts what an interaction changed in its reply; pushes are background work (a FactBox refresh).
+ */
+export type BCEvent = BCEventBody & { readonly pushed?: true };
+
+export type BCEventBody =
   | FormCreatedEvent
   | FormClosedEvent
   | DialogOpenedEvent
@@ -555,6 +561,8 @@ export interface RepeaterState {
 export interface RepeaterColumn {
   readonly controlPath: string;
   readonly caption: string;
+  /** The AL control name (wire DesignName), the cell key with keyBy 'designName'. */
+  readonly designName?: string;
   readonly type: string;
   readonly columnBinderName?: string;   // key that matches row.cells keys
   readonly columnBinderPath?: string;   // for filter column IDs

@@ -218,6 +218,19 @@ export class FieldNotFoundError extends ProtocolError {
   }
 }
 
+/**
+ * keyBy 'designName': the name matches several controls, so nothing is guessed and nothing was
+ * sent (AL does not stop two controls of a page from sharing a name once extensions merge).
+ */
+export class AmbiguousFieldError extends ProtocolError {
+  constructor(name: string, public readonly candidates: Array<{ caption: string; controlPath: string }>) {
+    super(
+      `'${name}' names ${candidates.length} controls (${candidates.map(c => c.controlPath).join(', ')}), so nothing was sent. Pass a controlPath where one is accepted, or repeat the call without keyBy, naming the control by its caption.`,
+      undefined, 'AMBIGUOUS_FIELD',
+    );
+  }
+}
+
 /** No control add-in in the section matches the name. */
 export class AddInNotFoundError extends ProtocolError {
   constructor(message: string, public readonly availableAddIns: string[]) {
@@ -271,8 +284,8 @@ export class BusinessValidationError extends BCError {
 export class BusinessError extends BCError {
   public readonly bcText: string;
   public readonly severity: string;
-  public readonly source: 'message' | 'dialog' | 'errorMessages';
-  constructor(opts: { bcText: string; severity: string; source: 'message' | 'dialog' | 'errorMessages' }) {
+  public readonly source: 'message' | 'dialog' | 'errorMessages' | 'result';
+  constructor(opts: { bcText: string; severity: string; source: 'message' | 'dialog' | 'errorMessages' | 'result' }) {
     super(opts.bcText, 'BUSINESS_ERROR');
     this.bcText = opts.bcText;
     this.severity = opts.severity;
@@ -428,6 +441,7 @@ const ERROR_HINTS: Record<string, string> = {
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',
   FIELD_NOT_FOUND: 'Use a caption from availableFields / availableColumns (case-insensitive).',
+  AMBIGUOUS_FIELD: 'Several controls share this name. Use a controlPath from candidates where the tool accepts one (fields do), or repeat the call without keyBy and name the control by its caption.',
   BUSINESS_ERROR: 'BC rejected the operation. Read the message, adjust inputs, and retry.',
   SESSION_LOST: 'The session was reconnected. Re-open any pages with bc_open_page, then retry.',
   MODAL_RECONCILE_ERROR: 'A stuck modal was cleared by resetting the session. Re-open the page and retry.',

@@ -94,6 +94,8 @@ describe('BCWebSocket wire framing', () => {
           ws.close(1000, 'Client closed');
           return;
         }
+        // Assumed: the raw connection's first message is acked the same way.
+        ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'FirstMessageAck', params: [null] }));
         const m = JSON.parse(text);
         ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { compressedResult: b64(HANDLERS) } }));
       });
@@ -104,8 +106,30 @@ describe('BCWebSocket wire framing', () => {
     expect(bc.wireFraming).toBe('jsonrpc');
     const r = await bc.sendRpc('OpenSession', [{}], 5000);
     expect(isOk(r) && r.value).toEqual(HANDLERS);
+    expect(bc.lastClientAckSequenceNumber).toBe(0); // FirstMessageAck carries no sequence number
     expect(server.connections()).toBe(2); // probe + raw
     bc.close();
-  });
-});
 
+    const second = new BCWebSocket(logger);
+    expect(isOk(await second.connect({ url: server.url, headers: {}, timeoutMs: 5000 }))).toBe(true);
+    expect(server.connections()).toBe(3); // no second probe
+    second.close();
+  });
+
+  it.each([['text that is not JSON', 'hello'], ['null', 'null'], ['an empty message', '']])(
+    'falls back to raw JSON-RPC when the server answers the handshake with %s', async (_name, answer) => {
+      const server = await listen((ws) => {
+        ws.on('message', (data) => {
+          const text = data.toString();
+          if (text.endsWith(RS)) { ws.send(answer); return; }
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(text).id, result: { compressedResult: b64(HANDLERS) } }));
+        });
+      });
+      const bc = new BCWebSocket(logger);
+      expect(isOk(await bc.connect({ url: server.url, headers: {}, timeoutMs: 2000 }))).toBe(true);
+      expect(bc.wireFraming).toBe('jsonrpc');
+      const r = await bc.sendRpc('OpenSession', [{}], 2000);
+      expect(isOk(r) && r.value).toEqual(HANDLERS);
+      bc.close();
+    });
+});
