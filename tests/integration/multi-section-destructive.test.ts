@@ -27,7 +27,7 @@ import { restoreField } from './helpers/restore.js';
 /**
  * page 42 opens in view mode, where BC ignores every SaveValue and bc_write_data
  * refuses it. Writes run on their own context of the same order, in Edit, so the
- * shared view-mode context keeps the New/Delete cases away from the real lines.
+ * shared context stays in view mode, where New and Delete cannot touch the real lines.
  */
 async function openOrderInEdit(pageService: PageService, actionService: ActionService, bookmark: string | undefined): Promise<string> {
   expect(bookmark).toBeTruthy();
@@ -281,55 +281,52 @@ describe.sequential('Multi-Section: Sales Order (page 42)', () => {
     }
   });
 
-  it('executes New + Delete on lines section (section-scoped action)', async () => {
+  it('adds a line with New, sets its item, and deletes only that line', async () => {
     if (!ctx) { console.error('Skipping: no page context'); return; }
 
-    const linesSectionId = Array.from(ctx.sections.entries())
-      .find(([, s]) => s.kind === 'lines')?.[0];
-    if (!linesSectionId) { console.error('Skipping: no lines section'); return; }
+    const orderBookmark = rootBookmarkOf(repo, pageContextId);
+    const lineKeys = (pcId: string): string[] => realLines(unwrap(dataService.readRows(pcId, 'lines'))).map(r => r.bookmark);
 
-    const linesSection = ctx.sections.get(linesSectionId)!;
-    const linesForm = ctx.forms.get(linesSection.formId)!;
-    const repeater = treeRepeaters(linesForm.root).values().next().value!;
-    const rowsBefore = (linesForm.rows.get(repeater.controlPath) ?? []).length;
-    console.error('Lines before New:', rowsBefore);
+    const editPc = await openOrderInEdit(pageService, actionService, orderBookmark);
+    const originalLines = lineKeys(editPc);
+    try {
+      const before = unwrap(dataService.readRows(editPc, 'lines'));
+      const itemNo = before.find(r => r.bookmark === originalLines[0])?.cells['No.'];
+      expect(itemNo, 'the order needs an item line to copy the No. from').toBeTruthy();
+      const known = new Set(before.map(r => r.bookmark));
 
-    // New line: SystemAction 10 on repeater cr/c[0] with child formId
-    const newResult = await session.invoke(
-      { type: 'InvokeAction' as const, formId: linesSection.formId, controlPath: `${repeater.controlPath}/cr/c[0]`, systemAction: 10 },
-      (event: any) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
-    );
-    expect(isOk(newResult)).toBe(true);
-    console.error('New line result:', isOk(newResult) ? 'SUCCESS' : 'FAILED');
+      unwrap(await actionService.executeAction(editPc, 'New', 'lines'));
+      const added = unwrap(dataService.readRows(editPc, 'lines')).filter(r => !known.has(r.bookmark));
+      expect(added).toHaveLength(1);
 
-    // Delete the new line: SystemAction 20 (current row is the new line)
-    const delResult = await session.invoke(
-      { type: 'InvokeAction' as const, formId: linesSection.formId, controlPath: `${repeater.controlPath}/cr/c[0]`, systemAction: 20 },
-      (event: any) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
-    );
-    expect(isOk(delResult)).toBe(true);
-    console.error('Delete line result:', isOk(delResult) ? 'SUCCESS' : 'FAILED');
-  });
+      unwrap(await dataService.writeField(editPc, 'Type', 'Item', { sectionId: 'lines', bookmark: added[0]!.bookmark }));
+      // The Type write may insert the line, which re-keys its row.
+      const keyed = lineKeys(editPc).filter(b => !originalLines.includes(b));
+      unwrap(await dataService.writeField(editPc, 'No.', String(itemNo), { sectionId: 'lines', bookmark: keyed[0] ?? added[0]!.bookmark }));
 
-  it('adds a new line via bc_execute_action(New) and sets item', async () => {
-    if (!ctx) { console.error('Skipping: no page context'); return; }
+      const inserted = lineKeys(editPc).filter(b => !originalLines.includes(b));
+      expect(inserted).toHaveLength(1);
+      expect(bookmarkTableId(inserted[0]!)).toBe(37);
 
-    // Execute "New" action on lines section
-    const newResult = await actionService.executeAction(pageContextId, 'New', 'lines');
-    console.error('New line result:', isOk(newResult) ? 'SUCCESS' : newResult.error.message);
-    expect(isOk(newResult)).toBe(true);
+      // Delete by the new line's own bookmark: never whatever row happens to be current.
+      const section = repo.get(editPc)!.sections.get('lines')!;
+      const deleted = unwrap(await actionService.executeAction(editPc, 'Delete', 'lines', {
+        formId: section.formId, controlPath: section.repeaterControlPath!, bookmarks: [inserted[0]!],
+      }));
+      if (deleted.dialog) {
+        unwrap(await respondDialog.execute({ pageContextId: editPc, dialogFormId: deleted.dialog.formId, response: 'yes' }));
+      }
+    } finally {
+      await pageService.closePage(editPc, { discardChanges: true });
+    }
 
-    // Write Type = "Item" on the new line (current row)
-    const typeResult = await dataService.writeField(
-      pageContextId, 'Type', '2',  // 2 = Item in BC enum
-      { sectionId: 'lines', rowIndex: 0 },  // new row is now at index 0 or last
-    );
-    console.error('Type write:', isOk(typeResult) ? 'SUCCESS' : typeResult.error.message);
-
-    // Delete the new line to clean up
-    const delResult = await actionService.executeAction(pageContextId, 'Delete', 'lines');
-    console.error('Delete result:', isOk(delResult) ? 'SUCCESS' : delResult.error.message);
-    expect(isOk(delResult)).toBe(true);
+    // What BC stored, read from a fresh page.
+    const checkPc = unwrap(await pageService.openPage('42', { bookmark: orderBookmark })).pageContextId;
+    try {
+      expect(lineKeys(checkPc)).toEqual(originalLines);
+    } finally {
+      await pageService.closePage(checkPc, { discardChanges: true });
+    }
   });
 
   it('writes to a header field (External Document No.)', async () => {
