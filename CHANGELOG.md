@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-13
+
 ### Added
 
 - Optional `keyBy: "designName"` on `bc_open_page`, `bc_read_data`, `bc_write_data`,
