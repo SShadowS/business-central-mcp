@@ -9,7 +9,7 @@
 
 import type { SectionKind } from './section-resolver.js';
 import { fieldActionFlags, type FieldType, type FieldNode, type RepeaterNode } from './form-node.js';
-import { resolveSection } from './section-resolver.js';
+import { resolveSection, sectionIdFor } from './section-resolver.js';
 import {
   fields as treeFields,
   actions as treeActions,
@@ -273,7 +273,7 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
     cues?: SectionCue[];
     addIns?: SectionAddIn[];
   } = {
-    sectionId: section.sectionId,
+    sectionId: sectionIdFor(ctx, section.sectionId, keyBy),
     kind: section.kind,
     // The header is the page itself: its descriptor caption is the placeholder "Header".
     caption: isHeader ? (ctx.caption || section.caption) : section.caption,

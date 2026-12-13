@@ -2,7 +2,7 @@ import { isErr, ok, err, type Result } from '../core/result.js';
 import { InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildSection } from '../protocol/section-dto.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
 import { resolveField, keyByOf } from '../protocol/form-views.js';
 import { readKeyFields } from './target-descriptor.js';
 import { digestInput, type OperationEntry, type OperationLedger } from '../mcp/operation-ledger.js';
@@ -104,7 +104,9 @@ export class GetOperationOperation {
       if (bookmark === target.page!.bookmark && landed !== undefined && landed !== bookmark) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} opened a different record (bookmark ${landed}) than the recorded one (${bookmark}); the recorded record no longer exists. A posting that fully ships and invoices a document deletes it.` } });
       }
-      const section = buildSection(ctx, sectionId, keyBy);
+      const named = resolveSectionId(ctx, sectionId, keyBy);
+      const id = isErr(named) ? sectionId : named.value!;
+      const section = isErr(named) ? null : buildSection(ctx, id, keyBy);
       if (!section) {
         return ok({ entry, readBackError: { code: 'SECTION_NOT_FOUND', message: `Section '${sectionId}' is not on page ${pageId}.` } });
       }
@@ -113,7 +115,7 @@ export class GetOperationOperation {
         const row = section.rows?.find(r => r.bookmark === targetRow.bookmark);
         readBack.row = row ? { bookmark: row.bookmark, cells: { ...row.cells } } : null;
       } else {
-        const resolved = resolveSection(ctx, sectionId);
+        const resolved = resolveSection(ctx, id);
         const root = 'error' in resolved ? undefined : resolved.form.root;
         if (target.keyFields) {
           // Read the key back by table field number, not caption (captions can repeat or be personalized).

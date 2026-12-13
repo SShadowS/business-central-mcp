@@ -6,7 +6,8 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type { SetCurrentRowInteraction, InvokeActionInteraction, LoadFormInteraction } from '../protocol/types.js';
 import { SystemAction } from '../protocol/types.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
+import type { KeyBy } from '../protocol/form-views.js';
 import { isInvalidBookmarkError } from '../session/rpc-error-classifier.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
@@ -23,8 +24,10 @@ export class NavigationService {
   }
 
   /** Select a single row by bookmark (positions the cursor without opening). */
-  async selectRow(pageContextId: string, bookmark: string, sectionId?: string): Promise<Result<PageContext, ProtocolError>> {
-    return this.selectRows(pageContextId, [bookmark], sectionId);
+  async selectRow(pageContextId: string, bookmark: string, sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, ProtocolError>> {
+    const section = resolveSectionId(this.repo.get(pageContextId), sectionId, keyBy);
+    if (isErr(section)) return section;
+    return this.selectRows(pageContextId, [bookmark], section.value);
   }
 
   /**
@@ -77,8 +80,12 @@ export class NavigationService {
   async drillDown(
     pageContextId: string,
     bookmark: string,
-    sectionId?: string,
+    section?: string,
+    keyBy?: KeyBy,
   ): Promise<Result<{ sourcePageContextId: string; targetPageContext: PageContext }, ProtocolError>> {
+    const named = resolveSectionId(this.repo.get(pageContextId), section, keyBy);
+    if (isErr(named)) return named;
+    const sectionId = named.value;
     // Step 1: Select the row
     const selectResult = await this.selectRow(pageContextId, bookmark, sectionId);
     if (isErr(selectResult)) return selectResult;

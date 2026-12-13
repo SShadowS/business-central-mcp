@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bc_lookup` rows and `dialogsOpened[].fields`. Omitted,
   `keyBy` is the caption and every output is unchanged. `bc_get_operation` reads an entry back in
   the name space the recorded call used.
+- With `keyBy: "designName"`, FactBox and subpage section ids no longer change with the user's
+  language either (#94): they use the AL name of the part's page (`factbox:Customer Statistics
+  FactBox`) in `sectionId`, `changedSections` and the `section` input. A caption id is refused then
+  (`SECTION_NOT_FOUND`, listing the ids to use). `header` and `lines` are unchanged.
 
 ### Fixed
 

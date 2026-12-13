@@ -5,7 +5,7 @@ import type { ActionService, ActionResult, InvocableFieldAction } from '../servi
 import type { NavigationService } from '../services/navigation-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Download, DownloadService } from '../services/download-service.js';
-import { resolveSection } from '../protocol/section-resolver.js';
+import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
 import { visibleRows } from '../protocol/row-mapping.js';
 import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
 import { cutLongStrings } from '../protocol/section-dto.js';
@@ -103,7 +103,13 @@ export class ExecuteActionOperation {
         return err(new StaleContextError(input.expectedStateVersion, ctx.generation, { pageContextId: input.pageContextId }));
       }
     }
+    const section = resolveSectionId(this.repo.get(input.pageContextId), input.section, input.keyBy);
+    if (isErr(section)) return section;
+    return this.run({ ...input, section: section.value });
+  }
 
+  /** `input.section` is the internal section id here. */
+  private async run(input: ExecuteActionInput): Promise<Result<ExecuteActionOutput, BCError>> {
     if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
@@ -151,7 +157,7 @@ export class ExecuteActionOperation {
         formId: resolved.form.formId,
         controlPath: resolved.repeater.controlPath,
         bookmarks: deduped,
-      });
+      }, input.keyBy);
       if (!isOk(result)) {
         if (isInvalidBookmarkError(result.error.message)) {
           return err(new InvalidBookmarkError(deduped[0]!));
@@ -206,7 +212,7 @@ export class ExecuteActionOperation {
       if (isErr(positioned)) return positioned;
     }
 
-    const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section);
+    const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, undefined, input.keyBy);
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
     if (bizErr !== null) return err(bizErr);
@@ -221,7 +227,9 @@ export class ExecuteActionOperation {
    * BC's answer proves a re-run cannot apply twice.
    */
   async raiseAddInEvent(input: AddInEventInput): Promise<Result<AddInEventOutput, BCError>> {
-    const result = await this.actionService.raiseAddInEvent(input.pageContextId, input.section, input.addIn, input.event, input.args ?? []);
+    const section = resolveSectionId(this.repo.get(input.pageContextId), input.section);
+    if (isErr(section)) return section;
+    const result = await this.actionService.raiseAddInEvent(input.pageContextId, section.value, input.addIn, input.event, input.args ?? []);
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo);
     if (bizErr !== null) return err(bizErr);
@@ -295,7 +303,7 @@ export class ExecuteActionOperation {
     }
 
     const ctx = this.repo.get(pageContextId);
-    const changedSections = ctx ? detectChangedSections(ctx, ar.events) : [];
+    const changedSections = ctx ? detectChangedSections(ctx, ar.events, keyBy) : [];
     const dialogsOpened = await registerDialogs(this.repo, pageContextId, ar.events, this.actionService.childFormHydration);
 
     // Detect opened pages from FormCreated events (excluding the source page's forms)

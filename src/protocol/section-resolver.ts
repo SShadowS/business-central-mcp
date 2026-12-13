@@ -1,6 +1,8 @@
 // src/protocol/section-resolver.ts
 import { buildFormTree } from './form-tree-builder.js';
-import { repeaters as treeRepeaters } from './form-views.js';
+import { repeaters as treeRepeaters, type KeyBy } from './form-views.js';
+import { ok, err, type Result } from '../core/result.js';
+import { SectionNotFoundError } from '../core/errors.js';
 import type { PageContext } from './page-context.js';
 import type { FormState } from './form-state.js';
 import type { RepeaterRow } from './types.js';
@@ -92,6 +94,56 @@ export class SectionResolver {
       if (!ctx.sections.has(candidate)) return candidate;
     }
   }
+}
+
+/**
+ * The section ids as `keyBy: 'designName'` names them, by internal id. A FactBox or subpage id is
+ * built from the part's caption, which follows the user's language (live cronus28:
+ * `factbox:Details` / `factbox:Detaljer`); here it is built from the hosted form's `DesignName`,
+ * the AL name of the part's page (`factbox:Customer Statistics FactBox`). `header` and `lines`
+ * do not change, and a part without a design name keeps its caption (#94).
+ */
+function designSectionIds(ctx: PageContext): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  const add = (id: string, base: string): void => {
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base}#${i}`;
+    taken.add(name);
+    out.set(id, name);
+  };
+  const unnamed: string[] = [];
+  for (const [id, s] of ctx.sections) {
+    const part = s.kind === 'factbox' || s.kind === 'subpage';
+    const designName = part ? ctx.forms.get(s.formId)?.root.properties.designName : undefined;
+    if (designName) add(id, `${s.kind}:${designName}`);
+    else unnamed.push(id);
+  }
+  // After the named ones, so a caption never takes a design name's id.
+  for (const id of unnamed) add(id, id);
+  return out;
+}
+
+/** The id to report a section under. */
+export function sectionIdFor(ctx: PageContext, sectionId: string, keyBy?: KeyBy): string {
+  return keyBy === 'designName' ? designSectionIds(ctx).get(sectionId) ?? sectionId : sectionId;
+}
+
+/**
+ * A caller's section id -> the internal one. With `keyBy: 'designName'` only design-named ids
+ * exist, like fields: anything else is refused, naming the ids to use. Otherwise the internal
+ * (caption) id wins and a design-named id is accepted too, for tools without `keyBy`
+ * (bc_addin_event). An unknown id is passed on for the caller's own error.
+ */
+export function resolveSectionId(ctx: PageContext | undefined, sectionId: string | undefined, keyBy?: KeyBy): Result<string | undefined, SectionNotFoundError> {
+  if (!ctx || sectionId === undefined || (keyBy !== 'designName' && ctx.sections.has(sectionId))) return ok(sectionId);
+  const ids = designSectionIds(ctx);
+  const hit = [...ids].find(([, name]) => name === sectionId)?.[0];
+  if (hit !== undefined && (keyBy !== 'designName' || ctx.sections.get(hit)!.valid)) return ok(hit);
+  if (keyBy !== 'designName') return ok(sectionId);
+  const available = [...ids].filter(([id]) => ctx.sections.get(id)!.valid).map(([, name]) => name);
+  const what = hit === undefined ? `Section '${sectionId}' not found (keyBy "designName")` : `Section '${sectionId}' is no longer available`;
+  return err(new SectionNotFoundError(`${what}. Available sections: ${JSON.stringify(available)}.`, available));
 }
 
 export function resolveSection(

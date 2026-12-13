@@ -4,7 +4,8 @@ import { SystemAction, type BCEvent, type DialogOpenedEvent, type MessageToShowE
 import type { PageContext } from './page-context.js';
 import type { PageContextRepository } from './page-context-repo.js';
 import { buildFormTree } from './form-tree-builder.js';
-import { fields as treeFields, actions as treeActions, fieldName, plainCaption, groupVisibility as treeGroupVisibility } from './form-views.js';
+import { fields as treeFields, actions as treeActions, fieldName, plainCaption, groupVisibility as treeGroupVisibility, type KeyBy } from './form-views.js';
+import { sectionIdFor } from './section-resolver.js';
 import { isEffectivelyVisible } from './visibility.js';
 import { toSectionField, type SectionField } from './section-dto.js';
 
@@ -16,6 +17,7 @@ import { toSectionField, type SectionField } from './section-dto.js';
 export function detectChangedSections(
   ctx: PageContext,
   events: BCEvent[],
+  keyBy?: KeyBy,
 ): string[] {
   const changedFormIds = new Set<string>();
   for (const event of events) {
@@ -39,7 +41,7 @@ export function detectChangedSections(
     }
   }
 
-  return changedSections;
+  return changedSections.map(id => sectionIdFor(ctx, id, keyBy));
 }
 
 /**
