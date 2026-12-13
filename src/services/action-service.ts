@@ -350,7 +350,7 @@ export class ActionService {
     }
 
     const node = findField(form.root, field);
-    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(fieldName).filter(Boolean);
+    const withAction = () => treeFields(form.root).filter(f => f.properties.fieldActions?.[kind] !== undefined).map(f => fieldName(f)).filter(Boolean);
     if (!node) {
       return err(new FieldNotFoundError(`Field not found: ${field}`, {
         availableFields: withAction(),

@@ -6,36 +6,53 @@
 // and service-level code (data-service.ts) read these.
 
 import type { RepeaterRow, RepeaterColumn } from './types.js';
+import type { RepeaterColumnNode } from './form-node.js';
+import type { KeyBy } from './form-views.js';
 
-/**
- * Build a mapping from columnBinderName to column caption.
- * Used to remap row.cells keys from internal binder names to human-readable captions.
- */
-export function buildBinderToCaptionMap(columns: RepeaterColumn[]): Map<string, string> {
-  const map = new Map<string, string>();
-  const usedCaptions = new Set<string>();
-  for (const col of columns) {
-    if (!col.columnBinderName) continue;
-    let caption = col.caption || col.columnBinderName;
-    // Disambiguate duplicate captions with an ordinal suffix, skipping any
-    // suffix that collides with a caption already assigned (e.g. a real "Qty#2").
-    if (usedCaptions.has(caption)) {
-      let n = 2;
-      while (usedCaptions.has(`${caption}#${n}`)) n++;
-      caption = `${caption}#${n}`;
-    }
-    usedCaptions.add(caption);
-    map.set(col.columnBinderName, caption);
-  }
-  return map;
+/** The column as row mapping reads it (one place, so no caller copies the field list). */
+export function toRepeaterColumn(c: RepeaterColumnNode): RepeaterColumn {
+  return {
+    controlPath: c.controlPath,
+    caption: c.properties.caption ?? '',
+    ...(c.properties.designName ? { designName: c.properties.designName } : {}),
+    type: 'rcc',
+    columnBinderName: c.columnBinder?.name,
+    columnBinderPath: c.columnBinder?.path,
+  };
 }
 
 /**
- * Remap row cell keys from columnBinderName to caption.
+ * Build a mapping from columnBinderName to column caption (keyBy 'designName': to the column's
+ * design name, else its caption). Used to remap row.cells keys from internal binder names to
+ * readable names. In design name mode the columns that have a design name claim their key
+ * first, so a caption-only column whose caption equals another's design name takes the suffix.
+ */
+export function buildBinderToCaptionMap(columns: RepeaterColumn[], keyBy?: KeyBy): Map<string, string> {
+  const cols = columns.filter(c => c.columnBinderName);
+  const claimOrder = keyBy === 'designName' ? [...cols.filter(c => c.designName), ...cols.filter(c => !c.designName)] : cols;
+  const keys = new Map<RepeaterColumn, string>();
+  const used = new Set<string>();
+  for (const col of claimOrder) {
+    let key = (keyBy === 'designName' && col.designName) || col.caption || col.columnBinderName!;
+    // Disambiguate duplicate names with an ordinal suffix, skipping any
+    // suffix that collides with a name already assigned (e.g. a real "Qty#2").
+    if (used.has(key)) {
+      let n = 2;
+      while (used.has(`${key}#${n}`)) n++;
+      key = `${key}#${n}`;
+    }
+    used.add(key);
+    keys.set(col, key);
+  }
+  return new Map(cols.map(c => [c.columnBinderName!, keys.get(c)!]));
+}
+
+/**
+ * Remap row cell keys from columnBinderName to caption (or design name).
  * Cell values are extracted: if value is an object with stringValue, use that.
  */
-export function mapRowCellKeys(rows: RepeaterRow[], columns: RepeaterColumn[]): Array<{ bookmark: string; cells: Record<string, string | null> }> {
-  const binderMap = buildBinderToCaptionMap(columns);
+export function mapRowCellKeys(rows: RepeaterRow[], columns: RepeaterColumn[], keyBy?: KeyBy): Array<{ bookmark: string; cells: Record<string, string | null> }> {
+  const binderMap = buildBinderToCaptionMap(columns, keyBy);
   return rows.map(row => ({
     bookmark: row.bookmark,
     cells: remapCells(row.cells, binderMap),

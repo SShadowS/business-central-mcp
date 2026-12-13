@@ -164,7 +164,7 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
           shown = shown.filter(f => f !== text);
         }
       }
-      fields = shown.map(toSectionField);
+      fields = shown.map(f => toSectionField(f));
       const groupVis = treeGroupVisibility(root);
       const usable = treeActions(root).filter(a => isEffectivelyVisible(root, a.controlPath, groupVis) && a.properties.enabled !== false);
       responses = [...new Set(usable

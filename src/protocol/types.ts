@@ -555,6 +555,8 @@ export interface RepeaterState {
 export interface RepeaterColumn {
   readonly controlPath: string;
   readonly caption: string;
+  /** The AL control name (wire DesignName), the cell key with keyBy 'designName'. */
+  readonly designName?: string;
   readonly type: string;
   readonly columnBinderName?: string;   // key that matches row.cells keys
   readonly columnBinderPath?: string;   // for filter column IDs
