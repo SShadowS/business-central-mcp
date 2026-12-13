@@ -133,6 +133,24 @@ function showsNothingRan(events: BCEvent[], replyStart: number): boolean {
 }
 
 /**
+ * Something the caller must see, so never hidden behind a refusal: a dialog, page, message or
+ * download, a validation error, or a `Result` from BC. Weaker than `!showsNothingRan`: a Bookmark
+ * or a FactBox's rows in the reply do not count.
+ */
+function showsEffect(events: BCEvent[], replyStart: number): boolean {
+  return events.some((e, i) => REPORTED_EVENTS.has(e.type)
+    || (i >= replyStart && !e.pushed && e.type === 'InvokeCompleted' && e.completedInteractions.some(c => c.result != null)))
+    || extractValidationErrors(events).some(v => v.Severity === 'Error');
+}
+
+/** A selected row the list held when the action was sent is gone after it: the action ran (#92). */
+function selectedRowsGone(before: FormState, after: FormState | undefined, selection: RowSelection): boolean {
+  const held = (f: FormState | undefined) => new Set(f?.rows.get(selection.controlPath)?.map(r => r.bookmark));
+  const was = held(before), now = held(after);
+  return selection.bookmarks.some(b => was.has(b) && !now.has(b));
+}
+
+/**
  * The enabled flag of every visible action in `form` with this SystemAction: tree action nodes
  * (Visible needs every ancestor group visible) and the repeaters' header/row actions.
  */
@@ -544,36 +562,27 @@ export class ActionService {
     const disabledWhenSent = offeredSystemAction(sentForm, systemAction).every(enabled => !enabled);
     this.repo.applyToPage(pageContextId, events.slice(replyStart));
 
-    // Multi-row selection gate. BC computes action enablement server-side
-    // (decompiled ActionControl.Enabled = Action.CanInvoke) and pushes
-    // Enabled=false when a page forbids the action for the current selection --
-    // e.g. the Customer list disables Delete once 2+ rows are selected, while
-    // setup lists (Payment Terms, Countries/Regions) keep it enabled. That
-    // Enabled=false rides in on the SELECT half of the invokeSequence, so it is
-    // already applied above. Invoking a disabled action is a silent server-side
-    // no-op (CanInvoke=false -> InvokeCore never runs), which previously
-    // returned success with nothing deleted. Detect it and fail loudly instead.
-    // Verified live: scripts/probe-action-enabled.ts.
+    // Multi-row selection gate. BC computes action enablement server-side (decompiled
+    // ActionControl.Enabled = Action.CanInvoke) and sends Enabled=false when a page forbids the
+    // action for the current selection: the Customer list disables Delete at 2+ rows, setup lists
+    // (Payment Terms, Countries/Regions) keep it. It rides in on the SELECT half, so
+    // `disabledWhenSent` has it. Invoking a disabled action is a silent no-op, so without proof
+    // that it ran the caller gets an error, not a success with nothing deleted. One disabled
+    // action is enough: live, page 22 keeps the row menu's Delete enabled. Custom AL actions (systemAction 0) are out of scope: the
+    // flag could be any action's.
     //
-    // Only gate when the invoke produced NO observable effect. A disabled action
-    // opens no dialog and no new form (Customers: just PropertyChanged Enabled
-    // =false). If the action DID fire -- a confirmation dialog or a new form
-    // appeared -- it was enabled; some pages grey the parent action while its
-    // modal is up, which would otherwise trip a false MultiRowActionUnavailable
-    // AND orphan the open dialog (we return before the DialogOpened handling
-    // below). Custom AL actions (systemAction 0) are intentionally out of scope:
-    // `find(systemAction === 0)` would be ambiguous across many actions.
-    const actionProducedEffect = events.some(e =>
-      e.type === 'DialogOpened' || (e.type === 'FormCreated' && e.formId !== form.formId),
-    );
-    if (!actionProducedEffect && selection && selection.bookmarks.length > 1 && systemAction !== 0) {
-      const updatedForm = this.repo.get(pageContextId)?.forms.get(form.formId);
-      const actionNode = updatedForm
-        ? treeActions(updatedForm.root).find(a => a.systemAction === systemAction)
-        : undefined;
-      if (actionNode?.properties.enabled === false) {
+    // The flag after the action proves nothing by itself: a delete that emptied the list disables
+    // Delete too (#92), so it only counts when the reply shows nothing ran.
+    if (selection && selection.bookmarks.length > 1 && systemAction !== 0) {
+      const nowForm = this.repo.get(pageContextId)?.forms.get(form.formId);
+      const disabledIn = (f: FormState | undefined) => f !== undefined && offeredSystemAction(f, systemAction).includes(false);
+      const unavailable = disabledWhenSent || disabledIn(sentForm)
+        ? !showsEffect(events, replyStart) && !selectedRowsGone(sentForm, nowForm, selection)
+        : disabledIn(nowForm) && showsNothingRan(events, replyStart);
+      if (unavailable) {
+        const caption = treeActions(sentForm.root).find(a => a.systemAction === systemAction)?.properties.caption;
         return err(new MultiRowActionUnavailableError(
-          actionNode.properties.caption ?? String(systemAction),
+          caption ?? String(systemAction),
           selection.bookmarks.length,
           { pageContextId, systemAction },
         ));
