@@ -34,8 +34,8 @@ export interface FakeBCServer {
 export type FakeScript = (req: FakeRequest, server: FakeBCServer) => void;
 
 /** CallbackResponseProperties handler that decodes to InvokeCompleted for `callbackId`. */
-export function invokeCompleted(callbackId: string): unknown {
-  return { handlerType: 'DN.CallbackResponseProperties', parameters: [{ SequenceNumber: 1, CompletedInteractions: [{ InvocationId: callbackId, Duration: 1 }] }] };
+export function invokeCompleted(callbackId: string, result?: unknown): unknown {
+  return { handlerType: 'DN.CallbackResponseProperties', parameters: [{ SequenceNumber: 1, CompletedInteractions: [{ InvocationId: callbackId, Duration: 1, ...(result === undefined ? {} : { Result: result }) }] }] };
 }
 
 export function createFakeBCSocket(script: FakeScript): { bcws: BCWebSocket; server: FakeBCServer } {

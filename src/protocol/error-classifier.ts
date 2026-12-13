@@ -38,6 +38,7 @@ function controlCaption(repo: PageContextRepository, formId: string, controlPath
  *   2. MessageToShow with messageType 'Error' or 'Fatal' -> BusinessError (source:'message')
  *   3. DialogOpened with MappingHint='ErrorDialog' -> BusinessError (source:'dialog')
  *   4. Page 700 "Error Messages" opened with an Error row -> BusinessError (source:'errorMessages')
+ *   5. The reply's own completion says Failed and nothing opened -> BusinessError (source:'result')
  *
  * Pure function — no side effects, no live BC interaction.
  */
@@ -101,8 +102,23 @@ export function classifyBusinessError(
     return new BusinessError({ bcText: errorText, severity: 'Error', source: 'errorMessages' });
   }
 
+  // 5. CompletedInteractionReason.Failed: LogicalAction.DoInvoke returned ValidationError (the form
+  //    has errors, the action never ran) or its ErrorHandler caught an exception. With a dialog or
+  //    page open the caller needs that instead.
+  const failed = events.some(e => e.type === 'InvokeCompleted' && !e.pushed
+    && e.completedInteractions.some(c => (c.result as { reason?: unknown } | null | undefined)?.reason === REASON_FAILED));
+  if (failed && !events.some(e => e.type === 'DialogOpened' || e.type === 'FormCreated')) {
+    return new BusinessError({
+      bcText: 'BC reported that the action failed, without a message. A field on the page may hold an invalid value.',
+      severity: 'Error', source: 'result',
+    });
+  }
+
   return null;
 }
+
+/** Decompiled CompletedInteractionReason: Default 0, Aborted 1, Failed 2. */
+const REASON_FAILED = 2;
 
 const ERROR_MESSAGES_PAGE_ID = 700;
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `bc_execute_action` no longer reports success for New, Delete, Edit, View or Refresh that BC
+  ignored because the action was disabled. FactBox updates BC pushed around its answer (for
+  example right after closing a page) used to read as proof the action ran, and one row in
+  `bookmarks` skipped the check altogether; both now answer `ACTION_DISABLED` (#88). A FactBox
+  refresh that BC puts inside the answer itself can still read as success.
+- An action BC itself reports as failed, without a message, is now a `BUSINESS_ERROR` instead of a
+  success (`bc_execute_action`, `bc_respond_dialog`, `bc_wizard_navigate`, `bc_write_data`).
+- Updates BC pushes before its answer are applied before it, so an older value no longer overwrites
+  a newer one.
+- Actions that exist only on a list (Delete on the Notes part) follow BC's enabled and disabled
+  updates instead of keeping the state from when the page opened.
+
 ## [3.4.0] - 2026-12-13
 
 ### Added
