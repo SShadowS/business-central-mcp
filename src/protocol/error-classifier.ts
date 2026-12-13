@@ -3,15 +3,15 @@ import { extractValidationErrors } from './mutation-result.js';
 import { extractRows } from './form-state.js';
 import { BusinessValidationError, BusinessError } from '../core/errors.js';
 import type { PageContextRepository } from './page-context-repo.js';
-import { fields as treeFields, fieldName } from './form-views.js';
+import { fields as treeFields, fieldName, type KeyBy } from './form-views.js';
 
-/** BC ValidationResults items as MCP field messages: caption-named field, controlPath, message, hint. */
-export function fieldMessages(items: ReadonlyArray<ValidationResultItem>, repo?: PageContextRepository): Array<{
+/** BC ValidationResults items as MCP field messages: caption-named (keyBy: design-named) field, controlPath, message, hint. */
+export function fieldMessages(items: ReadonlyArray<ValidationResultItem>, repo?: PageContextRepository, keyBy?: KeyBy): Array<{
   field?: string; controlPath?: string; message: string; hint?: string; severity: string;
 }> {
   return items.map(item => {
     const origin = item.OriginatingControl;
-    const field = origin && repo ? controlCaption(repo, origin.formId, origin.controlPath) : undefined;
+    const field = origin && repo ? controlCaption(repo, origin.formId, origin.controlPath, keyBy) : undefined;
     return {
       ...(field ? { field } : {}),
       ...(origin?.controlPath ? { controlPath: origin.controlPath } : {}),
@@ -23,10 +23,10 @@ export function fieldMessages(items: ReadonlyArray<ValidationResultItem>, repo?:
 }
 
 /** The caption of the field at `controlPath` on form `formId`, when a page context holds that form. */
-function controlCaption(repo: PageContextRepository, formId: string, controlPath: string): string | undefined {
+function controlCaption(repo: PageContextRepository, formId: string, controlPath: string, keyBy?: KeyBy): string | undefined {
   const root = repo.getByFormId(formId)?.forms.get(formId)?.root;
   const field = root && treeFields(root).find(f => f.controlPath === controlPath);
-  return (field && fieldName(field)) || undefined;
+  return (field && fieldName(field, keyBy)) || undefined;
 }
 
 /**
@@ -44,6 +44,7 @@ function controlCaption(repo: PageContextRepository, formId: string, controlPath
 export function classifyBusinessError(
   events: BCEvent[],
   repo?: PageContextRepository,
+  keyBy?: KeyBy,
 ): BusinessValidationError | BusinessError | null {
   // 1. Field-level validation errors (highest precedence)
   const allValidation = extractValidationErrors(events);
@@ -52,7 +53,7 @@ export function classifyBusinessError(
     const fieldErrors = errorItems.map(item => {
       const origin = item.OriginatingControl;
       return {
-        field: origin && repo ? controlCaption(repo, origin.formId, origin.controlPath) : undefined,
+        field: origin && repo ? controlCaption(repo, origin.formId, origin.controlPath, keyBy) : undefined,
         controlPath: origin?.controlPath,
         description: item.Description,
         descriptionShort: item.DescriptionShort,

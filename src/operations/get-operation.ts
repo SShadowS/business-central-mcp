@@ -3,7 +3,7 @@ import { InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildSection } from '../protocol/section-dto.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { findField } from '../protocol/form-views.js';
+import { resolveField, keyByOf } from '../protocol/form-views.js';
 import { readKeyFields } from './target-descriptor.js';
 import { digestInput, type OperationEntry, type OperationLedger } from '../mcp/operation-ledger.js';
 
@@ -87,6 +87,8 @@ export class GetOperationOperation {
     if (!bookmark) {
       return ok({ entry, readBackError: { code: 'NO_TARGET', message: 'The ledger entry has no record bookmark to re-open the page on.' } });
     }
+    // The recorded call's name space: its fields, row cells and written names are keyed that way.
+    const keyBy = keyByOf(target.args['keyBy']);
     const opened = await this.pageService.openPage(pageId, { bookmark });
     if (isErr(opened)) return opened;
     const ctx = opened.value;
@@ -102,7 +104,7 @@ export class GetOperationOperation {
       if (bookmark === target.page!.bookmark && landed !== undefined && landed !== bookmark) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} opened a different record (bookmark ${landed}) than the recorded one (${bookmark}); the recorded record no longer exists. A posting that fully ships and invoices a document deletes it.` } });
       }
-      const section = buildSection(ctx, sectionId);
+      const section = buildSection(ctx, sectionId, keyBy);
       if (!section) {
         return ok({ entry, readBackError: { code: 'SECTION_NOT_FOUND', message: `Section '${sectionId}' is not on page ${pageId}.` } });
       }
@@ -133,11 +135,15 @@ export class GetOperationOperation {
         // Named fields are looked up in the whole form tree: a written field can be
         // hidden in a fresh (view-mode, collapsed) page and so be absent from section.fields.
         // Same name resolution as bc_write_data: caption case-insensitively, or controlPath.
-        if (names.size > 0) readBack.fields = Object.fromEntries([...names].map(n => [n, (root && findField(root, n)?.properties.stringValue) ?? null]));
+        if (names.size > 0) {
+          // An ambiguous or missing name reads back as null, never as a guess.
+          const valueOf = (n: string) => { const m = root ? resolveField(root, n, keyBy) : undefined; return (m?.kind === 'one' ? m.node.properties.stringValue : undefined) ?? null; };
+          readBack.fields = Object.fromEntries([...names].map(n => [n, valueOf(n)]));
+        }
         else if (!target.keyFields?.some(k => !k.source)) readBack.fields = Object.fromEntries((section.fields ?? []).map(f => [f.name, f.value ?? null]));
         if (sectionId === 'header') {
           const linesId = [...ctx.sections.values()].find(s => s.kind === 'lines')?.sectionId;
-          const rows = linesId ? buildSection(ctx, linesId)?.rows : undefined;
+          const rows = linesId ? buildSection(ctx, linesId, keyBy)?.rows : undefined;
           if (rows) readBack.lines = rows.map(r => ({ bookmark: r.bookmark, cells: { ...r.cells } }));
         }
       }

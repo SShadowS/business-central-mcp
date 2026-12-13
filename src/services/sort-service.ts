@@ -8,18 +8,19 @@
 // (decompiled Microsoft.Dynamics.Framework.UI / BC28).
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError } from '../core/errors.js';
+import { ProtocolError, PageContextNotFoundError, SectionNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type { SortColumnInteraction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
+import { pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
 import type { Logger } from '../core/logger.js';
 
 export type SortDirection = 'asc' | 'desc';
 
 export class SortService {
-  private readonly current = new Map<string, { column: string; direction: SortDirection }>();
+  private readonly current = new Map<string, { names: { caption: string; designName: string }; direction: SortDirection }>();
 
   constructor(
     private readonly session: BCSession,
@@ -43,6 +44,7 @@ export class SortService {
     columnName: string,
     direction: SortDirection,
     sectionId?: string,
+    keyBy?: KeyBy,
   ): Promise<Result<PageContext, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
@@ -52,14 +54,9 @@ export class SortService {
     if (!resolved.repeater) return err(new ProtocolError('Page has no repeater -- cannot sort'));
 
     // Resolve the rcc column node by caption (case-insensitive), same as FilterService.
-    const column = resolved.repeater.columns.find(c =>
-      (c.properties.caption ?? '').toLowerCase() === columnName.toLowerCase()
-    );
-    if (!column) {
-      return err(new FieldNotFoundError(`Sort column not found: ${columnName}`, {
-        availableColumns: resolved.repeater.columns.map(c => c.properties.caption ?? '').filter(Boolean),
-      }));
-    }
+    const picked = pickColumn(resolved.repeater.columns, columnName, keyBy, 'Sort column not found');
+    if (isErr(picked)) return picked;
+    const column = picked.value;
 
     // SortOrder enum: Ascending=1, Descending=2
     // Reference: Microsoft.Dynamics.Framework.UI.SortOrder (decompiled BC28).
@@ -83,7 +80,10 @@ export class SortService {
 
     const updatedCtx = this.repo.get(pageContextId);
     if (!updatedCtx) return err(new ProtocolError('State lost after sort'));
-    this.current.set(sortKey(pageContextId, sectionId), { column: column.properties.caption ?? columnName, direction });
+    this.current.set(sortKey(pageContextId, sectionId), {
+      names: { caption: column.properties.caption ?? columnName, designName: controlName(column.properties, 'designName') },
+      direction,
+    });
     this.logger.info(`[Sort] Sort applied: ${columnName} ${direction}`);
     return ok(updatedCtx);
   }
@@ -93,8 +93,9 @@ export class SortService {
    * sort through a filter reset (recorded flow: clearFilters left Name desc in place).
    * ponytail: entries of closed pages are never dropped; a few bytes per page context.
    */
-  currentSort(pageContextId: string, sectionId?: string): { column: string; direction: SortDirection } | null {
-    return this.current.get(sortKey(pageContextId, sectionId)) ?? null;
+  currentSort(pageContextId: string, sectionId?: string, keyBy?: KeyBy): { column: string; direction: SortDirection } | null {
+    const s = this.current.get(sortKey(pageContextId, sectionId));
+    return s ? { column: keyBy === 'designName' ? s.names.designName : s.names.caption, direction: s.direction } : null;
   }
 }
 

@@ -5,14 +5,14 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVisibility as treeGroupVisibility, findField, fieldName as nameOf } from '../protocol/form-views.js';
+import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVisibility as treeGroupVisibility, resolveField, resolveColumn, unresolvedName, columnName, findField, fieldName as nameOf, type KeyBy } from '../protocol/form-views.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
 import { findByControlPath } from '../protocol/form-tree-walk.js';
 import { isFieldNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
-import { mapRowCellKeys, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
+import { mapRowCellKeys, toRepeaterColumn, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
 import { valueEchoed } from '../protocol/replay-safety.js';
 
 export interface FieldWriteResult {
@@ -126,24 +126,17 @@ export class DataService {
     private readonly logger: Logger,
   ) {}
 
-  readRows(pageContextId: string, sectionId?: string): Result<RepeaterRow[], ProtocolError> {
+  readRows(pageContextId: string, sectionId?: string, keyBy?: KeyBy): Result<RepeaterRow[], ProtocolError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId);
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
     if (!resolved.repeater) return ok([]);
-    const cols = resolved.repeater.columns.map(c => ({
-      controlPath: c.controlPath,
-      caption: c.properties.caption ?? '',
-      type: 'rcc' as const,
-      columnBinderName: c.columnBinder?.name,
-      columnBinderPath: c.columnBinder?.path,
-    }));
-    return ok(mapRowCellKeys([...resolved.rows], cols));
+    return ok(mapRowCellKeys([...resolved.rows], resolved.repeater.columns.map(toRepeaterColumn), keyBy));
   }
 
 
-  getTabs(pageContextId: string, sectionId?: string): Result<TabGroup[] | undefined, ProtocolError> {
+  getTabs(pageContextId: string, sectionId?: string, keyBy?: KeyBy): Result<TabGroup[] | undefined, ProtocolError> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId, 'header');
@@ -152,7 +145,7 @@ export class DataService {
     if (ts.length === 0) return ok(undefined);
     return ok(ts.map(t => ({
       caption: t.caption,
-      fields: t.fields.map(f => fieldNodeToControlField(resolved.form.root, f)),
+      fields: t.fields.map(f => fieldNodeToControlField(resolved.form.root, f, keyBy)),
     })));
   }
 
@@ -208,8 +201,9 @@ export class DataService {
     pageContextId: string,
     fieldName: string,
     value: string,
-    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number },
+    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
   ): Promise<Result<FieldWriteResult, ProtocolError>> {
+    const keyBy = options?.keyBy;
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, options?.sectionId, 'header');
@@ -227,20 +221,20 @@ export class DataService {
     }
 
     // Header/card field write
-    const fieldNode = findField(form.root, fieldName);
+    const match = resolveField(form.root, fieldName, keyBy);
     // A repeater column is not a form field: without a row target the lookup
     // above can only miss it. Say so instead of "Field not found".
-    const isColumn = resolved.repeater?.columns.some(c => (c.properties.caption ?? '').toLowerCase() === fieldName.toLowerCase());
-    if (!fieldNode && isColumn) {
+    if (match.kind !== 'one' && resolved.repeater && resolveColumn(resolved.repeater.columns, fieldName, keyBy).kind !== 'none') {
       return err(new ProtocolError(
         `'${fieldName}' is a column of a list of rows: pass rowIndex or bookmark to write it.${emptyRowsHint(ctx, resolved.rows.length)}`,
       ));
     }
-    if (!fieldNode) {
-      return err(new FieldNotFoundError(`Field not found: ${fieldName}`, {
-        availableFields: treeFields(form.root).map(f => nameOf(f) || f.controlPath),
-      }));
+    if (match.kind !== 'one') {
+      return err(unresolvedName(match, fieldName, new FieldNotFoundError(`Field not found: ${fieldName}`, {
+        availableFields: treeFields(form.root).map(f => nameOf(f, keyBy) || f.controlPath),
+      })));
     }
+    const fieldNode = match.node;
 
     const visible = isEffectivelyVisible(form.root, fieldNode.controlPath, treeGroupVisibility(form.root));
     const reasons = unwritableReasons(fieldNode.properties, visible);
@@ -284,7 +278,7 @@ export class DataService {
   async writeFields(
     pageContextId: string,
     fields: Record<string, string>,
-    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number },
+    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
   ): Promise<Result<WriteFieldsResult, ProtocolError>> {
     const results: FieldWriteResult[] = [];
     const allEvents: BCEvent[] = [];
@@ -300,7 +294,7 @@ export class DataService {
       const index = resolved && !('error' in resolved) && resolved.repeater
         ? resolved.rows.findIndex(r => r.bookmark === bookmark) : -1;
       // rawRowIndex: a position in BC's loaded rows (a draft row is not in the shown view).
-      if (index >= 0) options = { sectionId: options.sectionId, rawRowIndex: index };
+      if (index >= 0) options = { sectionId: options.sectionId, rawRowIndex: index, keyBy: options.keyBy };
     }
     for (const [name, value] of Object.entries(fields)) {
       const result = await this.writeField(pageContextId, name, value, options);
@@ -324,7 +318,7 @@ export class DataService {
     rows: readonly RepeaterRow[],
     fieldName: string,
     value: string,
-    options: { bookmark?: string; rowIndex?: number; rawRowIndex?: number },
+    options: { bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
   ): Promise<Result<FieldWriteResult, ProtocolError>> {
     let bookmark = options.bookmark;
     if (!bookmark && options.rawRowIndex !== undefined) {
@@ -345,12 +339,13 @@ export class DataService {
     }
     if (!bookmark) return err(new ProtocolError('No bookmark or rowIndex provided for line cell write'));
 
-    const col = repeater.columns.find(c => (c.properties.caption ?? '').toLowerCase() === fieldName.toLowerCase());
-    if (!col) {
-      return err(new FieldNotFoundError(`Column '${fieldName}' not found in repeater.`, {
-        availableColumns: repeater.columns.map(c => c.properties.caption ?? '').filter(Boolean),
-      }));
+    const colMatch = resolveColumn(repeater.columns, fieldName, options.keyBy);
+    if (colMatch.kind !== 'one') {
+      return err(unresolvedName(colMatch, fieldName, new FieldNotFoundError(`Column '${fieldName}' not found in repeater.`, {
+        availableColumns: repeater.columns.map(c => columnName(c, options.keyBy)).filter(Boolean),
+      })));
     }
+    const col = colMatch.node;
     const reasons = unwritableReasons(col.properties);
     if (reasons.length > 0) return err(notWritableError('Column', fieldName, reasons, { pageContextId, controlPath: col.controlPath }));
     // A row's cells carry their own editable/enabled (DataLoaded, written only when

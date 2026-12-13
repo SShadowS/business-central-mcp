@@ -7,6 +7,7 @@ import {
   TabNotFoundError,
   PageNotFoundError,
   FieldNotFoundError,
+  AmbiguousFieldError,
   ProtocolError,
   InvalidBookmarkError,
   errorHint,
@@ -32,6 +33,8 @@ describe('typed local errors', () => {
     [new TabNotFoundError('Gen', ['General', 'Invoicing']), 'TAB_NOT_FOUND', 'validation', { availableTabs: ['General', 'Invoicing'] }],
     [new PageNotFoundError('999999'), 'PAGE_NOT_FOUND', 'validation', { pageId: '999999' }],
     [new FieldNotFoundError('Field not found: X', { availableFields: ['Name'] }), 'FIELD_NOT_FOUND', 'validation', { availableFields: ['Name'] }],
+    [new AmbiguousFieldError('Dup', [{ caption: 'A', controlPath: 'server:c[0]' }, { caption: 'B', controlPath: 'server:c[1]' }]), 'AMBIGUOUS_FIELD', 'validation',
+      { candidates: [{ caption: 'A', controlPath: 'server:c[0]' }, { caption: 'B', controlPath: 'server:c[1]' }] }],
   ])('%s renders as its own code with structured details, never ambiguous', (e, code, category, details) => {
     const body = toBcErrorBody('bc_tool', e);
     expect(body.error).toMatchObject({ code, category, retryable: false, details });

@@ -6,8 +6,8 @@ import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, tabs as treeTabs } from '../protocol/form-views.js';
-import { buildBinderToCaptionMap } from '../protocol/row-mapping.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
+import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { AddInScriptScanner } from '../services/addin-scripts.js';
@@ -25,6 +25,8 @@ export interface ReadDataInput {
   includeActions?: boolean;
   /** List each add-in's events, scanned from its scripts. */
   includeAddInEvents?: boolean;
+  /** Name space of every field and column name in this call: the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 export interface ReadDataOutput {
@@ -68,7 +70,7 @@ export class ReadDataOperation {
     }
 
     if (input.filters && input.filters.length > 0) {
-      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section);
+      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy);
       if (isErr(filterResult)) return filterResult;
     }
 
@@ -77,7 +79,7 @@ export class ReadDataOperation {
     // result, so any prior scroll offset is discarded (which is correct: the
     // caller's range is applied to the freshly sorted result set).
     if (input.sort) {
-      const sortResult = await this.sortService.applySort(input.pageContextId, input.sort.column, input.sort.direction, input.section);
+      const sortResult = await this.sortService.applySort(input.pageContextId, input.sort.column, input.sort.direction, input.section, input.keyBy);
       if (isErr(sortResult)) return sortResult;
     }
 
@@ -109,7 +111,7 @@ export class ReadDataOperation {
     const ctx = this.repo.get(input.pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(input.pageContextId));
 
-    const section = buildSection(ctx, sectionId);
+    const section = buildSection(ctx, sectionId, input.keyBy);
     if (!section) {
       // The list rides in the message: ProtocolError context never reaches the MCP client.
       const availableSections = Array.from(ctx.sections.keys());
@@ -125,7 +127,7 @@ export class ReadDataOperation {
     }
 
     if (input.tab && materialized.fields) {
-      const tabsResult = this.dataService.getTabs(input.pageContextId, input.section);
+      const tabsResult = this.dataService.getTabs(input.pageContextId, input.section, input.keyBy);
       if (isOk(tabsResult) && tabsResult.value) {
         const matchingTab = tabsResult.value.find(t => t.caption.toLowerCase() === input.tab!.toLowerCase());
         if (!matchingTab) {
@@ -162,10 +164,7 @@ export class ReadDataOperation {
         // a repeated caption). With rows, only a key the rows carry counts: a picture column's
         // cells are dropped, so it returns nothing and is reported.
         if (!anyRows && !('error' in resolvedForCols) && resolvedForCols.repeater) {
-          const keys = buildBinderToCaptionMap(resolvedForCols.repeater.columns.map(c => ({
-            controlPath: c.controlPath, caption: c.properties.caption ?? '', type: 'rcc' as const,
-            columnBinderName: c.columnBinder?.name,
-          })));
+          const keys = buildBinderToCaptionMap(resolvedForCols.repeater.columns.map(toRepeaterColumn), input.keyBy);
           for (const key of keys.values()) if (wanted.has(key.toLowerCase())) found.add(key.toLowerCase());
         }
         if (materialized.cellActions) {
@@ -188,7 +187,7 @@ export class ReadDataOperation {
           const tabList = resolvedForCols.section.kind === 'header' ? treeTabs(root) : [];
           const tabOf = (path: string) => tabList.find(t => path.startsWith(`${t.controlPath}/`))?.caption;
           for (const node of treeFields(root)) {
-            const name = fieldName(node).toLowerCase();
+            const name = fieldName(node, input.keyBy).toLowerCase();
             if (!name || !wanted.has(name)) continue;
             if (isEffectivelyVisible(root, node.controlPath, groupVis)) continue;
             const tab = tabOf(node.controlPath);
@@ -200,7 +199,7 @@ export class ReadDataOperation {
             const groupsVisible = ancestorGroupPaths(root, node.controlPath).every(g => groupVis.get(g) !== false);
             const uncalculated = node.properties.flowField === true && node.properties.visible === false && groupsVisible;
             hidden.push({
-              ...toSectionField(node), editable: false, hidden: true,
+              ...toSectionField(node, input.keyBy), editable: false, hidden: true,
               ...(uncalculated ? { uncalculated: true as const } : {}),
               ...(tab ? { tab } : {}),
             });
@@ -217,8 +216,8 @@ export class ReadDataOperation {
       // sort (BC keeps a sort through clearFilters, recorded flow 2026-11-24).
       materialized = {
         ...materialized,
-        filters: this.filterService.activeFilters(input.pageContextId, input.section),
-        sort: this.sortService.currentSort(input.pageContextId, input.section),
+        filters: this.filterService.activeFilters(input.pageContextId, input.section, input.keyBy),
+        sort: this.sortService.currentSort(input.pageContextId, input.section, input.keyBy),
       };
     }
 

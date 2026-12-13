@@ -9,6 +9,8 @@ import {
   type ActionNode, type AddInNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterColumnNode, type RepeaterNode,
 } from './form-node.js';
 import { walkTree } from './form-tree-walk.js';
+import { ok, err, type Result } from '../core/result.js';
+import { AmbiguousFieldError, FieldNotFoundError, type ProtocolError } from '../core/errors.js';
 
 const NON_TAB_HINTS = new Set(['TOOLBAR', 'ACTIONBAR', 'PromptActions', 'CommandBarHelpGroup', 'CommandBarLayoutGroup']);
 
@@ -61,11 +63,19 @@ export function fieldName(f: FieldNode, keyBy?: KeyBy): string {
  */
 export type KeyBy = 'caption' | 'designName';
 
+/** A `keyBy` read from untyped input (a ledger entry's recorded args): only 'designName' counts, anything else is the caption. */
+export const keyByOf = (value: unknown): KeyBy | undefined => (value === 'designName' ? value : undefined);
+
 /** A control's name in `keyBy`'s name space: design name first, else caption (caption mode: the reverse). '' when it has neither. */
 export function controlName(props: NodeProperties, keyBy?: KeyBy): string {
   return keyBy === 'designName'
     ? props.designName || props.caption || ''
     : props.caption || props.designName || '';
+}
+
+/** A repeater column's name in `keyBy`'s name space: its caption (caption mode never falls back to the design name), '' when it has none. */
+export function columnName(c: { properties: NodeProperties }, keyBy?: KeyBy): string {
+  return keyBy === 'designName' ? controlName(c.properties, keyBy) : c.properties.caption ?? '';
 }
 
 /** The field a tool's field name addresses: name (case-insensitive, see fieldName) or exact controlPath. */
@@ -109,6 +119,31 @@ export function resolveField(root: FormNode, name: string, keyBy?: KeyBy): NameM
   if (exact) return { kind: 'one', node: exact };
   const rcPaths = [...repeaters(root).keys()];
   return resolveByDesignName(fields(root).filter(f => !rcPaths.some(p => f.controlPath.startsWith(`${p}/`))), name);
+}
+
+/**
+ * The error for a name that did not resolve to one control: AMBIGUOUS_FIELD for several, else
+ * `notFound` (the caller's own message and available names), reworded when the name is the
+ * caption of controls that have a design name.
+ */
+export function unresolvedName(match: Exclude<NameMatch<{ controlPath: string; properties: NodeProperties }>, { kind: 'one' }>, name: string, notFound: FieldNotFoundError): ProtocolError {
+  if (match.kind === 'ambiguous') {
+    return new AmbiguousFieldError(name, match.nodes.map(n => ({ caption: n.properties.caption ?? '', controlPath: n.controlPath })));
+  }
+  if (match.captionOf.length === 0) return notFound;
+  return new FieldNotFoundError(
+    `'${name}' is a caption, not a design name, and keyBy designName never matches captions: use ${match.captionOf.map(n => `'${n}'`).join(', ')}, or repeat the call without keyBy. Nothing was sent.`,
+    { availableFields: notFound.availableFields, availableColumns: notFound.availableColumns },
+  );
+}
+
+/** `resolveColumn` as a Result, with the caller's "not found" text (filter, sort). */
+export function pickColumn(columns: readonly RepeaterColumnNode[], name: string, keyBy: KeyBy | undefined, notFound: string): Result<RepeaterColumnNode, ProtocolError> {
+  const match = resolveColumn(columns, name, keyBy);
+  if (match.kind === 'one') return ok(match.node);
+  return err(unresolvedName(match, name, new FieldNotFoundError(`${notFound}: ${name}`, {
+    availableColumns: columns.map(c => columnName(c, keyBy)).filter(Boolean),
+  })));
 }
 
 /** The repeater column a name addresses in `keyBy`'s name space (no controlPath: callers that accept one check it first). */

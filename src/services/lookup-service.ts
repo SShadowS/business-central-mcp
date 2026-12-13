@@ -22,16 +22,16 @@
 //   remaps to column captions ("Code", "Name") via buildBinderToCaptionMap.
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError } from '../core/errors.js';
+import { ProtocolError, PageContextNotFoundError, FieldNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
 import { SystemAction } from '../protocol/types.js';
 import type { RepeaterRow } from '../protocol/types.js';
-import { fields as treeFields, repeaters as treeRepeaters } from '../protocol/form-views.js';
-import { mapRowCellKeys } from '../protocol/row-mapping.js';
+import { fields as treeFields, repeaters as treeRepeaters, resolveField, unresolvedName, fieldName, type KeyBy } from '../protocol/form-views.js';
+import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
-import type { FormNode } from '../protocol/form-node.js';
+import type { FieldNode, FormNode } from '../protocol/form-node.js';
 import { walkTree } from '../protocol/form-tree-walk.js';
 
 /** Same row shape as a page section's rows. */
@@ -66,7 +66,7 @@ export class LookupService {
   async lookup(
     pageContextId: string,
     fieldCaption: string,
-    opts?: { search?: string; maxRows?: number },
+    opts?: { search?: string; maxRows?: number; keyBy?: KeyBy },
   ): Promise<Result<LookupResult, ProtocolError>> {
     const maxRows = opts?.maxRows ?? DEFAULT_MAX_ROWS;
 
@@ -77,17 +77,23 @@ export class LookupService {
     const rootForm = ctx.forms.get(ctx.rootFormId);
     if (!rootForm) return err(new ProtocolError(`Root form not loaded for page: ${pageContextId}`));
 
-    // 2. Find the field by caption (case-insensitive)
+    // 2. Find the field by caption (case-insensitive); keyBy 'designName': by design name
+    const keyBy = opts?.keyBy;
     const lower = fieldCaption.toLowerCase();
-    const fieldNode = treeFields(rootForm.root).find(
-      f => (f.properties.caption ?? '').toLowerCase() === lower,
-    );
-    if (!fieldNode) {
-      const available = treeFields(rootForm.root)
-        .filter(f => f.properties.fieldActions?.lookup !== undefined)
-        .map(f => f.properties.caption ?? '')
-        .filter(Boolean);
-      return err(new ProtocolError(`Field not found: "${fieldCaption}"`, { lookupableFields: available }));
+    const available = () => treeFields(rootForm.root)
+      .filter(f => f.properties.fieldActions?.lookup !== undefined)
+      .map(f => (keyBy === 'designName' ? fieldName(f, keyBy) : f.properties.caption ?? ''))
+      .filter(Boolean);
+    let fieldNode: FieldNode | undefined;
+    if (keyBy === 'designName') {
+      const match = resolveField(rootForm.root, fieldCaption, keyBy);
+      if (match.kind !== 'one') {
+        return err(unresolvedName(match, fieldCaption, new FieldNotFoundError(`Field not found: "${fieldCaption}"`, { availableFields: available() })));
+      }
+      fieldNode = match.node;
+    } else {
+      fieldNode = treeFields(rootForm.root).find(f => (f.properties.caption ?? '').toLowerCase() === lower);
+      if (!fieldNode) return err(new ProtocolError(`Field not found: "${fieldCaption}"`, { lookupableFields: available() }));
     }
 
     // 3. Check field has a lookup
@@ -177,7 +183,7 @@ export class LookupService {
 
     // 10. Always cancel in finally (non-mutating cleanup)
     try {
-      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search);
+      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search, keyBy);
     } finally {
       try {
         await this.session.invoke(
@@ -201,6 +207,7 @@ export class LookupService {
     fieldCaption: string,
     maxRows: number,
     search?: string,
+    keyBy?: KeyBy,
   ): Promise<Result<LookupResult, ProtocolError>> {
     // Rows are already seeded from inline rc.Data.Rows.LoadedRows (see caller).
     // No LoadForm call is needed: BC returns only InvokeCompleted with no DataLoaded
@@ -227,14 +234,9 @@ export class LookupService {
     const repeaterNode = repeaterEntry.value;
     const rawRows = lookupForm.rows.get(repeaterNode.controlPath) ?? [];
 
-    const columns = repeaterNode.columns.map(c => ({
-      controlPath: c.controlPath,
-      caption: c.properties.caption ?? '',
-      type: 'rcc' as const,
-      columnBinderName: c.columnBinder?.name,
-    }));
-
-    const remapped = mapRowCellKeys([...rawRows], columns);
+    // keyBy 'designName': a lookup form's columns are generated (data column names such as "1"),
+    // so these keys are not language-independent labels; caption keys are the readable ones.
+    const remapped = mapRowCellKeys([...rawRows], repeaterNode.columns.map(toRepeaterColumn), keyBy);
     const rows: LookupRow[] = remapped.slice(0, maxRows);
 
     this.logger.info(`bc_lookup: "${fieldCaption}" -> ${rows.length} of ${remapped.length} loaded candidates (maxRows ${maxRows})`);

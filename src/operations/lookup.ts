@@ -2,12 +2,15 @@
 import type { Result } from '../core/result.js';
 import type { ProtocolError } from '../core/errors.js';
 import type { LookupService, LookupResult } from '../services/lookup-service.js';
+import type { KeyBy } from '../protocol/form-views.js';
 
 export interface LookupInput {
   pageContextId: string;
   field: string;
   search?: string;
   maxRows?: number;
+  /** Name space of `field` and of the row cell keys: the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 export type LookupOutput = LookupResult;
@@ -19,6 +22,7 @@ export class LookupOperation {
     return this.lookupService.lookup(input.pageContextId, input.field, {
       search: input.search,
       maxRows: input.maxRows,
+      keyBy: input.keyBy,
     });
   }
 }

@@ -3,12 +3,15 @@ import { ProtocolError } from '../core/errors.js';
 import type { NavigationService } from '../services/navigation-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import type { OpenedDialog, OpenedPage } from '../protocol/mutation-result.js';
+import type { KeyBy } from '../protocol/form-views.js';
 
 export interface NavigateInput {
   pageContextId: string;
   bookmark: string;
   action?: 'drill_down' | 'select';
   section?: string;
+  /** Name space of field and column names in the opened page's sections (drill_down): the caption (default) or the AL control name. */
+  keyBy?: KeyBy;
 }
 
 export interface NavigateOutput {
@@ -44,7 +47,7 @@ export class NavigateOperation {
           caption: r.targetPageContext.caption,
           pageType: r.targetPageContext.pageType,
         }],
-        sections: buildAllSections(r.targetPageContext),
+        sections: buildAllSections(r.targetPageContext, input.keyBy),
         stateVersion: r.targetPageContext.generation,
         changedSections: [],
         dialogsOpened: [],
