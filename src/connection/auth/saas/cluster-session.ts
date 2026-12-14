@@ -184,6 +184,13 @@ export class SaasClusterSession {
       headers,
       body: JSON.stringify({ subPath: `/tenant/${runtimeId}` }),
     });
+    if (page.res.status === 404) {
+      // BC Online dropped this endpoint (#97, 2026-12-13). The cookie it set is
+      // optional: without it the web server's AuthenticateToken uses the access
+      // token authenticateToken() sends (decompiled 28.3 AuthenticateServiceController).
+      this.log.info('saas-web: portal has no setcookie endpoint, continuing without the shared cookie');
+      return ok(undefined);
+    }
     if (page.res.status >= 400) {
       return err(new ConnectionError(`setcookie HTTP ${page.res.status}`));
     }
