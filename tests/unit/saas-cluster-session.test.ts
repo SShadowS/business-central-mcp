@@ -87,6 +87,21 @@ describe('SaasClusterSession', () => {
     expect(calls[0]!.headers['fce-csrf-token']).toBe('fce-tok');
   });
 
+  it('shareAuthCookie carries on when the portal no longer has the endpoint (404, #97)', async () => {
+    const { fetchFn } = recordFetch(() => new Response('', { status: 404 }));
+    const cap = capturingLogger();
+    const session = new SaasClusterSession(fetchFn, cap.logger);
+    expect(isOk(await session.shareAuthCookie(new CookieJar(), saas, RUNTIME, 'fce-tok'))).toBe(true);
+    expect(cap.lines.join('\n')).toContain('setcookie');
+  });
+
+  it.each([401, 403, 500])('shareAuthCookie still fails on HTTP %i', async (status) => {
+    const { fetchFn } = recordFetch(() => new Response('', { status }));
+    const session = new SaasClusterSession(fetchFn, capturingLogger().logger);
+    const result = await session.shareAuthCookie(new CookieJar(), saas, RUNTIME, 'fce-tok');
+    expect(isErr(result) && result.error.message).toBe(`setcookie HTTP ${status}`);
+  });
+
   it('authenticateToken posts to cluster /auth?tenant= and never /tab/', async () => {
     let rpc: { method?: string; params?: unknown[] } = {};
     const { fetchFn, calls } = recordFetch((_url, init) => {

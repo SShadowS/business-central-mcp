@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- BC Online: sessions open again after the portal stopped serving `/api/authcookie/setcookie`
+  (#97). Every page tool failed with `ENDPOINT_UNREACHABLE` / `setcookie HTTP 404`. The shared
+  cookie that call set is optional, so a 404 there no longer stops the sign-in.
+
 ## [3.5.0] - 2026-12-13
 
 ### Added
