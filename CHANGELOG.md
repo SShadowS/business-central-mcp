@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A list cell whose value the page hides (AL `HideValue`) read as the stored value, often "0",
+  because BC sends that value next to the blank text the page shows. It now reads `null`, as on the
+  page. A field that also has BlankZero or BlankNumbers is not covered: BC does not flag it.
+
 ## [3.5.1] - 2026-12-14
 
 ### Fixed
