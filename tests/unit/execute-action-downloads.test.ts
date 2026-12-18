@@ -12,7 +12,7 @@ describe('ExecuteActionOperation downloads', () => {
   it('captures downloads from the action events and returns them', async () => {
     const events = [{ type: 'FileDownloadReady', formId: '', relativeUrl: 'DynamicFileHandler.axd?fname=x.xlsx', style: '1' }];
     const actionService = { executeAction: vi.fn(async () => ({ ok: true, value: { success: true, events } })) } as never;
-    const repo = { get: vi.fn(() => ({ rootFormId: 'f', generation: 1, sections: new Map() })), getByFormId: vi.fn(() => undefined) } as never;
+    const repo = { get: vi.fn(() => ({ rootFormId: 'f', generation: 1, sections: new Map() })), getByFormId: vi.fn(() => undefined), listPageContextIds: vi.fn(() => ['p']) } as never;
     const nav = {} as never;
     const captured = { downloads: [{ fileName: 'x.xlsx', contentType: 'app/xlsx', sizeBytes: 4, style: 'download', bytes: 'AAAA' }], externalUris: [] };
     const capture = vi.fn(async () => captured);

@@ -86,6 +86,29 @@ export interface ShownMessage {
  * turns those into a BusinessError). Without this an action that reports its
  * result through `Message()` looked like it did nothing (#49).
  */
+/** Each open page context's root formId, taken before a call sends anything (see `closedPagesIn`). */
+export function pageRoots(repo: PageContextRepository): Map<string, string> {
+  const roots = new Map<string, string>();
+  for (const id of repo.listPageContextIds()) {
+    const root = repo.get(id)?.rootFormId;
+    if (root) roots.set(id, root);
+  }
+  return roots;
+}
+
+/**
+ * The page contexts this call's own events closed: open before it (`before`), gone now, and
+ * their root form has a `FormClosed` in `events` (BCSession derives it from BC's `State: 0`).
+ * Any page counts, not only the one the call targeted: a Delete on a list can close a card an
+ * earlier call opened from it. A page that went away outside these events (a stale dialog the
+ * modal reconcile closed, or a push between calls; both reach the repo through
+ * onBackgroundEvents) is not this call's outcome and is left out.
+ */
+export function closedPagesIn(repo: PageContextRepository, before: ReadonlyMap<string, string>, events: readonly BCEvent[]): string[] {
+  const closedForms = new Set(events.filter(e => e.type === 'FormClosed').map(e => e.formId));
+  return [...before].filter(([id, root]) => closedForms.has(root) && !repo.get(id)).map(([id]) => id);
+}
+
 export function collectMessages(events: BCEvent[]): ShownMessage[] {
   return events
     .filter((e): e is MessageToShowEvent => e.type === 'MessageToShow'

@@ -10,7 +10,7 @@ import { visibleRows } from '../protocol/row-mapping.js';
 import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
 import { cutLongStrings } from '../protocol/section-dto.js';
 import { decodeAddInCall } from '../protocol/business-chart.js';
-import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
 import type { FieldNode } from '../protocol/form-node.js';
@@ -110,6 +110,8 @@ export class ExecuteActionOperation {
 
   /** `input.section` is the internal section id here. */
   private async run(input: ExecuteActionInput): Promise<Result<ExecuteActionOutput, BCError>> {
+    // The open pages before anything is sent, for closedPages.
+    const before = pageRoots(this.repo);
     if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
@@ -166,7 +168,7 @@ export class ExecuteActionOperation {
       }
       const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
+      const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -179,7 +181,7 @@ export class ExecuteActionOperation {
       if (!isOk(result)) return result;
       const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
+      const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -196,7 +198,7 @@ export class ExecuteActionOperation {
       if (!isOk(result)) return result;
       const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
       if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
+      const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
       return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
     }
@@ -216,7 +218,7 @@ export class ExecuteActionOperation {
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
     if (bizErr !== null) return err(bizErr);
-    const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
+    const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
     const captured = await this.downloadService.capture(result.value.events);
     return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
   }
@@ -229,11 +231,12 @@ export class ExecuteActionOperation {
   async raiseAddInEvent(input: AddInEventInput): Promise<Result<AddInEventOutput, BCError>> {
     const section = resolveSectionId(this.repo.get(input.pageContextId), input.section);
     if (isErr(section)) return section;
+    const before = pageRoots(this.repo);
     const result = await this.actionService.raiseAddInEvent(input.pageContextId, section.value, input.addIn, input.event, input.args ?? []);
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo);
     if (bizErr !== null) return err(bizErr);
-    const out = await this.buildOutput(input.pageContextId, result.value);
+    const out = await this.buildOutput(input.pageContextId, result.value, before);
     const captured = await this.downloadService.capture(result.value.events);
     const calls = result.value.events
       .filter((e): e is AddInCalledEvent => e.type === 'AddInCalled' && e.controlPath === result.value.addInPath
@@ -278,7 +281,7 @@ export class ExecuteActionOperation {
     return ok(undefined);
   }
 
-  private async buildOutput(pageContextId: string, ar: ActionResult, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
+  private async buildOutput(pageContextId: string, ar: ActionResult, before: ReadonlyMap<string, string>, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
     // Only the header fields whose value this action changed (a value PropertyChanged on the
     // root form); listing every visible field cost ~5 KB per action (recorded flow, step 15).
     let updatedFields: Array<{ name: string; value?: string }> | undefined;
@@ -324,8 +327,9 @@ export class ExecuteActionOperation {
       ...(updatedFields ? { updatedFields } : {}),
       changedSections,
       openedPages,
-      // The page BC closed in this call (e.g. a posted document): its pageContextId no longer works.
-      closedPages: this.repo.get(pageContextId) ? [] : [pageContextId],
+      // The pages BC closed in this call, its pageContextId no longer works: the page itself (a
+      // posted document) or another one (a card a Delete on its list closed).
+      closedPages: closedPagesIn(this.repo, before, ar.events),
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
       messages: collectMessages(ar.events),

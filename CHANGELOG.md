@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `closedPages` of `bc_execute_action` and `bc_respond_dialog` only checked the page the call
+  targeted (or the page behind the dialog). It now lists every page whose form BC closed in the
+  call's answer, so a card that a Delete on its list closed no longer vanishes unreported. Pages
+  closed outside the answer (a stale dialog closed during recovery, an update between calls) are
+  still not listed.
+
 ## [3.5.1] - 2026-12-14
 
 ### Fixed

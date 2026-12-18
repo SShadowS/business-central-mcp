@@ -254,8 +254,8 @@ describe('LookupService and field actions', () => {
       success: true, events: [echo('F1', 'server:c[0]', 'new')], updatedState: repo.get('pc')!,
       formId: 'F1', systemAction: 0,
     };
-    const build = (keyBy?: 'designName') => (op as unknown as { buildOutput: (pc: string, ar: unknown, k?: string) => Promise<{ updatedFields?: unknown }> })
-      .buildOutput('pc', ar, keyBy);
+    const build = (keyBy?: 'designName') => (op as unknown as { buildOutput: (pc: string, ar: unknown, before: ReadonlyMap<string, string>, k?: string) => Promise<{ updatedFields?: unknown }> })
+      .buildOutput('pc', ar, new Map(), keyBy);
     expect((await build()).updatedFields).toEqual([{ name: 'Address', value: 'sell' }]);
     expect((await build('designName')).updatedFields).toEqual([{ name: 'Sell-to Address', value: 'sell' }]);
   });

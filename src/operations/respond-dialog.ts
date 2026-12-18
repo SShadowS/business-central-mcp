@@ -4,7 +4,7 @@ import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
-import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { actions as treeActions } from '../protocol/form-views.js';
@@ -73,11 +73,13 @@ export class RespondDialogOperation {
     if (top !== undefined && top !== input.dialogFormId && stack.includes(input.dialogFormId)) {
       return err(new DialogNotOnTopError(input.dialogFormId, top));
     }
-    // The page behind the dialog (not the dialog itself: `closed` reports that). An answer can
-    // close it (discard confirm "yes" on a card, a posting closing its document).
-    const hostPcId = this.reportPcId(ctx, input);
-    const watched = hostPcId === input.pageContextId && ctx.rootFormId === input.dialogFormId ? [] : [hostPcId];
-    const closedPages = (): string[] => watched.filter(id => !this.repo.get(id));
+    // closedPages: the pages this answer closed. The page behind the dialog (discard confirm
+    // "yes" on a card, a posting closing its document) or any other one (a card a Delete had
+    // opened). A dialog registered as its own page context is reported by `closed`, not here.
+    const dialogCtx = this.repo.getByFormId(input.dialogFormId);
+    const before = pageRoots(this.repo);
+    if (dialogCtx?.rootFormId === input.dialogFormId) before.delete(dialogCtx.pageContextId);
+    const closedPages = (events: BCEvent[]): string[] => closedPagesIn(this.repo, before, events);
 
     // "close" uses CloseForm instead of InvokeAction
     if (input.response === 'close') {
@@ -99,7 +101,7 @@ export class RespondDialogOperation {
       const closeCaptured = await this.downloadService.capture(closeResult.value);
       return ok({
         closed: formClosed(closeResult.value, input.dialogFormId),
-        closedPages: closedPages(),
+        closedPages: closedPages(closeResult.value),
         changedSections,
         dialogsOpened: newDialogs,
         requiresDialogResponse: newDialogs.length > 0,
@@ -172,7 +174,7 @@ export class RespondDialogOperation {
     const captured = await this.downloadService.capture(events);
     return ok({
       closed: formClosed(events, input.dialogFormId),
-      closedPages: closedPages(),
+      closedPages: closedPages(events),
       changedSections,
       dialogsOpened: newDialogs,
       requiresDialogResponse: newDialogs.length > 0,
