@@ -119,7 +119,9 @@ function buildField(obj: Record<string, unknown>, t: FieldType, controlPath: str
     // Sentinel: buildChildren skips nodes with these synthetic types.
     return makeUnknown(controlPath, '__placeholder__', {});
   }
-  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder) {
+  // A PromptDialog's message area starts empty and gets its text later as a Caption change
+  // (PromptDialogBuilder.BuildMessage): not a spacer.
+  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder && obj.MappingHint !== 'PromptMessage') {
     return makeUnknown(controlPath, '__spacer__', {});
   }
 

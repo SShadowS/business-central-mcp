@@ -156,7 +156,8 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   if (typeof raw.Children !== 'undefined') {
     try {
       const root = buildFormTree(raw.t === 'lf' ? raw : { ...raw, t: 'lf' });
-      let shown = treeFields(root).filter(f => f.properties.visible !== false && (fieldName(f) || f.properties.stringValue));
+      let shown = treeFields(root).filter(f => f.properties.visible !== false && f.properties.mappingHint !== 'PromptMessage'
+        && (fieldName(f) || f.properties.stringValue));
       if (kind === 'confirm' || kind === 'message' || kind === 'error') {
         // A MessageForm shows its text as a static string control (live cronus29: the discard
         // confirm's question is the caption of an `ssc` under server:c[0]/c[0]).

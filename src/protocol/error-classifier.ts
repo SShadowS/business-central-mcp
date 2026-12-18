@@ -38,7 +38,8 @@ function controlCaption(repo: PageContextRepository, formId: string, controlPath
  *   2. MessageToShow with messageType 'Error' or 'Fatal' -> BusinessError (source:'message')
  *   3. DialogOpened with MappingHint='ErrorDialog' -> BusinessError (source:'dialog')
  *   4. Page 700 "Error Messages" opened with an Error row -> BusinessError (source:'errorMessages')
- *   5. The reply's own completion says Failed and nothing opened -> BusinessError (source:'result')
+ *   5. The reply's own completion says Failed and nothing opened -> BusinessError (source:'result'),
+ *      with the message a PromptDialog shows for it when the action ran on one (`actionFormId`)
  *
  * Pure function — no side effects, no live BC interaction.
  */
@@ -46,6 +47,7 @@ export function classifyBusinessError(
   events: BCEvent[],
   repo?: PageContextRepository,
   keyBy?: KeyBy,
+  actionFormId?: string,
 ): BusinessValidationError | BusinessError | null {
   // 1. Field-level validation errors (highest precedence)
   const allValidation = extractValidationErrors(events);
@@ -109,13 +111,31 @@ export function classifyBusinessError(
   const failed = events.some(e => e.type === 'InvokeCompleted' && !e.pushed
     && e.completedInteractions.some(c => (c.result as { reason?: unknown } | null | undefined)?.reason === REASON_FAILED));
   if (failed && !events.some(e => e.type === 'DialogOpened' || e.type === 'FormCreated')) {
+    const shown = repo && actionFormId ? promptDialogMessage(repo, actionFormId) : undefined;
     return new BusinessError({
-      bcText: 'BC reported that the action failed, without a message. A field on the page may hold an invalid value.',
+      bcText: shown ?? 'BC reported that the action failed, without a message. A field on the page may hold an invalid value.',
       severity: 'Error', source: 'result',
     });
   }
 
   return null;
+}
+
+/**
+ * The text a PromptDialog (Copilot dialog) shows in its message area, or undefined. The area is a
+ * static string control on the dialog form with `MappingHint: "PromptMessage"` (decompiled
+ * PromptDialogBuilder.BuildMessage); its text is the control's Caption (StaticStringControl.Text).
+ * A failed prompt action leaves its error there instead of raising an error dialog
+ * (PromptDialogMessageHelper.SetMessageText), and every action clears it first
+ * (FormActionContext.BeforeActionInvoked -> ClearMessages, a Caption: null change). Live, BC Online
+ * 29.2: two failed Generate actions answered Result reason 2 with the error as the Caption of that
+ * control, and no error dialog.
+ */
+function promptDialogMessage(repo: PageContextRepository, formId: string): string | undefined {
+  const root = repo.getByFormId(formId)?.forms.get(formId)?.root;
+  const children = root && 'children' in root ? root.children : [];
+  const text = children.find(c => c.properties.mappingHint === 'PromptMessage')?.properties.caption?.trim();
+  return text || undefined;
 }
 
 /** Decompiled CompletedInteractionReason: Default 0, Aborted 1, Failed 2. */

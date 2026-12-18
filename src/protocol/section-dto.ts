@@ -301,7 +301,9 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
     // write. Captionless inputs stay (some dialogs only name their fields that way).
     const addInHost = (f: FieldNode) => !f.properties.caption && f.properties.editable === false && !f.properties.stringValue;
     out.fields = treeFields(root)
-      .filter(f => fieldName(f, keyBy) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
+      // A PromptDialog's message area is no field (its caption is the message text).
+      .filter(f => fieldName(f, keyBy) && !addInHost(f) && f.properties.mappingHint !== 'PromptMessage'
+        && isEffectivelyVisible(root, f.controlPath, groupVis))
       .map(f => {
         const tab = tabOf(f.controlPath);
         return tab ? { ...toSectionField(f, keyBy), tab } : toSectionField(f, keyBy);
