@@ -79,7 +79,9 @@ export class RespondDialogOperation {
     const dialogCtx = this.repo.getByFormId(input.dialogFormId);
     const before = pageRoots(this.repo);
     if (dialogCtx?.rootFormId === input.dialogFormId) before.delete(dialogCtx.pageContextId);
-    const closedPages = (events: BCEvent[]): string[] => closedPagesIn(this.repo, before, events);
+    // The page behind the dialog is reported whenever it is gone (the call acted on it).
+    const hostPcId = this.reportPcId(ctx, input);
+    const closedPages = (events: BCEvent[]): string[] => closedPagesIn(this.repo, before, events, [hostPcId]);
 
     // "close" uses CloseForm instead of InvokeAction
     if (input.response === 'close') {

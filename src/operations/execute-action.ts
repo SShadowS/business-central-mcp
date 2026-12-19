@@ -329,7 +329,7 @@ export class ExecuteActionOperation {
       openedPages,
       // The pages BC closed in this call, its pageContextId no longer works: the page itself (a
       // posted document) or another one (a card a Delete on its list closed).
-      closedPages: closedPagesIn(this.repo, before, ar.events),
+      closedPages: closedPagesIn(this.repo, before, ar.events, [pageContextId]),
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
       messages: collectMessages(ar.events),
