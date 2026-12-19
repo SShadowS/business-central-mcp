@@ -367,3 +367,95 @@ describe('a draft row re-keyed by BC mid-write', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 });
+
+// A row target (bookmark / rowIndex) is the same for every field of a bc_write_data call. Through
+// the tool's path (WriteDataOperation -> writeFields) a target that names no row was reported as
+// each field's failure inside an ok result (allSucceeded: false), without the INVALID_BOOKMARK
+// code 3.4.0 promised; on a section without rows it was ignored and the field written.
+describe('bc_write_data: a row target that names no row fails the call, nothing sent', () => {
+  const lines = () => {
+    const repo = open('pc:l', 'F1', {
+      Children: [{ t: 'rc', Columns: [
+        { t: 'rcc', Caption: 'Type', ColumnBinder: { Name: 'type' } },
+        { t: 'rcc', Caption: 'Quantity', ColumnBinder: { Name: 'qty' }, DesignName: 'Quantity' },
+      ] }],
+    });
+    repo.applyToPage('pc:l', [{
+      type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+      rows: [
+        { DataRowInserted: [0, { bookmark: 'B1', cells: { type: { stringValue: 'Item' } } }] },
+        { DataRowInserted: [1, { bookmark: 'DraftRecord1', cells: {} }] },
+      ],
+    } as BCEvent]);
+    return repo;
+  };
+  const write = async (repo: PageContextRepository, input: Record<string, unknown>) => {
+    const { data, invoke } = service(repo);
+    const res = await new WriteDataOperation(data, repo).execute({ pageContextId: 'pc:l', fields: { Type: 'Item', Quantity: '1' }, ...input } as never);
+    return { res, invoke };
+  };
+  const fieldErrors = (e: unknown) => (e as { fieldErrors: Array<{ path: string; message: string }> }).fieldErrors;
+
+  it('a bookmark that is no longer loaded: INVALID_BOOKMARK, sent false', async () => {
+    const { res, invoke } = await write(lines(), { bookmark: 'DraftRecord0' });
+    expect(!res.ok && res.error).toMatchObject({ code: 'INVALID_BOOKMARK', sent: false });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a rowIndex out of range: INPUT_VALIDATION_ERROR naming the loaded rows and newRowBookmark', async () => {
+    const { res, invoke } = await write(lines(), { rowIndex: 1 });
+    expect(!res.ok && res.error.code).toBe('INPUT_VALIDATION_ERROR');
+    if (!res.ok) expect(fieldErrors(res.error)).toEqual([{
+      path: 'rowIndex',
+      message: "Row index 1 out of range. Loaded rows: 0-0. To add a line, write to bookmark 'DraftRecord1' (the section's newRowBookmark).",
+    }]);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a rowIndex or bookmark on a section without rows is refused, not ignored', async () => {
+    for (const target of [{ rowIndex: 0 }, { bookmark: 'B1' }]) {
+      const { data, invoke } = service(card);
+      const res = await new WriteDataOperation(data, card).execute({ pageContextId: 'pc:card', fields: { Name: 'New' }, ...target });
+      expect(!res.ok && res.error.code).toBe('INPUT_VALIDATION_ERROR');
+      if (!res.ok) expect(fieldErrors(res.error)[0]!.path).toBe(Object.keys(target)[0]);
+      expect(invoke).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a direct DataService.writeField refuses a row target on a section without rows too', async () => {
+    const { data, invoke } = service(card);
+    const res = await data.writeField('pc:card', 'Name', 'New', { rowIndex: 5 });
+    expect(!res.ok && res.error.code).toBe('INPUT_VALIDATION_ERROR');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('an unknown page or section fails the call with its own code', async () => {
+    const repo = lines();
+    const { data } = service(repo);
+    const op = new WriteDataOperation(data, repo);
+    const page = await op.execute({ pageContextId: 'nope', fields: { Type: 'Item' } });
+    expect(!page.ok && page.error.code).toBe('PAGE_CONTEXT_NOT_FOUND');
+    const section = await op.execute({ pageContextId: 'pc:l', section: 'zzz', fields: { Type: 'Item' } });
+    expect(!section.ok && section.error.code).toBe('SECTION_NOT_FOUND');
+  });
+
+  it('the row target is checked before keyBy designName names', async () => {
+    const { res } = await write(lines(), { rowIndex: 9, keyBy: 'designName', fields: { NoSuchName: '1' } });
+    expect(!res.ok && res.error.code).toBe('INPUT_VALIDATION_ERROR');
+  });
+
+  // Guard, passes on master too: an empty bookmark names no row, so rowIndex picks it (as
+  // writeLineCell and the #54 re-key always read it); it must not become INVALID_BOOKMARK "".
+  it('an empty bookmark beside a rowIndex writes the rowIndex row', async () => {
+    const { res, invoke } = await write(lines(), { bookmark: '', rowIndex: 0, fields: { Quantity: '1' } });
+    expect(res.ok).toBe(true);
+    expect(invoke.mock.calls.map(c => c[0]).find(i => i.type === 'SetCurrentRow')).toMatchObject({ key: 'B1' });
+  });
+
+  it('an empty bookmark without rowIndex is refused, not read as a card field write', async () => {
+    const { res, invoke } = await write(lines(), { bookmark: '', fields: { Quantity: '1' } });
+    expect(!res.ok && res.error.code).toBe('INPUT_VALIDATION_ERROR');
+    if (!res.ok) expect(fieldErrors(res.error)[0]!.path).toBe('bookmark');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});

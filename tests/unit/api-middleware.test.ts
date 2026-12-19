@@ -6,6 +6,7 @@ import {
   ConnectionError,
   OAuthNotConfiguredError,
   DeviceLoginRequiredError,
+  InvalidBookmarkError,
   ProtocolError,
   SessionLostError,
   SignInRequiredError,
@@ -194,5 +195,16 @@ describe('bcErrorToHttp', () => {
     expect(body.internalUrl).toBeUndefined();
     expect(body.error).toBe('down');
     expect(body.code).toBe('CONNECTION_ERROR');
+  });
+});
+
+describe('bcErrorToHttp: a bookmark refused locally', () => {
+  it('says nothing was sent instead of the generic "BC ended the session" hint', () => {
+    const local = bcErrorToHttp(new InvalidBookmarkError('DraftRecord0', undefined, false)).body;
+    expect(local).toMatchObject({ code: 'INVALID_BOOKMARK', sent: false });
+    expect(local['hint']).toMatch(/^Nothing was sent and the page is still open/);
+    const sent = bcErrorToHttp(new InvalidBookmarkError('X1')).body;
+    expect(sent).toMatchObject({ code: 'INVALID_BOOKMARK', sent: true });
+    expect(sent['hint']).toMatch(/BC ended the session/);
   });
 });

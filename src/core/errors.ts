@@ -319,6 +319,9 @@ export class StaleContextError extends BCError {
   }
 }
 
+/** Next step for a bookmark refused locally (`sent: false`): nothing reached BC, so the session and page are intact. */
+export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open. Take a bookmark from the section\'s current rows (bc_read_data), or address the row by rowIndex, then call again.';
+
 export class InvalidBookmarkError extends BCError {
   public readonly bookmark: string;
   /** False when the bookmark was refused locally and nothing reached BC: the session and its pages are intact. */

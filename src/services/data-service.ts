@@ -1,5 +1,5 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { InvalidBookmarkError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError } from '../core/errors.js';
+import { InvalidBookmarkError, InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
@@ -115,6 +115,15 @@ function notWritableError(kind: 'Field' | 'Column', name: string, reasons: strin
   );
 }
 
+/** Why a rowIndex names no row: the rows that are loaded, and how to reach a new line. */
+function rowIndexOutOfRange(ctx: PageContext, rows: readonly RepeaterRow[], rowIndex: number): string {
+  const shown = visibleRows(rows);
+  const loaded = shown.length === 0 ? 'No rows are loaded.' : `Loaded rows: 0-${shown.length - 1}.`;
+  const draft = rows.find(isEmptyDraftRow);
+  const newLine = draft ? ` To add a line, write to bookmark '${draft.bookmark}' (the section's newRowBookmark).` : emptyRowsHint(ctx, rows.length);
+  return `Row index ${rowIndex} out of range. ${loaded}${newLine}`;
+}
+
 /** The form field a write names. */
 function pickWriteField(ctx: PageContext, resolved: ResolvedSection, fieldName: string, keyBy?: KeyBy): Result<FieldNode, ProtocolError> {
   const match = resolveField(resolved.form.root, fieldName, keyBy);
@@ -142,7 +151,41 @@ function pickWriteColumn(repeater: RepeaterNode, fieldName: string, keyBy?: KeyB
 
 /** The call addresses one row of a repeater, so its names are columns. */
 const targetsRow = (o?: { bookmark?: string; rowIndex?: number; rawRowIndex?: number }) =>
-  o?.bookmark !== undefined || o?.rowIndex !== undefined || o?.rawRowIndex !== undefined;
+  !!o?.bookmark || o?.rowIndex !== undefined || o?.rawRowIndex !== undefined;
+
+/**
+ * Why a write's row target names no row of the section, or undefined when it does (or there is
+ * none). Checked before anything is sent: a section without rows has nothing to target (before,
+ * the target was ignored and the field of that name written); a bookmark the section does not
+ * hold is refused as INVALID_BOOKMARK, since BC ends the session on it (#48); a rowIndex counts
+ * the rows bc_read_data shows. An empty bookmark names no row. rawRowIndex is internal (the #54
+ * re-key) and always taken from the loaded rows.
+ */
+function rowTargetError(
+  ctx: PageContext,
+  resolved: ResolvedSection,
+  options: { bookmark?: string; rowIndex?: number; rawRowIndex?: number } | undefined,
+  pageContextId: string,
+): BCError | undefined {
+  // An empty bookmark with no rowIndex is a target that names nothing; read as absent it would
+  // turn a line write into a write to a card field of that name, so refuse it.
+  if (options?.bookmark === '' && options.rowIndex === undefined && options.rawRowIndex === undefined) {
+    return new InputValidationError([{ path: 'bookmark', message: 'bookmark is empty. Pass a bookmark from bc_read_data, or rowIndex, to name the row; leave both out to write fields that are not in a row.' }]);
+  }
+  if (!options || !targetsRow(options) || options.rawRowIndex !== undefined) return undefined;
+  const { bookmark, rowIndex } = options;
+  if (!resolved.repeater) {
+    const path = bookmark ? 'bookmark' : 'rowIndex';
+    return new InputValidationError([{ path, message: `${path} was given, but the section has no rows. Leave ${path} out to write its fields, or name a section with rows (e.g. section: "lines").` }]);
+  }
+  if (bookmark) {
+    return resolved.rows.some(r => r.bookmark === bookmark) ? undefined : new InvalidBookmarkError(bookmark, { pageContextId }, false);
+  }
+  if (rowIndex !== undefined && !visibleRows(resolved.rows)[rowIndex]) {
+    return new InputValidationError([{ path: 'rowIndex', message: rowIndexOutOfRange(ctx, resolved.rows, rowIndex) }]);
+  }
+  return undefined;
+}
 
 function unconfirmedWarning(name: string): string {
   return `BC did not echo a stored value for '${name}', so the write is not confirmed. BC echoes only a value that changed, so this is also what rewriting the current value looks like; read the field back to verify.`;
@@ -231,11 +274,13 @@ export class DataService {
     fieldName: string,
     value: string,
     options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
-  ): Promise<Result<FieldWriteResult, ProtocolError>> {
+  ): Promise<Result<FieldWriteResult, BCError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, options?.sectionId, 'header');
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
+    const targetError = rowTargetError(ctx, resolved, options, pageContextId);
+    if (targetError) return err(targetError);
 
     const { form } = resolved;
 
@@ -296,22 +341,29 @@ export class DataService {
     pageContextId: string,
     fields: Record<string, string>,
     options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
-  ): Promise<Result<WriteFieldsResult, ProtocolError>> {
+  ): Promise<Result<WriteFieldsResult, BCError>> {
     const results: FieldWriteResult[] = [];
     const allEvents: BCEvent[] = [];
+    // What is the same for every field of the call fails the call once, before anything is sent,
+    // instead of repeating as each field's failure in an ok result: the page, the section and the
+    // row target (INVALID_BOOKMARK with sent: false for a stale bookmark, as bc_execute_action and
+    // bc_navigate answer it; INPUT_VALIDATION_ERROR for a rowIndex out of range or a target on a
+    // section without rows).
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    const resolved = resolveSection(ctx, options?.sectionId, 'header');
+    if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
+    const targetError = rowTargetError(ctx, resolved, options, pageContextId);
+    if (targetError) return err(targetError);
     // keyBy 'designName' refuses a name instead of guessing, and the refusal says nothing was
     // sent: resolve every name before the first SaveValue and fail the whole call (which also
     // keeps the error code and candidates). Caption mode keeps its per-field failures.
     if (options?.keyBy === 'designName') {
-      const ctx = this.repo.get(pageContextId);
-      const resolved = ctx ? resolveSection(ctx, options.sectionId, 'header') : undefined;
-      if (ctx && resolved && !('error' in resolved)) {
-        for (const name of Object.keys(fields)) {
-          const picked: Result<unknown, ProtocolError> = resolved.repeater && targetsRow(options)
-            ? pickWriteColumn(resolved.repeater, name, options.keyBy)
-            : pickWriteField(ctx, resolved, name, options.keyBy);
-          if (isErr(picked) && (picked.error instanceof FieldNotFoundError || picked.error instanceof AmbiguousFieldError)) return picked;
-        }
+      for (const name of Object.keys(fields)) {
+        const picked: Result<unknown, ProtocolError> = resolved.repeater && targetsRow(options)
+          ? pickWriteColumn(resolved.repeater, name, options.keyBy)
+          : pickWriteField(ctx, resolved, name, options.keyBy);
+        if (isErr(picked) && (picked.error instanceof FieldNotFoundError || picked.error instanceof AmbiguousFieldError)) return picked;
       }
     }
     // Address a bookmarked row by its index for the whole call: writing a draft row
@@ -320,11 +372,8 @@ export class DataService {
     // cronus291: "No." inserted the Sales Line, then "Quantity" by DraftRecord268 hit
     // InvalidBookmarkException, which ends the session).
     const bookmark = options?.bookmark;
-    if (options && bookmark !== undefined && options.rowIndex === undefined) {
-      const ctx = this.repo.get(pageContextId);
-      const resolved = ctx ? resolveSection(ctx, options.sectionId, 'header') : undefined;
-      const index = resolved && !('error' in resolved) && resolved.repeater
-        ? resolved.rows.findIndex(r => r.bookmark === bookmark) : -1;
+    if (options && bookmark && options.rowIndex === undefined && resolved.repeater) {
+      const index = resolved.rows.findIndex(r => r.bookmark === bookmark);
       // rawRowIndex: a position in BC's loaded rows (a draft row is not in the shown view).
       if (index >= 0) options = { sectionId: options.sectionId, rawRowIndex: index, keyBy: options.keyBy };
     }
@@ -334,7 +383,9 @@ export class DataService {
         // The value may have reached BC: fail the call (the replay ledger records it as
         // unknown) instead of a definite per-field failure, and send nothing more.
         if (result.error instanceof WriteInvokeError) return result;
-        results.push({ fieldName: name, controlPath: '', success: false, error: result.error.message });
+        // A field's own refusal reads as the field's error, without InputValidationError's prefix.
+        const error = result.error instanceof InputValidationError ? result.error.fieldErrors.map(f => f.message).join(' ') : result.error.message;
+        results.push({ fieldName: name, controlPath: '', success: false, error });
       } else {
         results.push(result.value);
         if (result.value.events) allEvents.push(...result.value.events);
@@ -351,7 +402,7 @@ export class DataService {
     fieldName: string,
     value: string,
     options: { bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
-  ): Promise<Result<FieldWriteResult, ProtocolError>> {
+  ): Promise<Result<FieldWriteResult, BCError>> {
     let bookmark = options.bookmark;
     if (!bookmark && options.rawRowIndex !== undefined) {
       bookmark = rows[options.rawRowIndex]?.bookmark;
@@ -359,15 +410,8 @@ export class DataService {
     if (!bookmark && options.rowIndex !== undefined) {
       // rowIndex counts the rows bc_read_data shows (empty draft rows left out).
       const shown = visibleRows(rows);
-      const row = shown[options.rowIndex];
-      if (!row) {
-        const ctx = this.repo.get(pageContextId)!;
-        const loaded = shown.length === 0 ? 'No rows are loaded.' : `Loaded rows: 0-${shown.length - 1}.`;
-        const draft = rows.find(isEmptyDraftRow);
-        const newLine = draft ? ` To add a line, write to bookmark '${draft.bookmark}' (the section's newRowBookmark).` : emptyRowsHint(ctx, rows.length);
-        return err(new ProtocolError(`Row index ${options.rowIndex} out of range. ${loaded}${newLine}`));
-      }
-      bookmark = row.bookmark;
+      // In range: writeField checked the target (rowTargetError) before calling here.
+      bookmark = shown[options.rowIndex]?.bookmark;
     }
     if (!bookmark) return err(new ProtocolError('No bookmark or rowIndex provided for line cell write'));
 
