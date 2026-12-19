@@ -38,7 +38,8 @@ function controlCaption(repo: PageContextRepository, formId: string, controlPath
  *   2. MessageToShow with messageType 'Error' or 'Fatal' -> BusinessError (source:'message')
  *   3. DialogOpened with MappingHint='ErrorDialog' -> BusinessError (source:'dialog')
  *   4. Page 700 "Error Messages" opened with an Error row -> BusinessError (source:'errorMessages')
- *   5. The reply's own completion says Failed and nothing opened -> BusinessError (source:'result')
+ *   5. The reply's own completion says Failed and nothing opened -> BusinessError (source:'result'),
+ *      with the message a PromptDialog shows for it when the action ran on one (`actionFormId`)
  *
  * Pure function — no side effects, no live BC interaction.
  */
@@ -46,6 +47,7 @@ export function classifyBusinessError(
   events: BCEvent[],
   repo?: PageContextRepository,
   keyBy?: KeyBy,
+  actionFormId?: string,
 ): BusinessValidationError | BusinessError | null {
   // 1. Field-level validation errors (highest precedence)
   const allValidation = extractValidationErrors(events);
@@ -109,14 +111,43 @@ export function classifyBusinessError(
   const failed = events.some(e => e.type === 'InvokeCompleted' && !e.pushed
     && e.completedInteractions.some(c => (c.result as { reason?: unknown } | null | undefined)?.reason === REASON_FAILED));
   if (failed && !events.some(e => e.type === 'DialogOpened' || e.type === 'FormCreated')) {
+    const shown = repo && actionFormId ? promptDialogMessage(repo, actionFormId) : undefined;
     return new BusinessError({
-      bcText: 'BC reported that the action failed, without a message. A field on the page may hold an invalid value.',
+      bcText: shown ?? 'BC reported that the action failed, without a message. A field on the page may hold an invalid value.',
       severity: 'Error', source: 'result',
     });
   }
 
   return null;
 }
+
+/**
+ * The error a PromptDialog (Copilot dialog) shows in its message area for the action that just
+ * failed, or undefined. Live, BC Online 29.2: two failed Generate actions answered Result reason 2
+ * with no error dialog, the error being the Caption of a static string control on the dialog form
+ * (`server:c[5]`, StyleView 5 on the first failure; the second sent no StyleView, unchanged).
+ *
+ * PromptDialogMessageHelper (decompiled BC 29.0/29.1) finds that area as the form's direct child
+ * StaticStringControl named "Message"; SetMessageText puts an error there styled Attention (5),
+ * DisplayCustomMessages a message the AL logged during the action styled Standard (1), and
+ * ClearMessages (FormActionContext.BeforeActionInvoked, before every action) sets it to null,
+ * which the Caption getter sends as "" (ControlAmbientPropertyHelper defaults to string.Empty).
+ * On the wire it carries `MappingHint: "PromptMessage"` (PromptDialogBuilder.BuildMessage in
+ * Microsoft.Dynamics.Nav.Client.Builder.dll, decompiled from the 29.0 platform; not in
+ * reference/). DisplayCustomMessages runs after a failed action too (actionControl.Invoke
+ * returns the failure instead of throwing), so a Standard-styled text is a logged message, not
+ * the error, and is not used.
+ */
+function promptDialogMessage(repo: PageContextRepository, formId: string): string | undefined {
+  const root = repo.getByFormId(formId)?.forms.get(formId)?.root;
+  const children = root && 'children' in root ? root.children : [];
+  const area = children.find(c => c.properties.mappingHint === 'PromptMessage');
+  if (!area || area.properties.styleView === STYLE_VIEW_STANDARD) return undefined;
+  return area.properties.caption?.trim() || undefined;
+}
+
+/** Decompiled `StyleView.Standard`: how PromptDialogMessageHelper styles a logged message. */
+const STYLE_VIEW_STANDARD = 1;
 
 /** Decompiled CompletedInteractionReason: Default 0, Aborted 1, Failed 2. */
 const REASON_FAILED = 2;

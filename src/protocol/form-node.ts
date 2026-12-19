@@ -44,6 +44,13 @@ export interface NodeProperties {
    */
   readonly promptAction?: number;
   /**
+   * The control's StyleView ordinal (wire `StyleView`, LogicalControlSerializer; None 0 omitted):
+   * Standard 1, Attention 5, ... (decompiled `StyleView`). A PromptDialog's message area uses
+   * Attention for an action's error and Standard for a message the AL logged
+   * (PromptDialogMessageHelper.SetMessageText, NavPromptDialog.DisplayCustomMessages).
+   */
+  readonly styleView?: number;
+  /**
    * True when the control's `ExpressionProperties` set includes `Visible`.
    * BC emits this marker on group containers (gc) that have a computed Visible
    * binding — typically wizard step gcs. Used to detect dynamic-step groups

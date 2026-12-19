@@ -166,7 +166,7 @@ export class ExecuteActionOperation {
         }
         return result;
       }
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy, result.value.formId);
       if (bizErr !== null) return err(bizErr);
       const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
@@ -179,7 +179,7 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.executeOnCue(input.pageContextId, input.section, input.cue);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy, result.value.formId);
       if (bizErr !== null) return err(bizErr);
       const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
@@ -196,7 +196,7 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
+      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy, result.value.formId);
       if (bizErr !== null) return err(bizErr);
       const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
@@ -216,7 +216,7 @@ export class ExecuteActionOperation {
 
     const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, undefined, input.keyBy);
     if (!isOk(result)) return result;
-    const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
+    const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy, result.value.formId);
     if (bizErr !== null) return err(bizErr);
     const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
     const captured = await this.downloadService.capture(result.value.events);
