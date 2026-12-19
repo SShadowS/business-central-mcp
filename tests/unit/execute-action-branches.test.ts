@@ -249,6 +249,43 @@ describe('ExecuteActionOperation — buildOutput (uncovered branches)', () => {
     expect(r.ok && r.value).toMatchObject({ closedPages: ['pc:card'], changedSections: [] });
   });
 
+  // A Delete on a list can close a card an earlier call opened from it (that call listed the card
+  // in openedPages). Only the targeted page was checked, so the card vanished unreported.
+  it('an action that closes another open page reports that page in closedPages', async () => {
+    const repo = cardRepo();
+    repo.create('pc:list', 'LIST');
+    const events = [{ type: 'FormClosed', formId: 'CARD' }] as BCEvent[];
+    const actionService = makeActionService({
+      executeAction: vi.fn(async () => { repo.applyEvents(events); return ok({ success: true, events }); }),
+    });
+    const r = await new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), 100).execute({ pageContextId: 'pc:list', action: 'Delete' });
+    expect(r.ok && r.value.closedPages).toEqual(['pc:card']);
+  });
+
+  // #100 review: the page the call acted on is listed whenever it is gone, even when its close
+  // did not reach the action's events (e.g. it came with the row positioning echo).
+  it('the targeted page is listed when it is gone, without a FormClosed in the action\'s events', async () => {
+    const repo = cardRepo();
+    const actionService = makeActionService({
+      executeAction: vi.fn(async () => { repo.applyEvents([{ type: 'FormClosed', formId: 'CARD' }] as BCEvent[]); return ok({ success: true, events: [] as BCEvent[] }); }),
+    });
+    const r = await new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), 100).execute({ pageContextId: 'pc:card', action: 'Post' });
+    expect(r.ok && r.value.closedPages).toEqual(['pc:card']);
+  });
+
+  // A page closed outside the call's own events (a stale dialog the modal reconcile closed, a push
+  // between calls; both reach the repo through onBackgroundEvents) is not this call's outcome.
+  it('a page that went away outside the call\'s events is not in closedPages', async () => {
+    const repo = cardRepo();
+    repo.create('pc:list', 'LIST');
+    const actionService = makeActionService({
+      executeAction: vi.fn(async () => { repo.applyEvents([{ type: 'FormClosed', formId: 'CARD' }] as BCEvent[]); return ok({ success: true, events: [] as BCEvent[] }); }),
+    });
+    const r = await new ExecuteActionOperation(actionService, repo, makeNav(), makeDownloadService(), 100).execute({ pageContextId: 'pc:list', action: 'Refresh' });
+    expect(r.ok && r.value.closedPages).toEqual([]);
+    expect(repo.get('pc:card')).toBeUndefined();
+  });
+
   it('returns requiresDialogResponse=true when events contain DialogOpened', async () => {
     const dialogEvent: BCEvent = {
       type: 'DialogOpened',
