@@ -122,21 +122,32 @@ export function classifyBusinessError(
 }
 
 /**
- * The text a PromptDialog (Copilot dialog) shows in its message area, or undefined. The area is a
- * static string control on the dialog form with `MappingHint: "PromptMessage"` (decompiled
- * PromptDialogBuilder.BuildMessage); its text is the control's Caption (StaticStringControl.Text).
- * A failed prompt action leaves its error there instead of raising an error dialog
- * (PromptDialogMessageHelper.SetMessageText), and every action clears it first
- * (FormActionContext.BeforeActionInvoked -> ClearMessages, a Caption: null change). Live, BC Online
- * 29.2: two failed Generate actions answered Result reason 2 with the error as the Caption of that
- * control, and no error dialog.
+ * The error a PromptDialog (Copilot dialog) shows in its message area for the action that just
+ * failed, or undefined. Live, BC Online 29.2: two failed Generate actions answered Result reason 2
+ * with no error dialog, the error being the Caption of a static string control on the dialog form
+ * (`server:c[5]`, StyleView 5 on the first failure; the second sent no StyleView, unchanged).
+ *
+ * PromptDialogMessageHelper (decompiled BC 29.0/29.1) finds that area as the form's direct child
+ * StaticStringControl named "Message"; SetMessageText puts an error there styled Attention (5),
+ * DisplayCustomMessages a message the AL logged during the action styled Standard (1), and
+ * ClearMessages (FormActionContext.BeforeActionInvoked, before every action) sets it to null,
+ * which the Caption getter sends as "" (ControlAmbientPropertyHelper defaults to string.Empty).
+ * On the wire it carries `MappingHint: "PromptMessage"` (PromptDialogBuilder.BuildMessage in
+ * Microsoft.Dynamics.Nav.Client.Builder.dll, decompiled from the 29.0 platform; not in
+ * reference/). DisplayCustomMessages runs after a failed action too (actionControl.Invoke
+ * returns the failure instead of throwing), so a Standard-styled text is a logged message, not
+ * the error, and is not used.
  */
 function promptDialogMessage(repo: PageContextRepository, formId: string): string | undefined {
   const root = repo.getByFormId(formId)?.forms.get(formId)?.root;
   const children = root && 'children' in root ? root.children : [];
-  const text = children.find(c => c.properties.mappingHint === 'PromptMessage')?.properties.caption?.trim();
-  return text || undefined;
+  const area = children.find(c => c.properties.mappingHint === 'PromptMessage');
+  if (!area || area.properties.styleView === STYLE_VIEW_STANDARD) return undefined;
+  return area.properties.caption?.trim() || undefined;
 }
+
+/** Decompiled `StyleView.Standard`: how PromptDialogMessageHelper styles a logged message. */
+const STYLE_VIEW_STANDARD = 1;
 
 /** Decompiled CompletedInteractionReason: Default 0, Aborted 1, Failed 2. */
 const REASON_FAILED = 2;

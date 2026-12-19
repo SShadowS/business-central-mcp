@@ -1,9 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
+import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { ok } from '../../src/core/result.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { EventDecoder } from '../../src/protocol/event-decoder.js';
 import { buildSection } from '../../src/protocol/section-dto.js';
+import { buildFormTree } from '../../src/protocol/form-tree-builder.js';
+import { fields as treeFields } from '../../src/protocol/form-views.js';
+import { describeDialog } from '../../src/protocol/mutation-result.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
 // A failed action on a Copilot prompt dialog (PageType 20) raises no error dialog: BC answers the
@@ -77,23 +81,50 @@ describe('a failed Generate on a prompt dialog', () => {
     expect(!r.ok && r.error.message).toBe('The requested secret could not be retrieved.');
   });
 
-  it('a failure after BC cleared the message (Caption: null) keeps the generic text', async () => {
+  // ClearMessages before every action sets the text to null, which the Caption getter sends as ""
+  // (ControlAmbientPropertyHelper defaults to string.Empty).
+  it('a failure after BC cleared the message (Caption: "") keeps the generic text', async () => {
     const repo = promptDialogRepo();
     await run(repo, reply({ reason: 2 }, { StyleView: 5, Caption: 'First error.', Synopsis: TITLE }));
-    const r = await run(repo, reply({ reason: 2 }, { Caption: null, Synopsis: null, StyleView: 0 }));
+    const r = await run(repo, reply({ reason: 2 }, { Caption: '', Synopsis: '', StyleView: 0 }));
     expect(!r.ok && r.error.message).toMatch(/without a message/);
   });
 
-  it('a successful action is not an error, whatever the message area held before', async () => {
-    const repo = promptDialogRepo();
-    await run(repo, reply({ reason: 2 }, { StyleView: 5, Caption: 'First error.', Synopsis: TITLE }));
-    const r = await run(repo, reply(null, { Caption: null, Synopsis: null, StyleView: 0 }));
-    expect(r.ok).toBe(true);
+  // DisplayCustomMessages writes a message the AL logged during the action, styled Standard (1),
+  // also after a failure: that text is not the action's error.
+  it('a logged message (StyleView Standard) in the area is not reported as the error', async () => {
+    const r = await run(promptDialogRepo(), reply({ reason: 2 }, { StyleView: 1, Caption: '3 lines were suggested.', Synopsis: 'Message' }));
+    expect(!r.ok && r.error.message).toMatch(/without a message/);
   });
 
   it('the message area is not listed as a field (a prompt dialog without history: card-shaped)', async () => {
     const repo = promptDialogRepo(false);
     await run(repo, reply({ reason: 2 }, { StyleView: 5, Caption: 'First error.', Synopsis: TITLE }));
     expect(buildSection(repo.get('pc:prompt')!, 'header')!.fields!.map(f => f.name)).toEqual(['Describe']);
+  });
+
+  it('the message area is no field anywhere: not in the fields view, not in a dialog description', () => {
+    const tree = {
+      t: 'lf', ServerId: DIALOG, PageType: 20, MappingHint: 'PromptDialog',
+      Children: [
+        { t: 'sc', Caption: 'Describe', Editable: true, StringValue: '' },
+        { t: 'ssc', MappingHint: 'PromptMessage', Caption: 'An earlier error.', StyleView: 5 },
+      ],
+    };
+    // The fields view feeds sections, field lookups and the availableFields of FIELD_NOT_FOUND.
+    expect(treeFields(buildFormTree(tree)).map(f => f.properties.caption)).toEqual(['Describe']);
+    expect(describeDialog(DIALOG, tree).fields?.map(f => f.name)).toEqual(['Describe']);
+  });
+});
+
+describe('an answer to a prompt dialog that fails', () => {
+  it('bc_respond_dialog reports the message the dialog shows too', async () => {
+    const repo = promptDialogRepo();
+    const events = reply({ reason: 2 }, { StyleView: 5, Caption: 'Nothing to accept yet.', Synopsis: TITLE });
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
+    const r = await new RespondDialogOperation(session as never, repo, downloads as never)
+      .execute({ pageContextId: 'pc:prompt', dialogFormId: DIALOG, response: 'cancel' });
+    expect(!r.ok && r.error.message).toBe('Nothing to accept yet.');
   });
 });

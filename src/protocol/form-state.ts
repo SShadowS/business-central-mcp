@@ -164,9 +164,8 @@ export class FormProjection {
     if ('Visible' in changes && typeof changes.Visible === 'boolean') (nodeChanges as Record<string, unknown>).visible = changes.Visible;
     if ('Editable' in changes && typeof changes.Editable === 'boolean') (nodeChanges as Record<string, unknown>).editable = changes.Editable;
     if ('Enabled' in changes && typeof changes.Enabled === 'boolean') (nodeChanges as Record<string, unknown>).enabled = changes.Enabled;
-    // A null Caption clears it: LogicalChangeSetSerializer writes every changed property, null
-    // included (a PromptDialog's message area is cleared before each action this way).
-    if ('Caption' in changes && (typeof changes.Caption === 'string' || changes.Caption === null)) (nodeChanges as Record<string, unknown>).caption = changes.Caption ?? undefined;
+    if ('Caption' in changes && typeof changes.Caption === 'string') (nodeChanges as Record<string, unknown>).caption = changes.Caption;
+    if ('StyleView' in changes) (nodeChanges as Record<string, unknown>).styleView = typeof changes.StyleView === 'number' ? changes.StyleView : undefined;
     if ('StringValue' in changes) (nodeChanges as Record<string, unknown>).stringValue = changes.StringValue == null ? undefined : String(changes.StringValue);
     if ('ObjectValue' in changes) (nodeChanges as Record<string, unknown>).objectValue = changes.ObjectValue;
     if ('Bookmark' in changes && typeof changes.Bookmark === 'string') (nodeChanges as Record<string, unknown>).bookmark = changes.Bookmark;

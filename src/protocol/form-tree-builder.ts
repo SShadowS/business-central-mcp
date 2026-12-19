@@ -354,6 +354,7 @@ function readProperties(obj: Record<string, unknown>): NodeProperties {
   if (typeof obj.Caption === 'string') p.caption = obj.Caption;
   if (typeof obj.Visible === 'boolean') p.visible = obj.Visible;
   if (typeof obj.PromptAction === 'number' && obj.PromptAction > 0) p.promptAction = obj.PromptAction;
+  if (typeof obj.StyleView === 'number' && obj.StyleView > 0) p.styleView = obj.StyleView;
   if (obj.FieldClass === 1) p.flowField = true;
   if (typeof obj.Editable === 'boolean') p.editable = obj.Editable;
   if (typeof obj.Enabled === 'boolean') p.enabled = obj.Enabled;

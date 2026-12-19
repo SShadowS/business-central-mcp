@@ -31,7 +31,10 @@ export function fields(root: FormNode): readonly FieldNode[] {
   const cached = fieldsCache.get(root);
   if (cached) return cached;
   const result: FieldNode[] = [];
-  for (const n of walkTree(root)) if (isFieldNode(n)) result.push(n);
+  // A PromptDialog's message area (MappingHint PromptMessage) is no field: its caption is the
+  // dialog's message text, read by classifyBusinessError. Left out here, it stays out of
+  // sections, dialog fields, field lookups and the available-field lists of errors.
+  for (const n of walkTree(root)) if (isFieldNode(n) && n.properties.mappingHint !== 'PromptMessage') result.push(n);
   fieldsCache.set(root, result);
   return result;
 }
