@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because BC sends that value next to the blank text the page shows. It now reads `null`, as on the
   page. A field that also has BlankZero or BlankNumbers is not covered: BC sends no flag for it,
   so any hidden value there still shows, not only a zero.
+- `closedPages` of `bc_execute_action` and `bc_respond_dialog` only checked the page the call
+  targeted (or the page behind the dialog). It now also lists every other page whose form BC
+  closed in the call's answer, updates BC pushed during the call included, so a card that a
+  Delete on its list closed no longer vanishes unreported. The targeted page is still listed
+  whenever it is gone. Other pages closed outside the answer (a stale dialog closed during
+  recovery, an update between calls) are not listed.
 - A failed action on a Copilot prompt dialog (for example "Generate") answered `BUSINESS_ERROR`
   with "BC reported that the action failed, without a message", although the dialog shows the
   error. BC puts it in the dialog's message area instead of an error dialog; `bc_execute_action`
