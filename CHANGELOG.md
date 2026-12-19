@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A card field the page hides (AL `HideValue`) no longer exposes its stored value in the internal
   field shape (`ControlField.value`) (#103). Tool output was not affected: it already used BC's
   display string, which is empty for a hidden value.
+- A list cell whose value the page hides (AL `HideValue`) read as the stored value, often "0",
+  because BC sends that value next to the blank text the page shows. It now reads `null`, as on the
+  page. A field that also has BlankZero or BlankNumbers is not covered: BC sends no flag for it,
+  so any hidden value there still shows, not only a zero.
 
 ## [3.5.1] - 2026-12-14
 
