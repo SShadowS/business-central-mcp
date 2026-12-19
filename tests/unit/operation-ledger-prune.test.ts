@@ -30,7 +30,8 @@ describe('OperationLedger retention (#29)', () => {
     await entry('u', 'unknown');
     const now = Date.now();
 
-    expect(await ledger.prune(now + 23 * HOUR)).toBe(0);
+    // Only the never-settled 's' claim's temp name (#102), an orphan after 5 minutes.
+    expect(await ledger.prune(now + 23 * HOUR)).toBe(1);
     expect(await ledger.prune(now + 25 * HOUR)).toBe(1);
     expect(await ledger.get('c')).toBeUndefined();
     // A young sent entry is an in-flight call: never deleted before the long retention.

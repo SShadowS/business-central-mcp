@@ -27,6 +27,8 @@ export interface NodeProperties {
   readonly enabled?: boolean;
   readonly stringValue?: string;
   readonly objectValue?: unknown;
+  /** AL HideValue: StringValue is "" but ObjectValue still holds the stored value (#103). */
+  readonly hideValue?: boolean;
   readonly showCaption?: boolean;
   readonly showMandatory?: boolean;
   readonly mappingHint?: string;

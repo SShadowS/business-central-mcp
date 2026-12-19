@@ -360,6 +360,7 @@ function readProperties(obj: Record<string, unknown>): NodeProperties {
   if (typeof obj.Enabled === 'boolean') p.enabled = obj.Enabled;
   if (obj.StringValue != null) p.stringValue = String(obj.StringValue);
   if ('ObjectValue' in obj) p.objectValue = obj.ObjectValue;
+  if (obj.HideValue === true) p.hideValue = true;
   if (typeof obj.ShowCaption === 'boolean') p.showCaption = obj.ShowCaption;
   if (obj.ShowMandatory === true) p.showMandatory = true;
   if (typeof obj.MappingHint === 'string') p.mappingHint = obj.MappingHint;
