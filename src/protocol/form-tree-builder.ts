@@ -119,7 +119,9 @@ function buildField(obj: Record<string, unknown>, t: FieldType, controlPath: str
     // Sentinel: buildChildren skips nodes with these synthetic types.
     return makeUnknown(controlPath, '__placeholder__', {});
   }
-  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder) {
+  // A PromptDialog's message area starts empty and gets its text later as a Caption change
+  // (PromptDialogBuilder.BuildMessage): not a spacer.
+  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder && obj.MappingHint !== 'PromptMessage') {
     return makeUnknown(controlPath, '__spacer__', {});
   }
 
@@ -352,6 +354,7 @@ function readProperties(obj: Record<string, unknown>): NodeProperties {
   if (typeof obj.Caption === 'string') p.caption = obj.Caption;
   if (typeof obj.Visible === 'boolean') p.visible = obj.Visible;
   if (typeof obj.PromptAction === 'number' && obj.PromptAction > 0) p.promptAction = obj.PromptAction;
+  if (typeof obj.StyleView === 'number' && obj.StyleView > 0) p.styleView = obj.StyleView;
   if (obj.FieldClass === 1) p.flowField = true;
   if (typeof obj.Editable === 'boolean') p.editable = obj.Editable;
   if (typeof obj.Enabled === 'boolean') p.enabled = obj.Enabled;

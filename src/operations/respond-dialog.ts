@@ -140,7 +140,7 @@ export class RespondDialogOperation {
     const events = result.value;
     this.applyResponseEvents(ctx.rootFormId, input, events);
 
-    const bizErr = classifyBusinessError(events, this.repo);
+    const bizErr = classifyBusinessError(events, this.repo, undefined, input.dialogFormId);
     if (bizErr !== null) return err(bizErr);
 
     // BC runs Abort only on a dialog that has an Abort action (InvokeActionInteraction: session,

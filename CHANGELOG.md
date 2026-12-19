@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed action on a Copilot prompt dialog (for example "Generate") answered `BUSINESS_ERROR`
+  with "BC reported that the action failed, without a message", although the dialog shows the
+  error. BC puts it in the dialog's message area instead of an error dialog; `bc_execute_action`
+  and `bc_respond_dialog` now return that text. A message the AL logged in that area is not taken
+  for the error, and the area is no longer listed as a field (sections, dialog fields, the
+  available fields of `FIELD_NOT_FOUND`).
+
 ## [3.5.1] - 2026-12-14
 
 ### Fixed
