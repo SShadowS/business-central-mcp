@@ -34,6 +34,26 @@ describe('a HideValue cell reads blank, not its raw objectValue', () => {
     expect(cellDisplay({ objectValue: 0 })).toBe('0');
   });
 
+  it('keeps the text a control with errors sends (what the user typed, not the stored value)', () => {
+    // EditLogicalControlSerializer.GetStringValue returns ReceivedStringValue when HasErrors.
+    expect(cellDisplay({ objectValue: 0, stringValue: 'abc', hideValue: true })).toBe('abc');
+  });
+
+  it('a draft row whose only values are hidden folds into newRowBookmark', () => {
+    const repo = makeList();
+    repo.applyToPage('pc', [
+      { type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false, rows: [
+        { DataRowInserted: [0, { bookmark: 'B1', cells: { '1_c1': { stringValue: 'A' } } }] },
+        { DataRowInserted: [1, { bookmark: 'DraftRecord7', draft: true, cells: {
+          '2_c2': { objectValue: 0, hideValue: true },
+        } }] },
+      ] },
+    ] as BCEvent[]);
+    const section = buildSection(repo.get('pc')!, 'header')!;
+    expect(section.rows!.map(r => r.bookmark)).toEqual(['B1']);
+    expect(section.newRowBookmark).toBe('DraftRecord7');
+  });
+
   it('in section rows, per row', () => {
     const repo = makeList();
     repo.applyToPage('pc', [
