@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows: a call with an `operationId` could answer an internal error after it ran, and leave
+  its ledger entry `sent` (so a retry said `OPERATION_IN_DOUBT`) (#102). The claim removed its
+  temp file right after linking it to the entry; while a virus scanner still held that name,
+  Windows refused the settle's rename over the entry (EPERM) for 10 seconds and more. The claim
+  now keeps the temp name until the entry is settled or released.
+- A card field the page hides (AL `HideValue`) no longer exposes its stored value in the internal
+  field shape (`ControlField.value`) (#103). Tool output was not affected: it already used BC's
+  display string, which is empty for a hidden value.
 - A list cell whose value the page hides (AL `HideValue`) read as the stored value, often "0",
   because BC sends that value next to the blank text the page shows. It now reads `null`, as on the
   page. A field that also has BlankZero or BlankNumbers is not covered: BC sends no flag for it,

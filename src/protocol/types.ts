@@ -631,6 +631,7 @@ import {
   fields as treeFields, actions as treeActions,
   repeaters as treeRepeaters, filterControlPath as treeFilter, fieldName,
 } from './form-views.js';
+import { controlFieldValue } from './mcp-adapters.js';
 
 /**
  * DEPRECATED: Use PageContext for new code.
@@ -650,7 +651,7 @@ export function derivePageState(ctx: PageContext): PageState {
       editable: f.properties.editable !== false,
       visible: f.properties.visible ?? true,
       stringValue: f.properties.stringValue,
-      value: f.properties.objectValue ?? f.properties.stringValue,
+      value: controlFieldValue(f),
       columnBinderName: f.columnBinder?.name,
       ancestorGroupPaths: [],
     })) : [],
