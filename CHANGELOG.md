@@ -33,6 +33,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `bc_respond_dialog` now return that text. A message the AL logged in that area is not taken
   for the error, and the area is no longer listed as a field (sections, dialog fields, the
   available fields of `FIELD_NOT_FOUND`).
+- `bc_write_data` with a `bookmark` that is no longer loaded did not answer `INVALID_BOOKMARK`,
+  as 3.4.0 said it would: the call succeeded with every field failed (`allSucceeded: false`) and
+  the refusal repeated as each field's error. A `rowIndex` out of range did the same, and so did
+  an unknown `pageContextId` or `section`. A `rowIndex` or `bookmark` on a section without rows
+  (a card) was ignored, and the field of that name written. Each now fails the call once, before
+  anything is sent: `INVALID_BOOKMARK` with `details.sent: false`, `INVALID_ARGUMENT` for the row
+  targets (for a `rowIndex` out of range the message names the loaded rows, and the section's
+  `newRowBookmark` when it has one), `PAGE_CONTEXT_NOT_FOUND` and `SECTION_NOT_FOUND`. An empty
+  `bookmark` beside a `rowIndex` is ignored; on its own it is refused (`INVALID_ARGUMENT`). The REST write route answers a locally
+  refused bookmark with `sent: false` and a hint that the page is still open, no longer with the
+  hint that BC ended the session; the REST action and navigate routes get the same.
 
 ## [3.5.1] - 2026-12-14
 

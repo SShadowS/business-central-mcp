@@ -13,6 +13,7 @@ import {
   CardPartStubError,
   StaleContextError,
   InvalidBookmarkError,
+  LOCAL_BOOKMARK_HINT,
   MultiRowActionUnavailableError,
   SignInRequiredError,
   DeviceLoginRequiredError,
@@ -220,7 +221,7 @@ export function toBcErrorBody(
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
       : localBookmark
-        ? 'Nothing was sent and the page is still open. Take a bookmark from the section\'s current rows (bc_read_data), or address the row by rowIndex, then call again.'
+        ? LOCAL_BOOKMARK_HINT
         : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };

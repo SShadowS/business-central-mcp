@@ -3,6 +3,8 @@ import { timingSafeEqual } from 'node:crypto';
 import {
   BCError,
   DeviceLoginRequiredError,
+  InvalidBookmarkError,
+  LOCAL_BOOKMARK_HINT,
   SessionLostError,
   SignInRequiredError,
   UrlElicitationRequiredError,
@@ -67,6 +69,10 @@ export function bcErrorToHttp(e: unknown): { status: number; body: Record<string
   } else if (e instanceof SessionLostError) {
     body['impactedPageContextIds'] = e.impactedPageContextIds;
     body['reconnectFailed'] = e.reconnectFailed;
+  } else if (e instanceof InvalidBookmarkError) {
+    // Refused locally, nothing sent: the generic hint ("BC ended the session") would be wrong.
+    body['sent'] = e.sent;
+    if (!e.sent) body['hint'] = LOCAL_BOOKMARK_HINT;
   }
   const status = e.authRequired ? 401
     : UNAVAILABLE_CODES.has(e.code) ? 503
