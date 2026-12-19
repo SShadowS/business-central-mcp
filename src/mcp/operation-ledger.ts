@@ -129,6 +129,8 @@ function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): Operati
 
 export class OperationLedger {
   private readonly dir: string;
+  /** Temp names of this instance's claims, kept linked until settle/release. */
+  private readonly claimTmps = new Map<string, string>();
 
   constructor(stateDir: string, private readonly retention: LedgerRetention = DEFAULT_RETENTION) {
     this.dir = join(stateDir, 'operations');
@@ -210,15 +212,29 @@ export class OperationLedger {
     await writeFile(tmp, JSON.stringify(entry));
     try {
       await link(tmp, path);
-      return { claimed: true };
     } catch (e) {
+      await rm(tmp, { force: true });
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       const existing = await this.get(operationId);
       if (!existing) throw new Error(`Operation ledger entry ${operationId} vanished during claim`);
       return { claimed: false, existing };
-    } finally {
-      await rm(tmp, { force: true });
     }
+    // Keep the temp name until the entry is replaced (#102). On Windows, removing
+    // it while a virus scanner still holds it open leaves that link pending
+    // delete, and while it is, rename() over the entry fails EPERM, for 10s and
+    // more (reproduced: 8 processes claiming and settling in parallel). The
+    // settle then throws and the call that ran answers an internal error. A
+    // name left behind by a crash is an orphan prune() removes.
+    this.claimTmps.set(operationId, tmp);
+    return { claimed: true };
+  }
+
+  /** Remove the claim's temp name once the entry no longer shares its file. */
+  private async dropClaimTmp(operationId: string): Promise<void> {
+    const tmp = this.claimTmps.get(operationId);
+    if (tmp === undefined) return;
+    this.claimTmps.delete(operationId);
+    await rm(tmp, { force: true });
   }
 
   async settle(operationId: string, update: Pick<OperationEntry, 'status' | 'result' | 'error' | 'replaySafe'>): Promise<void> {
@@ -229,11 +245,13 @@ export class OperationLedger {
     const tmp = `${path}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(next));
     await rename(tmp, path);
+    await this.dropClaimTmp(operationId);
   }
 
   /** Drop an entry whose call provably changed nothing, so the id can be reused. */
   async release(operationId: string): Promise<void> {
     await rm(this.pathFor(operationId), { force: true });
+    await this.dropClaimTmp(operationId);
   }
 
   // Hash the id: it is caller-controlled and must never become a path segment.

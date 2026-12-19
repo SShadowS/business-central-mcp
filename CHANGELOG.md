@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Windows: a call with an `operationId` could answer an internal error after it ran, and leave
+  its ledger entry `sent` (so a retry said `OPERATION_IN_DOUBT`) (#102). The claim removed its
+  temp file right after linking it to the entry; while a virus scanner still held that name,
+  Windows refused the settle's rename over the entry (EPERM) for 10 seconds and more. The claim
+  now keeps the temp name until the entry is settled or released.
+- A card field the page hides (AL `HideValue`) no longer exposes its stored value in the internal
+  field shape (`ControlField.value`) (#103). Tool output was not affected: it already used BC's
+  display string, which is empty for a hidden value.
 - `closedPages` of `bc_execute_action` and `bc_respond_dialog` only checked the page the call
   targeted (or the page behind the dialog). It now also lists every other page whose form BC
   closed in the call's answer, updates BC pushed during the call included, so a card that a
