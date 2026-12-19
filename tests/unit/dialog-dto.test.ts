@@ -165,6 +165,28 @@ describe('bc_respond_dialog when the answer closes the page', () => {
     expect(r.ok && r.value).toMatchObject({ closed: true, closedPages: ['pc:card'], changedSections: [] });
     expect(repo.get('pc:card')).toBeUndefined();
   });
+
+  // #100 review: an answer can close a page that is neither the dialog nor the page behind it
+  // (a card an earlier call opened). It is listed; the dialog's own page context never is
+  // (`closed` reports the dialog), and the page behind it, still open, is not.
+  it('lists an unrelated page the answer closed, never the dialog\'s own page context', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:card', 'CARD');
+    repo.create('pc:other', 'OTHER');
+    const [dlg] = await registerDialogs(repo, 'pc:card', [{ ...confirm, ownerFormId: 'CARD' } as BCEvent]);
+    const closedState = (formId: string) => [
+      { type: 'PropertyChanged', formId, controlPath: 'server:', changes: { State: 0 } },
+      { type: 'FormClosed', formId },
+    ];
+    const events = [...closedState(confirm.formId), ...closedState('OTHER'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
+    const r = await new RespondDialogOperation(session as never, repo, downloads as never)
+      .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });
+    expect(r.ok && r.value).toMatchObject({ closed: true, closedPages: ['pc:other'] });
+    expect(repo.get(dlg!.pageContextId)).toBeUndefined();
+    expect(repo.get('pc:card')).toBeDefined();
+  });
 });
 
 describe('registerDialogs', () => {
