@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-12-19
+
 ### Fixed
 
 - Windows: a call with an `operationId` could answer an internal error after it ran, and leave
@@ -41,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anything is sent: `INVALID_BOOKMARK` with `details.sent: false`, `INVALID_ARGUMENT` for the row
   targets (for a `rowIndex` out of range the message names the loaded rows, and the section's
   `newRowBookmark` when it has one), `PAGE_CONTEXT_NOT_FOUND` and `SECTION_NOT_FOUND`. An empty
-  `bookmark` beside a `rowIndex` is ignored; on its own it is refused (`INVALID_ARGUMENT`). The REST write route answers a locally
+  `bookmark` beside a `rowIndex` is ignored; on its own it is refused (`INVALID_ARGUMENT`). REST
+  answers the row-target refusals with `INPUT_VALIDATION_ERROR`. The REST write route answers a locally
   refused bookmark with `sent: false` and a hint that the page is still open, no longer with the
   hint that BC ended the session; the REST action and navigate routes get the same.
 
