@@ -92,12 +92,28 @@ export function visibleRows<T extends { bookmark: string; cells: Record<string, 
  * One form for every cell: BC's display string, or null when the cell is empty. BC omits
  * stringValue for a blanked zero ({ objectValue: 0 }, BlankZero) and some selections
  * ({ objectValue: false }), so those are formatted here the way the column shows them elsewhere.
+ *
+ * A cell whose value the page hides (AL `HideValue`) is blank, as BC shows it. BC writes such a
+ * cell with `hideValue: true` and no stringValue, but still sends the stored value as
+ * objectValue, so formatting that objectValue would show a value the page deliberately leaves
+ * out, typically a misleading "0". Decompiled BC 29.0 platform (29.0.54011.55407; the bc28 tree
+ * has no hide decorator): `EditLogicalControlSerializer.WriteDataValuesCore` writes `hideValue`,
+ * `NavHideControlValueDecorator.ValueToString` returns "", `LogicalControlSerializer.
+ * WriteDataValues` writes `objectValue` regardless. The check comes after stringValue: a control
+ * with errors sends the text the user typed (`EditLogicalControlSerializer.GetStringValue`
+ * returns `ReceivedStringValue` when `HasErrors`), which is not the hidden stored value.
+ *
+ * Not covered: a field with HideValue AND BlankZero or BlankNumbers. DisplayFormatterBuilder
+ * wraps the hide decorator in NavBlankNumbersDecorator, and EditLogicalControl.HideValue only
+ * looks at the outermost formatter, so BC sends no `hideValue` flag for it: the cell holds only
+ * the stored objectValue, and any hidden value shows, not only a zero (a hidden 5 reads "5").
  */
 export function cellDisplay(rawValue: unknown): string | null {
   if (rawValue === null || rawValue === undefined) return null;
   if (typeof rawValue !== 'object') return rawValue === '' ? null : String(rawValue);
-  const cell = rawValue as { stringValue?: unknown; objectValue?: unknown };
+  const cell = rawValue as { stringValue?: unknown; objectValue?: unknown; hideValue?: unknown };
   if (typeof cell.stringValue === 'string') return cell.stringValue === '' ? null : cell.stringValue;
+  if (cell.hideValue === true) return null;
   if (typeof cell.objectValue === 'boolean') return cell.objectValue ? 'Yes' : 'No';
   if (typeof cell.objectValue === 'number' || typeof cell.objectValue === 'string') return String(cell.objectValue);
   return null;
