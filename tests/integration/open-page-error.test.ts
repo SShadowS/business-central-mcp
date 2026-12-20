@@ -12,10 +12,9 @@ describe.sequential('bc_open_page: errors and messages from OnOpenPage (fixture 
   let lease: PooledLease;
   let repo: PageContextRepository;
   let open: OpenPageOperation;
-  const missing = (r: { ok: boolean; error?: { code: string } }) => {
-    if (r.ok || r.error?.code !== 'PAGE_NOT_FOUND') return false;
-    console.error('Skip: fixture app open-page-error not installed');
-    return true;
+  /** Reported as skipped, not passed, when the fixture app is missing. */
+  const skipIfMissing = (ctx: { skip: (note?: string) => void }, r: { ok: boolean; error?: { code: string } }) => {
+    if (!r.ok && r.error?.code === 'PAGE_NOT_FOUND') ctx.skip('fixture app open-page-error not installed');
   };
 
   beforeAll(async () => {
@@ -25,9 +24,9 @@ describe.sequential('bc_open_page: errors and messages from OnOpenPage (fixture 
   });
   afterAll(async () => { if (lease) await integrationPool.checkIn(lease, { poisoned: !lease.session.isAlive }); });
 
-  it('returns the AL error, leaves no dialog open and the session usable', async () => {
+  it('returns the AL error, leaves no dialog open and the session usable', async (ctx) => {
     const r = await open.execute({ pageId: '50980' });
-    if (missing(r)) return;
+    skipIfMissing(ctx, r);
     expect(!r.ok && r.error.code).toBe('BUSINESS_ERROR');
     expect(!r.ok && r.error.message).toContain('PROBE: OnOpenPage failed on purpose.');
     expect(lease.session.modalStackSnapshot()).toEqual([]);
@@ -35,9 +34,9 @@ describe.sequential('bc_open_page: errors and messages from OnOpenPage (fixture 
     expect(unwrap(await open.execute({ pageId: '22' })).isModal).toBe(false);
   });
 
-  it('returns the AL Message with the page', async () => {
+  it('returns the AL Message with the page', async (ctx) => {
     const r = await open.execute({ pageId: '50981' });
-    if (missing(r)) return;
+    skipIfMissing(ctx, r);
     expect(unwrap(r)).toMatchObject({ caption: 'MCP Open Message', messages: [{ text: 'PROBE: OnOpenPage says hello.' }] });
   });
 

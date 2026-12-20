@@ -94,7 +94,7 @@ export class GetOperationOperation {
       // A bookmark BC cannot open (record deleted, wrong table) answers with an error dialog
       // instead of the page (live cronus28/29), which openPage returns as BusinessError.
       if (!(opened.error instanceof BusinessError)) return opened;
-      return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted. BC says: ${opened.error.bcText}` } });
+      return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}). BC says: ${opened.error.bcText}` } });
     }
     const ctx = opened.value;
     try {
