@@ -1,6 +1,6 @@
 import { isOk, ok, err, type Result } from '../core/result.js';
 import { CardPartStubError, type BCError } from '../core/errors.js';
-import type { ShownMessage } from '../protocol/mutation-result.js';
+import type { OpenedDialog, ShownMessage } from '../protocol/mutation-result.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
@@ -32,7 +32,9 @@ export interface OpenPageOutput {
    * and reject stale-state writes.
    */
   stateVersion: number;
-  /** AL `Message()` texts shown while the page opened. */
+  /** Dialogs that opened with the page (the page itself, when modal, is not one of them). */
+  dialogsOpened: OpenedDialog[];
+  /** AL `Message()` texts shown while the page opened, and an error BC raised although it opened (type Error). */
   messages: ShownMessage[];
 }
 
@@ -78,6 +80,7 @@ export class OpenPageOperation {
       isModal: ctx.isModal,
       sections: buildAllSections(ctx, input.keyBy),
       stateVersion: ctx.generation,
+      dialogsOpened: ctx.dialogsOpened,
       messages: ctx.messages,
     });
   }

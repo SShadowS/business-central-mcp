@@ -372,6 +372,7 @@ export const OpenPageOutputSchema = z.object({
   isModal: z.boolean(),
   sections: z.array(Section),
   stateVersion: z.number(),
+  dialogsOpened: z.array(OpenedDialog),
   messages: z.array(ShownMessage),
 });
 
@@ -379,6 +380,9 @@ export const ReadDataOutputSchema = z.object({
   section: Section,
   stateVersion: z.number(),
   columnsNotFound: z.array(z.string()).optional(),
+  messages: z.array(ShownMessage).optional(),
+  validationWarnings: z.array(FieldMessage).optional(),
+  dialogsOpened: z.array(OpenedDialog).optional(),
 });
 
 export const WriteDataOutputSchema = z.object({
@@ -415,6 +419,7 @@ export const ClosePageOutputSchema = z.object({
   closed: z.boolean(),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),
+  messages: z.array(ShownMessage),
   replaySafe: z.boolean(),
 });
 
@@ -440,6 +445,7 @@ export const NavigateOutputSchema = z.object({
   changedSections: z.array(z.string()),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),
+  messages: z.array(ShownMessage),
 });
 
 export const RespondDialogOutputSchema = z.object({
@@ -489,6 +495,7 @@ export const RunReportOutputSchema = z.object({
   reportId: z.number(),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),
+  messages: z.array(ShownMessage),
   downloads: z.array(Download),
   externalUris: z.array(ExternalUri),
   replaySafe: z.boolean(),
@@ -502,6 +509,7 @@ export const WizardNavigateOutputSchema = z.object({
   closed: z.boolean(),
   changedSections: z.array(z.string()),
   dialogsOpened: z.array(OpenedDialog),
+  messages: z.array(ShownMessage),
   downloads: z.array(Download),
   externalUris: z.array(ExternalUri),
   replaySafe: z.boolean(),
@@ -511,6 +519,7 @@ export const LookupOutputSchema = z.object({
   rows: z.array(z.object({ bookmark: z.string(), cells: z.record(z.string(), z.string().nullable()) })),
   returned: z.number(),
   truncated: z.boolean(),
+  messages: z.array(ShownMessage).optional(),
 });
 
 export const QueryOutputSchema = z.object({
@@ -594,6 +603,7 @@ export const UploadFileOutputSchema = z.object({
   sizeBytes: z.number(),
   formId: z.string(),
   dialogsOpened: z.array(OpenedDialog),
+  messages: z.array(ShownMessage),
   replaySafe: z.boolean(),
 });
 

@@ -30,6 +30,15 @@ function controlCaption(repo: PageContextRepository, formId: string, controlPath
 }
 
 /**
+ * The error dialog or error message BC raised in `events`, or null. For calls that open, select or
+ * read: unlike classifyBusinessError it ignores ValidationResults, since BC re-sends the pending
+ * validation errors of a page with answers that have nothing to do with them.
+ */
+export function raisedError(events: readonly BCEvent[]): BusinessError | null {
+  return classifyBusinessError(events.filter(e => e.type === 'DialogOpened' || e.type === 'MessageToShow')) as BusinessError | null;
+}
+
+/**
  * Inspect a batch of BC events and return a typed business error if the
  * operation was rejected, or null when the events represent normal success.
  *

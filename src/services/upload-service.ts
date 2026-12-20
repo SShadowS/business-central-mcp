@@ -136,18 +136,17 @@ export class UploadService {
     // Resume AL: CloseForm the upload dialog (client.js does exactly this after
     // the POST). AL's UploadIntoStream then continues with our stream and its
     // reactions ride back in this invoke's events.
-    const events: BCEvent[] = [];
     const close = await this.session.invoke(
       { type: 'CloseForm', formId },
       (e: BCEvent) => e.type === 'InvokeCompleted',
     );
-    if (!isErr(close)) {
-      events.push(...close.value);
-      this.repo.applyToPage(pageContextId, close.value);
-    } else {
-      this.logger.warn(`upload CloseForm failed (upload itself succeeded): ${close.error.message}`);
+    // Without it nothing says AL read the file.
+    if (isErr(close)) {
+      this.logger.warn(`upload CloseForm failed after the file was sent: ${close.error.message}`);
+      return close;
     }
+    this.repo.applyToPage(pageContextId, close.value);
 
-    return ok({ success: true, fileName: file.fileName, sizeBytes: file.bytes.byteLength, formId, events });
+    return ok({ success: true, fileName: file.fileName, sizeBytes: file.bytes.byteLength, formId, events: close.value });
   }
 }

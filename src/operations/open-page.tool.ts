@@ -12,7 +12,7 @@ Option/enum fields and boolean fields in card-shape sections carry two extra pro
 
 Typical workflow: bc_open_page -> bc_read_data (refresh / filter / paginate a section) -> bc_write_data (edit fields in any section) -> bc_execute_action (post / release / delete) -> bc_close_page. Always call bc_close_page when done. Do NOT call this if the page is already open -- reuse the existing pageContextId. On BC Online the first call opens a local Microsoft sign-in window (password and Authenticator stay in that window; never pass them as tool arguments). Retry after completing sign-in.
 
-If the page does not open because BC raises an error (the page's OnOpenPage trigger, or a bookmark BC cannot open), the call fails with BUSINESS_ERROR and BC's text, and there is no page to close. Texts the page shows through AL Message() while opening come back in messages: [{ text, type }].
+If the page does not open because BC raises an error (the page's OnOpenPage trigger, or a bookmark BC cannot open), the call fails with BUSINESS_ERROR and BC's text, and there is no page to close. Texts the page shows through AL Message() while opening come back in messages: [{ text, type }], as does an error BC raised although the page opened (type "Error"). A question it asks comes back in dialogsOpened: answer it with bc_respond_dialog.
 
 Optional bookmark parameter opens a Card page to a specific record. Bookmarks come from list rows in any prior section, or from a Business Central link: its page= is pageId and its bookmark= (URL-decoded) is bookmark, with the session in the link's company (bc_switch_company first if it differs).
 
