@@ -36,7 +36,7 @@ describe('advertised output schemas fit real payloads, and nothing else', () => 
   it('sections from the Role Center capture (fields, cues, actions) validate', () => {
     expect(sections.length).toBeGreaterThan(5);
     expect(sections.some(s => s.cues && s.cues.length > 0)).toBe(true);
-    const r = OpenPageOutputSchema.safeParse({ pageContextId: 'pc:1', pageType: 'RoleCenter', caption: 'RC', isModal: false, sections, stateVersion: 1 });
+    const r = OpenPageOutputSchema.safeParse({ pageContextId: 'pc:1', pageType: 'RoleCenter', caption: 'RC', isModal: false, sections, stateVersion: 1, messages: [] });
     expect(r.success, JSON.stringify(r.error?.issues?.slice(0, 3))).toBe(true);
   });
 
@@ -44,7 +44,7 @@ describe('advertised output schemas fit real payloads, and nothing else', () => 
     const card = { t: 'lf', ServerId: 'F', PageType: 0, Children: [{ t: 'sc', Caption: 'Address', DesignName: 'Sell-to Address', Editable: true, StringValue: 'a' }] };
     const designSections = [...hostedForms(rcRoot), card].map(lf => buildSection(ctxFor(lf), 'header', 'designName')!).filter(Boolean);
     expect(designSections.some(s => s.fields?.some(f => f.name === 'Sell-to Address' && f.caption === 'Address'))).toBe(true);
-    const r = OpenPageOutputSchema.safeParse({ pageContextId: 'pc:1', pageType: 'RoleCenter', caption: 'RC', isModal: false, sections: designSections, stateVersion: 1 });
+    const r = OpenPageOutputSchema.safeParse({ pageContextId: 'pc:1', pageType: 'RoleCenter', caption: 'RC', isModal: false, sections: designSections, stateVersion: 1, messages: [] });
     expect(r.success, JSON.stringify(r.error?.issues?.slice(0, 3))).toBe(true);
   });
 

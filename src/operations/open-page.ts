@@ -1,5 +1,6 @@
 import { isOk, ok, err, type Result } from '../core/result.js';
-import { CardPartStubError, type ProtocolError } from '../core/errors.js';
+import { CardPartStubError, type BCError } from '../core/errors.js';
+import type { ShownMessage } from '../protocol/mutation-result.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
@@ -31,12 +32,14 @@ export interface OpenPageOutput {
    * and reject stale-state writes.
    */
   stateVersion: number;
+  /** AL `Message()` texts shown while the page opened. */
+  messages: ShownMessage[];
 }
 
 export class OpenPageOperation {
   constructor(private readonly pageService: PageService) {}
 
-  async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, ProtocolError>> {
+  async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, BCError>> {
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
@@ -75,6 +78,7 @@ export class OpenPageOperation {
       isModal: ctx.isModal,
       sections: buildAllSections(ctx, input.keyBy),
       stateVersion: ctx.generation,
+      messages: ctx.messages,
     });
   }
 }

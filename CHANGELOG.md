@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
+  while opening, as `bc_execute_action` does (#105). They were dropped.
+
+### Fixed
+
+- `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
+  page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
+  call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
+  `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+
 ## [3.5.2] - 2026-12-19
 
 ### Fixed

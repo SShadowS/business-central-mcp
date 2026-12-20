@@ -372,6 +372,7 @@ export const OpenPageOutputSchema = z.object({
   isModal: z.boolean(),
   sections: z.array(Section),
   stateVersion: z.number(),
+  messages: z.array(ShownMessage),
 });
 
 export const ReadDataOutputSchema = z.object({
