@@ -199,7 +199,7 @@ const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet',
  * would take that away.
  */
 function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): boolean {
-  if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal) return false;
+  if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;
   return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
@@ -422,7 +422,14 @@ export class DataService {
       // rawRowIndex: a position in BC's loaded rows (a draft row is not in the shown view).
       if (index >= 0) options = { sectionId: options.sectionId, rawRowIndex: index, keyBy: options.keyBy };
     }
+    let dialogOpenedBy: string | undefined;
     for (const [name, value] of Object.entries(fields)) {
+      // A field's write opened a dialog: the next SaveValue would hit the modal and recovery
+      // would close it as No, so the remaining fields wait for the answer.
+      if (dialogOpenedBy !== undefined) {
+        results.push({ fieldName: name, controlPath: '', status: 'notSent', success: false, error: `Not written: writing '${dialogOpenedBy}' opened a dialog (see dialogsOpened). Answer it with bc_respond_dialog, then write this field again.` });
+        continue;
+      }
       const result = await this.writeField(pageContextId, name, value, options);
       if (isErr(result)) {
         // The value may have reached BC: fail the call (the replay ledger records it as
@@ -434,6 +441,7 @@ export class DataService {
       } else {
         results.push(result.value);
         if (result.value.events) allEvents.push(...result.value.events);
+        if (result.value.events?.some(e => e.type === 'DialogOpened')) dialogOpenedBy = name;
       }
     }
     return ok({ results, events: allEvents });

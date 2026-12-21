@@ -50,6 +50,7 @@ function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
     ...(obj.IgnoreSaveValueToDatabasePromptly === true ? { ignoreSaveValueToDatabasePromptly: true as const } : {}),
     ...(obj.IsBoundToSourceTable === false ? { unbound: true as const } : {}),
     ...(obj.IsBoundToTemporaryTable === true ? { temporary: true as const } : {}),
+    ...(obj.IsModal === true ? { modal: true as const } : {}),
   };
 }
 

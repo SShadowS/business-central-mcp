@@ -163,6 +163,7 @@ function displayOf(v: HeldValue, control: WrittenControl): string {
   if (typeof o === 'boolean') return optionTextFor(control, o ? 'True' : 'False') ?? (o ? 'Yes' : 'No');
   if (control.type === 'sec' && (typeof o === 'number' || typeof o === 'string')) return optionTextFor(control, String(o)) ?? String(o);
   if (typeof o === 'number') return String(o);
+  if (v.stringValue === undefined && typeof o === 'string') return o;
   return v.stringValue ?? '';
 }
 
@@ -176,7 +177,9 @@ function sameHeld(a: HeldValue, b: HeldValue, control: WrittenControl): boolean 
     && (typeof a.objectValue !== 'object')) {
     return a.objectValue === b.objectValue;
   }
-  return fold(displayOf(a, control)) === fold(displayOf(b, control));
+  const [x, y] = [displayOf(a, control), displayOf(b, control)];
+  // Options and booleans compare ignoring case, as BC matches them; text as stored.
+  return control.type === 'sec' || control.type === 'bc' ? fold(x) === fold(y) : x.trim() === y.trim();
 }
 
 /** Case-insensitive: for option captions, booleans and GUIDs (BC matches those ignoring case). */
@@ -309,7 +312,7 @@ function sameDateTime(requested: string, held: HeldValue, shown: string): boolea
     if (new Set(wanted.dates.map(readingKey)).size !== 1 || have.dates.length !== 1) return false;
     const w = wanted.dates[0]!;
     const h = have.dates[0]!;
-    if (w.m !== h.m || w.d !== h.d || (w.twoDigitYear ? w.y % 100 !== h.y % 100 : w.y !== h.y)) return false;
+    if (w.m !== h.m || w.d !== h.d || (w.twoDigitYear || h.twoDigitYear ? w.y % 100 !== h.y % 100 : w.y !== h.y)) return false;
   }
   if (wanted.seconds !== undefined && have.seconds !== undefined) {
     // Compare to the minute unless both name seconds.
@@ -338,9 +341,13 @@ function heldDateTime(held: HeldValue, shown: string): DateTimeParts | undefined
   if (!fromDisplay) return undefined;
   const ms = typeof o === 'string' ? /^\/Date\((-?\d+)\)\/$/.exec(o) : null;
   if (ms && fromDisplay.dates.length > 1) {
-    const day = (t: number) => { const dt = new Date(t); return `${dt.getUTCFullYear()}-${dt.getUTCMonth() + 1}-${dt.getUTCDate()}`; };
-    const near = new Set([day(Number(ms[1])), day(Number(ms[1]) + 86_400_000)]);
-    return { ...fromDisplay, dates: fromDisplay.dates.filter(r => near.has(`${r.y}-${r.m}-${r.d}`)) };
+    // Local midnight is the UTC day or the day after; a time of day can also fall on the UTC day
+    // before (UTC-minus zones).
+    const t = Number(ms[1]);
+    const near = [t, t + 86_400_000, ...(fromDisplay.seconds !== undefined ? [t - 86_400_000] : [])].map(x => new Date(x));
+    const hit = (r: DateReading) => near.some(dt => dt.getUTCMonth() + 1 === r.m && dt.getUTCDate() === r.d
+      && (r.twoDigitYear ? dt.getUTCFullYear() % 100 === r.y : dt.getUTCFullYear() === r.y));
+    return { ...fromDisplay, dates: fromDisplay.dates.filter(hit) };
   }
   return fromDisplay;
 }

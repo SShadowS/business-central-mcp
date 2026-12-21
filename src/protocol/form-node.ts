@@ -175,6 +175,8 @@ export interface LogicalFormNode extends NodeBase<'lf'> {
   readonly unbound?: true;
   /** Wire `IsBoundToTemporaryTable: true`: the record is in memory only. */
   readonly temporary?: true;
+  /** Wire `IsModal: true`: the form runs modally (a dialog, a lookup, a request page). */
+  readonly modal?: true;
 }
 
 export interface GroupNode extends NodeBase<'gc'> {

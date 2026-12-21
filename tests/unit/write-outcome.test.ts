@@ -65,6 +65,14 @@ describe('classifyWrite', () => {
     expect(classifyWrite('0', undefined, undefined, { type: 'dc' }).status).toBe('unconfirmed');
   });
 
+  it('a case change BC adjusted is adjusted, not reverted', () => {
+    expect(classifyWrite('CONTOSO', { stringValue: 'contoso' }, { stringValue: 'Contoso' }, text).status).toBe('adjusted');
+  });
+
+  it('a lone ObjectValue echo still names the value', () => {
+    expect(classifyWrite('X1', { stringValue: '' }, { objectValue: 'X1' }, text)).toMatchObject({ status: 'confirmed', newValue: 'X1' });
+  });
+
   it('a Text field keeps case: no echo for a case-only change is not unchanged', () => {
     expect(classifyWrite('Contoso', { stringValue: 'contoso' }, undefined, text).status).toBe('unconfirmed');
     expect(classifyWrite('Contoso', { stringValue: 'contoso' }, { stringValue: 'contoso' }, text).status).toBe('reverted');
@@ -112,6 +120,9 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['date and time', '2026-01-15 14:30', { stringValue: '15-01-2026 2:30 PM' }, { type: 'dtc' }],
     ['date written to a datetime field', '2026-01-15', { stringValue: '1/15/2026 12:00 AM' }, { type: 'dtc' }],
     ['time only', '9:05', { stringValue: '09:05:00' }, { type: 'dtc' }],
+    ['BC shows a 2-digit year', '2026-01-31', { stringValue: '31-01-26' }, { type: 'dtc' }],
+    ['ambiguous 2-digit display settled by /Date(ms)/', '2026-02-01', { stringValue: '01-02-26', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
+    ['an evening time in a UTC-minus zone', '2026-02-01 20:00', { stringValue: '01-02-2026 20:00', objectValue: `/Date(${Date.UTC(2026, 1, 2, 1)})/` }, { type: 'dtc' }],
   ] as const)('%s', (_label, requested, held, control) => {
     expect(sameValue(requested, held, control)).toBe(true);
   });
@@ -312,6 +323,22 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     const s = session();
     await new DataService(s as never, repo, logger).writeField('pc', 'X', 'v');
     expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+  });
+
+  it('not on a form BC runs modally (IsModal on the lf), even in a non-modal page context', async () => {
+    const repo = open({ IsModal: true, Children: [{ t: 'sc', Caption: 'X', Editable: true }] });
+    const s = session();
+    await new DataService(s as never, repo, logger).writeField('pc', 'X', 'v');
+    expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+  });
+
+  it('after a field opens a dialog, the remaining fields are not sent (recovery would answer it No)', async () => {
+    const repo = open({ Children: [{ t: 'sc', Caption: 'A', Editable: true, StringValue: '' }, { t: 'sc', Caption: 'B', Editable: true, StringValue: '' }] });
+    const s = session(() => [{ type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent]);
+    const r = await new DataService(s as never, repo, logger).writeFields('pc', { A: '1', B: '2' });
+    expect(r.ok && r.value.results.map(x => x.status)).toEqual(['awaitingDialog', 'notSent']);
+    expect(r.ok && r.value.results[1]!.error).toContain("writing 'A' opened a dialog");
+    expect(s.invoke).toHaveBeenCalledTimes(1);
   });
 
   it('a write whose own answer opens a dialog is awaitingDialog', async () => {
