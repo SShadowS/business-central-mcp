@@ -228,6 +228,8 @@ export interface RowAction {
 export interface RepeaterColumnNode extends NodeBase<'rcc'> {
   /** `path` is the filter column id (wire `ColumnBinderPath`, e.g. `18_Customer.1`). */
   readonly columnBinder?: { readonly name: string; readonly path?: string };
+  /** The column's row cell, from its template (`rc.CurrentRow.Children[N]`): wire type and `Items`. */
+  readonly cell?: { readonly type: string; readonly options?: NodeProperties['options'] };
 }
 
 export interface FormHostNode extends NodeBase<'fhc'> {

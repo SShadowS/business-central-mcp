@@ -226,8 +226,8 @@ const echo = (controlPath: string, changes: Record<string, unknown>): BCEvent =>
   ({ type: 'PropertyChanged', formId: 'F1', controlPath, changes }) as BCEvent;
 
 /** A session whose SaveValue answer is `answer(interaction)`; SetCurrentRow answers nothing. */
-function session(answer: (i: SaveValueInteraction) => BCEvent[] = () => []) {
-  return { invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? answer(i as SaveValueInteraction) : [])) };
+function session(answer: (i: SaveValueInteraction) => BCEvent[] = () => [], hasErrors = () => false) {
+  return { hasValidationErrors: vi.fn((_formId: string) => hasErrors()), invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? answer(i as SaveValueInteraction) : [])) };
 }
 
 const EMPLOYEE_CARD = {
@@ -280,7 +280,7 @@ describe('bc_write_data reports what BC did with each field', () => {
       Children: [{
         t: 'rc',
         Columns: [{ t: 'rcc', Caption: 'Quantity', ColumnBinder: { Name: 'qty' } }],
-        Children: [{ t: 'dc', Caption: 'Quantity', ColumnBinder: { Name: 'qty' } }],
+        CurrentRow: { t: 'rrc', Children: [{ t: 'dc', Caption: 'Quantity', ColumnBinder: { Name: 'qty' } }] },
       }],
     }, { path: 'server:c[0]', rows: [{ bookmark: 'B1', cells: { qty: { stringValue: '2', objectValue: 2 } } }] });
     const confirmed = session(() => [echo('server:c[0]/cr/c[0]', { StringValue: '5.00', ObjectValue: 5 })]);
@@ -290,6 +290,73 @@ describe('bc_write_data reports what BC did with each field', () => {
     const reverted = session(() => [echo('server:c[0]/cr/c[0]', { StringValue: '2', ObjectValue: 2 })]);
     const r2 = await new DataService(reverted as never, repo, logger).writeField('pc', 'Quantity', '7', { bookmark: 'B1' });
     expect(r2.ok && r2.value).toMatchObject({ status: 'reverted', success: false, newValue: '2' });
+  });
+
+  // Live BC Online 29.x: the type and Items of a row cell are only on its template,
+  // `rc.CurrentRow.Children[N]` (order lines, number series); without them these read as adjusted.
+  it.each([
+    ['decimal', { t: 'dc' }, '12.5', { StringValue: '12.50', ObjectValue: 12.5 }],
+    ['date', { t: 'dtc' }, '2027-01-04', { StringValue: '1/4/2027', ObjectValue: '/Date(1799020800000)/' }],
+    ['boolean', { t: 'bc', Items: [{ Text: 'Nein', Value: 'False' }, { Text: 'Ja', Value: 'True' }] }, 'true', { StringValue: 'Ja', ObjectValue: true }],
+    ['option', { t: 'sec', Items: [{ Text: 'Offen', Value: '0' }, { Text: 'Frei', Value: '1' }] }, '1', { StringValue: 'Frei', ObjectValue: 1 }],
+  ])('a line %s BC shows in its own format is confirmed', async (_name, template, value, changes) => {
+    const repo = open({
+      Children: [{
+        t: 'rc',
+        Columns: [{ t: 'rcc', Caption: 'X', ColumnBinder: { Name: 'x' } }],
+        CurrentRow: { t: 'rrc', Children: [{ ...template, Caption: 'X', ColumnBinder: { Name: 'x' } }] },
+      }],
+    }, { path: 'server:c[0]', rows: [{ bookmark: 'B1', cells: { x: {} } }] });
+    const s = session(() => [echo('server:c[0]/cr/c[0]', changes)]);
+    const r = await new DataService(s as never, repo, logger).writeField('pc', 'X', value, { bookmark: 'B1' });
+    expect(r.ok && r.value).toMatchObject({ status: 'confirmed', newValue: changes.StringValue });
+  });
+
+  describe('while another field on the page holds a value BC rejected', () => {
+    const saved = { PageType: 0, Metadata: { id: 21, sourceTableId: 18 }, ...EMPLOYEE_CARD };
+    const write = async (value: string, rejected: boolean) => {
+      const s = session(i => i.newValue === 'E001' ? [] : [echo('server:c[0]', { StringValue: i.newValue })], () => rejected);
+      const repo = open(saved);
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', fields: { Employee: value } });
+      if (!res.ok) throw res.error;
+      return res.value;
+    };
+
+    it('an echoed or unchanged value is notSaved: BC saves nothing until that field is corrected', async () => {
+      for (const value of ['E002', 'E001']) {
+        const out = await write(value, true);
+        expect(out.results[0]).toMatchObject({ status: 'notSaved', success: false, newValue: value });
+        expect(out.results[0]!.warning).toContain('has not saved the record');
+        expect([out.allSucceeded, out.replaySafe]).toEqual([false, false]);
+      }
+    });
+
+    it('is confirmed when a later field of the same call corrects the rejected value', async () => {
+      let rejected = true;
+      const repo = open(saved);
+      const s = session(i => {
+        if (i.controlPath === 'server:c[1]') rejected = false;
+        return [echo(i.controlPath, { StringValue: i.newValue })];
+      }, () => rejected);
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo)
+        .execute({ pageContextId: 'pc', fields: { Employee: 'E002', 'Report Group': 'GRP1' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'confirmed']);
+      expect(res.ok && res.value.allSucceeded).toBe(true);
+      expect(res.ok && res.value.results[0]).not.toHaveProperty('committed');
+    });
+
+    it('an adjusted value stays adjusted and says that it is not saved', async () => {
+      const repo = open(saved);
+      const s = session(() => [echo('server:c[0]', { StringValue: 'OTHER' })], () => true);
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', fields: { Employee: 'E002' } });
+      const r = res.ok ? res.value.results[0]! : undefined;
+      expect(r).toMatchObject({ status: 'adjusted', success: false, newValue: 'OTHER' });
+      expect(r!.warning).toMatch(/BC stored 'OTHER'.*has not saved the record/);
+    });
+
+    it('without one the same write is confirmed', async () => {
+      expect((await write('E002', false)).results[0]).toMatchObject({ status: 'confirmed', success: true });
+    });
   });
 });
 
