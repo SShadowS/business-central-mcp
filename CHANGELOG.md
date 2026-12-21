@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   amount), `reverted` (BC put the previous value back: the page's validation refused it without
   an error), `unconfirmed` (no error and no new value: the field still holds the previous one),
   `awaitingDialog` (the write opened a dialog; the value lands with the answer, and the call's
-  later fields are not sent) or `notSent` (refused before sending). `success` and `allSucceeded` are true only for `confirmed`
+  later fields are not sent), `notSaved` (the page holds the value, but BC saves nothing while
+  another field on the page holds a rejected value) or `notSent` (refused before sending). `success` and `allSucceeded` are true only for `confirmed`
   and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
   answer with an error was `success: true`, a write BC answered with the previous value was
   `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,

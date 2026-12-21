@@ -32,9 +32,11 @@ import type { FieldType } from './form-node.js';
  *   field held: as far as BC told us, the field still holds its previous value.
  * - awaitingDialog: no new value yet, and the write opened a dialog (e.g. an OnValidate confirm):
  *   the value lands, or not, when the dialog is answered (bc_respond_dialog).
+ * - notSaved: the page holds the value, but BC saved nothing, because another field on the page
+ *   still holds a rejected value (set by DataService, not by classifyWrite).
  * - notSent: refused before anything was sent (hidden, disabled, read-only, unknown name).
  */
-export type WriteStatus = 'confirmed' | 'adjusted' | 'reverted' | 'unchanged' | 'unconfirmed' | 'awaitingDialog' | 'notSent';
+export type WriteStatus = 'confirmed' | 'adjusted' | 'reverted' | 'unchanged' | 'unconfirmed' | 'awaitingDialog' | 'notSaved' | 'notSent';
 
 /** Statuses where the field holds the value the caller asked for. */
 export function isSuccessfulWrite(status: WriteStatus): boolean {
@@ -57,7 +59,7 @@ export interface WrittenControl {
 }
 
 export interface WriteOutcome {
-  readonly status: Exclude<WriteStatus, 'notSent'>;
+  readonly status: Exclude<WriteStatus, 'notSent' | 'notSaved'>;
   /** The value the field holds after the call, as BC shows it ('' when empty); undefined when unknown. */
   readonly newValue?: string;
   /** The value the field held before the call, as BC showed it; undefined when unknown. */

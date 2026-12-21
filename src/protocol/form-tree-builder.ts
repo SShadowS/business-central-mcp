@@ -226,12 +226,14 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
       // cell's field actions; the rcc header only counts them (SystemActionCount).
       const template = cellTemplates[j];
       const fieldActions = template ? fieldActionsOf(template) : undefined;
+      const cellOptions = template ? readProperties(template).options : undefined;
       const colProps = readProperties(c);
       columns.push({
         type: 'rcc',
         controlPath: `${controlPath}/co[${j}]`,
         properties: fieldActions ? { ...colProps, fieldActions } : colProps,
         ...(binder?.Name ? { columnBinder: { name: binder.Name, ...(path ? { path } : {}) } } : {}),
+        ...(typeof template?.t === 'string' ? { cell: { type: template.t, ...(cellOptions ? { options: cellOptions } : {}) } } : {}),
       });
     }
   }

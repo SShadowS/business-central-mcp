@@ -645,6 +645,11 @@ export class BCSession {
     this.formsWithErrors.delete(formId);
   }
 
+  /** The form, or a part it hosts, has a field holding a value BC rejected (BC saves nothing meanwhile). */
+  hasValidationErrors(formId: string): boolean {
+    return this.formsWithErrors.has(formId);
+  }
+
   /** Test seam: snapshot of the current modal stack (top-most last). */
   modalStackSnapshot(): string[] {
     return this.modalStack.snapshot();

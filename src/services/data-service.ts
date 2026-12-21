@@ -17,7 +17,7 @@ import { classifyWrite, echoedValue, isSuccessfulWrite, type HeldValue, type Wri
 export interface FieldWriteResult {
   fieldName: string;
   controlPath: string;
-  /** What the write did (write-outcome.ts): confirmed, adjusted, reverted, unchanged, unconfirmed, or notSent. */
+  /** What the write did (write-outcome.ts): confirmed, adjusted, reverted, unchanged, unconfirmed, notSaved, or notSent. */
   status: WriteStatus;
   /** The field holds the value written: status confirmed or unchanged. */
   success: boolean;
@@ -30,6 +30,8 @@ export interface FieldWriteResult {
   error?: string;
   /** Why the write is not a plain confirmation (adjusted, reverted, unconfirmed). */
   warning?: string;
+  /** Internal: the write asked BC to save at once, so `writeFields` checks whether it could. */
+  committed?: boolean;
   events?: BCEvent[];
 }
 
@@ -205,6 +207,8 @@ function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): bool
   return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
 }
 
+const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field on the page still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too.';
+
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
 function heldCell(cell: unknown): HeldValue | undefined {
   if (cell === undefined || cell === null) return undefined;
@@ -217,11 +221,16 @@ function heldCell(cell: unknown): HeldValue | undefined {
   };
 }
 
-/** The wire type of a column's row cells (its template control in the repeater, by column binder). */
-function columnCellType(repeater: RepeaterNode, col: RepeaterColumnNode): string | undefined {
+/**
+ * The control behind a column's row cells: its template (`rc.CurrentRow.Children[N]`, live BC
+ * Online 29.x: `dc`, `dtc`, `bc` with Items, ...), else a control of the repeater with the same
+ * column binder. The column header itself (`rcc`) names no type.
+ */
+function columnCell(repeater: RepeaterNode, col: RepeaterColumnNode): { type?: string; options?: NodeProperties['options'] } {
+  const options = col.cell?.options ?? col.properties.options;
+  if (col.cell) return { type: col.cell.type, options };
   const binder = col.columnBinder?.name;
-  if (!binder) return undefined;
-  return repeater.children.find(c => 'columnBinder' in c && c.columnBinder?.name === binder)?.type;
+  return { type: binder ? repeater.children.find(c => 'columnBinder' in c && c.columnBinder?.name === binder)?.type : undefined, options };
 }
 
 /** The write's result fields from BC's answer: status, the value BC holds, and why when it is not the one written. */
@@ -235,6 +244,20 @@ function writeResultOf(requested: string, previous: HeldValue | undefined, echo:
     echoed: echo !== undefined,
     ...(outcome.message ? { warning: outcome.message } : {}),
   };
+}
+
+/**
+ * BC saves nothing on a page while one of its fields holds a rejected value: a later write is
+ * echoed like any other, but asking to save it at once (`committed`) does not save the record
+ * until that value is corrected (live BC Online 29.x, card 5200). The page's root form carries
+ * the errors of its parts too.
+ */
+export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, committed: boolean, session: BCSession, rootFormId: string): T {
+  if (!committed || !session.hasValidationErrors(rootFormId)) return result;
+  // BC stored another value than the one written, and has not saved that one either.
+  if (result.status === 'adjusted') return { ...result, warning: `${result.warning ?? ''} ${NOT_SAVED}`.trim() };
+  if (!result.success) return result;
+  return { ...result, status: 'notSaved', success: false, warning: NOT_SAVED };
 }
 
 export class DataService {
@@ -378,6 +401,7 @@ export class DataService {
       fieldName,
       controlPath: fieldNode.controlPath,
       ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
+      committed: interaction.alwaysCommitChange === true,
       events,
     });
   }
@@ -444,7 +468,12 @@ export class DataService {
         if (result.value.events?.some(e => e.type === 'DialogOpened')) dialogOpenedBy = name;
       }
     }
-    return ok({ results, events: allEvents });
+    // Judged once the whole call is written: a later field can correct the rejected value, and that
+    // write saves the ones BC had held back.
+    return ok({
+      results: results.map(({ committed, ...r }) => unlessUnsaved(r, committed === true, this.session, ctx.rootFormId)),
+      events: allEvents,
+    });
   }
 
   private async writeLineCell(
@@ -511,9 +540,9 @@ export class DataService {
     if (!match) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
     const colIndex = parseInt(match[1]!, 10);
     const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
-    const cellType = columnCellType(repeater, col);
+    const cellControl = columnCell(repeater, col);
     const saveInteraction: SaveValueInteraction = {
-      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellType === 'bc' ? undefined : col.properties.options, value),
+      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellControl.type === 'bc' ? undefined : cellControl.options, value),
       ...(pageCtx && commitsPromptly(formRoot, pageCtx) ? { alwaysCommitChange: true } : {}),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
@@ -532,7 +561,8 @@ export class DataService {
     return ok({
       fieldName,
       controlPath: cellPath,
-      ...writeResultOf(value, previous, echo, { type: cellType, options: col.properties.options }, saveResult.value),
+      ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
+      committed: saveInteraction.alwaysCommitChange === true,
       events: allEvents,
     });
   }
