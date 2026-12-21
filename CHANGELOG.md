@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_open_page` takes `filters` and `columns`, so a list opens on the rows and columns you need
+  instead of returning everything first. The result then holds only the header section; the
+  other sections are named in `otherSections` without content (a FactBox loads for the record BC
+  had selected before the filter). If BC does not take a filter, the page is closed and only the
+  error is returned.
+
+### Fixed
+
+- A filter value BC cannot use (`bc_read_data`, `bc_open_page`) was reported as applied while the
+  rows stayed unfiltered: BC answers it with a validation result, not an error. It now fails.
+
 ## [3.5.2] - 2026-12-19
 
 ### Fixed

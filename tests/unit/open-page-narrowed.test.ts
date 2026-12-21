@@ -1,0 +1,101 @@
+// bc_open_page { filters, columns }: opening the employee list returned unrelated employees and
+// sensitive columns before the caller could narrow it (2026-12 report). Real operations and
+// services over a scripted session: BC answers OpenForm with every row, then the filter.
+import { describe, it, expect, vi } from 'vitest';
+import { OpenPageOperation } from '../../src/operations/open-page.js';
+import { ReadDataOperation } from '../../src/operations/read-data.js';
+import { ClosePageOperation } from '../../src/operations/close-page.js';
+import { PageService } from '../../src/services/page-service.js';
+import { DataService } from '../../src/services/data-service.js';
+import { FilterService } from '../../src/services/filter-service.js';
+import { SortService } from '../../src/services/sort-service.js';
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
+import { createNullLogger } from '../../src/core/logger.js';
+import { ok } from '../../src/core/result.js';
+import { OpenPageSchema, OpenPageOutputSchema } from '../../src/mcp/schemas.js';
+import type { BCEvent } from '../../src/protocol/types.js';
+
+const row = (no: string, name: string) => ({ DataRowInserted: [0, { bookmark: `B-${no}`, cells: { c1: { stringValue: no }, c2: { stringValue: name }, c3: { stringValue: `salary-${no}` } } }] });
+const loaded = (rows: unknown[]): BCEvent => ({ type: 'DataLoaded', formId: 'L1', controlPath: 'server:c[0]', currentRowOnly: false, rows } as BCEvent);
+const col = (caption: string, name: string) => ({ t: 'rcc', Caption: caption, ColumnBinder: { Name: name }, ColumnBinderPath: `5200_Employee.${name}` });
+const factbox = { t: 'fhc', Children: [{ t: 'lf', ServerId: 'FB', PageType: 3, Caption: 'Employee Picture', IsPart: true, IsSubForm: false, Children: [{ t: 'sc', Caption: 'Private Phone', StringValue: 'phone-of-AH' }] }] };
+const list: BCEvent = {
+  type: 'FormCreated', formId: 'L1', isReload: false,
+  controlTree: { t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Employees', Children: [
+    { t: 'rc', Columns: [col('No.', 'c1'), col('First Name', 'c2'), col('Salary', 'c3')] }, { t: 'filc' }, factbox,
+  ] },
+} as BCEvent;
+const line = (value: string): BCEvent => ({ type: 'ControlInserted', formId: 'L1', controlPath: 'server:c[1]', index: 1, control: { t: 'flc', Children: [{ t: 'sec' }, { t: 'fvc', StringValue: value }] } } as BCEvent);
+
+function setup(filterAnswer: BCEvent[]) {
+  const sent: string[] = [];
+  const session = {
+    boundTenantId: 'default', removeOpenForm: vi.fn(),
+    invoke: vi.fn(async (i: { type: string; filterOperation?: number }) => {
+      sent.push(i.type === 'Filter' ? `Filter${i.filterOperation}` : i.type);
+      if (i.type === 'OpenForm') return ok([list, loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
+      return ok(i.type === 'Filter' && sent.filter(s => s === 'OpenForm' || s.startsWith('Filter')).length === 2 ? filterAnswer : []);
+    }),
+  };
+  const repo = new PageContextRepository();
+  const logger = createNullLogger();
+  const pages = new PageService(session as never, repo, logger);
+  const filters = new FilterService(session as never, repo, logger);
+  const readData = new ReadDataOperation(new DataService(session as never, repo, logger), filters, new SortService(session as never, repo, logger), repo);
+  return { op: new OpenPageOperation(pages, { readData, closePage: new ClosePageOperation(pages, repo, filters) }), repo, sent };
+}
+const EH = [{ column: 'No.', value: 'EH' }];
+
+describe('bc_open_page with filters and columns', () => {
+  it('returns only the filtered rows and named columns, and no FactBox content', async () => {
+    const { op } = setup([line('EH'), loaded([row('EH', 'Esther')])]);
+    const r = await op.execute({ pageId: '5201', filters: EH, columns: ['No.', 'First Name', 'Nope'] });
+    if (!r.ok) throw r.error;
+    expect(r.value.sections).toHaveLength(1);
+    expect(r.value.sections[0]!.rows).toEqual([{ bookmark: 'B-EH', cells: { 'No.': 'EH', 'First Name': 'Esther' } }]);
+    expect(r.value.sections[0]!.filters).toEqual(EH);
+    expect(r.value.otherSections).toEqual([expect.objectContaining({ caption: 'Employee Picture' })]);
+    expect(r.value.columnsNotFound).toEqual(['Nope']);
+    expect(JSON.stringify(r.value)).not.toMatch(/Annette|salary|phone-of/);
+    expect(OpenPageOutputSchema.safeParse(r.value).success).toBe(true);
+  });
+
+  it('columns alone keep every row but only the named columns', async () => {
+    const { op } = setup([]);
+    const r = await op.execute({ pageId: '5201', columns: ['No.'] });
+    expect(r.ok && r.value.sections[0]!.rows!.map(x => x.cells)).toEqual([{ 'No.': 'AH' }, { 'No.': 'EH' }]);
+  });
+
+  it('without them the result is as before', async () => {
+    const { op } = setup([]);
+    const r = await op.execute({ pageId: '5201' });
+    expect(r.ok && r.value.sections.length).toBe(2);
+    expect(r.ok && r.value).not.toHaveProperty('otherSections');
+  });
+
+  it.each([
+    ['an Error on the filter value', { type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[1]/c[1]/c[1]', changes: { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'bad value' }] } }],
+    ['"could not be executed" (Info) on the filter control', { type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[1]', changes: { ValidationResults: [{ Id: 1, Severity: 'Info', Description: 'bad value' }] } }],
+  ])('fails closed on %s: error only, filters cleared, page closed', async (_l, problem) => {
+    const { op, repo, sent } = setup([line('EH'), problem as unknown as BCEvent]);
+    const r = await op.execute({ pageId: '5201', filters: EH });
+    expect(r.ok).toBe(false);
+    if (!r.ok) { expect(r.error.message).toContain('bad value'); expect(JSON.stringify(r.error)).not.toContain('Annette'); }
+    expect(repo.listPageContextIds()).toEqual([]);
+    expect(sent.at(-1)).toBe('CloseForm');
+    expect(sent).toContain('Filter3'); // Reset: BC keeps a filter active at close (#57)
+  });
+
+  it('an unknown filter column closes the page too', async () => {
+    const { op, repo } = setup([]);
+    const r = await op.execute({ pageId: '5201', filters: [{ column: 'Nope', value: 'x' }] });
+    expect(r.ok).toBe(false);
+    expect(repo.listPageContextIds()).toEqual([]);
+  });
+
+  it('empty filters, columns or filter values are refused, not read as "no narrowing"', () => {
+    for (const x of [{ filters: [] }, { columns: [] }, { filters: [{ column: 'No.', value: '' }] }]) {
+      expect(OpenPageSchema.safeParse({ pageId: 22, ...x }).success).toBe(false);
+    }
+  });
+});

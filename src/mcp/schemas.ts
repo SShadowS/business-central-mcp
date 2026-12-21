@@ -21,6 +21,11 @@ export const OpenPageSchema = z.object({
   pageId: NumericId.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
   bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data, or from the bookmark= parameter of a Business Central link (URL-decoded; the session must be in the link\'s company).'),
   tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
+  filters: z.array(z.object({
+    column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "No.").'),
+    value: z.string().min(1).describe('Filter value, as in bc_read_data: "10000", "10000..20000", "*consulting*", ">1000".'),
+  })).min(1).optional().describe('List pages: filter the list before anything is returned, so other rows never appear in the result. Combine with AND. If BC does not take a filter, the page is closed and only the error is returned.'),
+  columns: z.array(z.string()).min(1).optional().describe('Return only these columns (list) or fields (card) of the header section. Names it does not have come back in columnsNotFound.'),
   keyBy: keyBySchema,
 });
 
@@ -371,6 +376,8 @@ export const OpenPageOutputSchema = z.object({
   caption: z.string(),
   isModal: z.boolean(),
   sections: z.array(Section),
+  otherSections: z.array(z.strictObject({ sectionId: z.string(), kind: z.string(), caption: z.string() })).optional(),
+  columnsNotFound: z.array(z.string()).optional(),
   stateVersion: z.number(),
 });
 

@@ -7,6 +7,7 @@ import type { BCEvent, ControlInsertedEvent, FilterInteraction } from '../protoc
 import { FilterOperation } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import { filterControlPath, pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
+import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 
 export interface Filter {
@@ -95,7 +96,25 @@ function emptyValueAfter(events: readonly BCEvent[], path: string, formId: strin
   return !value;
 }
 
+/**
+ * Why BC did not run the filter, or undefined when it reported no problem. A value BC cannot
+ * use raises no RPC error and leaves the rows unfiltered: `FilterLogicalControl.ExecuteFilterCore`
+ * swallows the DataBindingException and records a validation result (an Error for the value, or
+ * an Info "could not be executed" on the filter control itself; decompiled BC 28.0). A Warning
+ * on the value control (an unknown option) is BC's own zero-row answer, not a failure.
+ */
+function filterRefusal(events: BCEvent[], filcPath: string, formId: string): string | undefined {
+  const onFilter = events.filter(e => e.type === 'PropertyChanged' && e.controlPath === filcPath && ownForm(e) === formId);
+  const item = extractValidationErrors(events).find(v => v.Severity === 'Error')
+    ?? extractValidationErrors(onFilter).find(v => v.Severity === 'Info');
+  if (item) return item.Description;
+  return events.some(e => e.type === 'DialogOpened') ? 'BC opened a dialog instead of filtering' : undefined;
+}
+
 const activeKey = (pageContextId: string, sectionId?: string) => `${pageContextId}|${sectionId ?? 'header'}`;
+
+const notApplied = (f: Filter, why: string) =>
+  new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why}. The rows may be unfiltered, so none are returned.`);
 
 export class FilterService {
   /** Page contexts this session added a filter to, so close_page can clear it first (#57). */
@@ -177,6 +196,8 @@ export class FilterService {
       // unfiltered), while BC28 sets it in the same AddLine. Typing the value into that
       // control (SaveValue) runs the filter on both. So when BC reports the new line with an
       // empty value, write it there; otherwise the filter would silently not apply.
+      const refused = filterRefusal(addResult.value, fpath, currentResolved.form.formId);
+      if (refused) return err(notApplied(filter, refused));
       const line = insertedFilterLine(addResult.value, fpath, currentResolved.form.formId);
       if (line.kind === 'none') {
         // AddLine inserts nothing when an empty line for the column is already there (live
@@ -197,6 +218,8 @@ export class FilterService {
         );
         if (isErr(saveResult)) return saveResult;
         this.repo.applyToPage(pageContextId, saveResult.value);
+        const saveRefused = filterRefusal(saveResult.value, fpath, currentResolved.form.formId);
+        if (saveRefused) return err(notApplied(filter, saveRefused));
         if (emptyValueAfter(saveResult.value, valuePath, currentResolved.form.formId)) {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }

@@ -14,9 +14,12 @@ Typical workflow: bc_open_page -> bc_read_data (refresh / filter / paginate a se
 
 Optional bookmark parameter opens a Card page to a specific record. Bookmarks come from list rows in any prior section, or from a Business Central link: its page= is pageId and its bookmark= (URL-decoded) is bookmark, with the session in the link's company (bc_switch_company first if it differs).
 
+Optional filters and columns narrow what is returned, so use them on lists with many or sensitive records instead of opening the page unfiltered. With either one the result holds only the header section, filtered and cut to those columns; the page's other sections (lines, FactBoxes) are named in otherSections without content, because a FactBox loads for the record BC had selected before the filter. Read one with bc_read_data when you need it. If BC does not take a filter, the page is closed and you get the error, never unfiltered rows. The filters stay on the page: later bc_read_data calls see the same rows until clearFilters.
+
 Optional keyBy: "designName" names every field and column in the returned sections by its AL control name instead of its caption (captions are translated and repeat; e.g. "Sell-to Address" and "Bill-to Address" instead of two "Address"). Fields then also carry caption when it differs, and FactBox and subpage sectionIds use the AL name of the part's page ("factbox:Customer Statistics FactBox"), which does not change with the user's language either. Pass the same keyBy to the page tools that take or return those names.
 
 Examples:
+- { "pageId": 5201, "filters": [{ "column": "No.", "value": "EH" }], "columns": ["No.", "First Name"] } opens the Employee List on one employee and returns two columns.
 - { "pageId": 22 } opens Customer List. Sections: [{ "sectionId": "header", "kind": "header", "rows": [...], "actions": [...] }] (no fields[] on a list-shape header).
 - { "pageId": 21, "bookmark": "..." } opens Customer Card. Sections include the header card plus FactBoxes (e.g. { "sectionId": "factbox:Customer Statistics", "kind": "factbox", "fields": [...] }).`,
     inputSchema: toMcpJsonSchema(OpenPageSchema),

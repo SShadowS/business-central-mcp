@@ -94,7 +94,7 @@ Worked examples: opening a record from a Business Central link, and reading a pa
 | Tool | What it does |
 |------|--------------|
 | `bc_search_pages` | Tell Me search for pages and reports |
-| `bc_open_page` | Open any page by id: list, card, document, Role Center. Returns header, lines, factboxes and cue tiles as `sections[]` |
+| `bc_open_page` | Open any page by id: list, card, document, Role Center. Returns header, lines, factboxes and cue tiles as `sections[]`; `filters` and `columns` narrow what is returned |
 | `bc_read_data` | Re-read one section with filters, paging and column selection |
 | `bc_write_data` | Write fields; BC validates and echoes what it stored |
 | `bc_execute_action` | Run a page, row or cue action (New, Delete, Post, Release, ...). Multi-row selection where the page allows it |

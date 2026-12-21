@@ -1,5 +1,7 @@
 import { isOk, ok, err, type Result } from '../core/result.js';
-import { CardPartStubError, type ProtocolError } from '../core/errors.js';
+import { CardPartStubError, ProtocolError } from '../core/errors.js';
+import type { ReadDataOperation } from './read-data.js';
+import type { ClosePageOperation } from './close-page.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
@@ -8,6 +10,10 @@ export interface OpenPageInput {
   pageId: string;
   bookmark?: string;
   tenantId?: string;
+  /** Filters applied to the page's own list before anything is returned. */
+  filters?: Array<{ column: string; value: string }>;
+  /** Only these columns (a list) or fields (a card) of the header section are returned. */
+  columns?: string[];
   /** Name space of field and column names in the returned sections: the caption (default) or the AL control name. */
   keyBy?: KeyBy;
 }
@@ -21,9 +27,17 @@ export interface OpenPageOutput {
   isModal: boolean;
   /**
    * Every visible page section in canonical order: header, lines, subpages,
-   * factboxes, requestPage. See `Section` in protocol/section-dto.ts.
+   * factboxes, requestPage. See `Section` in protocol/section-dto.ts. With `filters` or
+   * `columns`: the header section only, the rest named in `otherSections`.
    */
   sections: Section[];
+  /**
+   * With `filters` or `columns`: the page's other sections, without their content. A FactBox
+   * loads for the row BC had selected before the filter, so it can show an unrelated record.
+   */
+  otherSections?: Array<Pick<Section, 'sectionId' | 'kind' | 'caption'>>;
+  /** Names in `columns` the header section does not have (see bc_read_data). */
+  columnsNotFound?: string[];
   /**
    * Generation token for the page's current state. Increments each time an
    * event batch mutates the page (form tree or rows changed). Pass as
@@ -34,9 +48,16 @@ export interface OpenPageOutput {
 }
 
 export class OpenPageOperation {
-  constructor(private readonly pageService: PageService) {}
+  constructor(
+    private readonly pageService: PageService,
+    /** Needed for `filters` / `columns`; without it a call that passes them is refused. */
+    private readonly narrowing?: { readData: ReadDataOperation; closePage: ClosePageOperation },
+  ) {}
 
   async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, ProtocolError>> {
+    const narrowed = input.filters !== undefined || input.columns !== undefined;
+    if (narrowed && !this.narrowing) return err(new ProtocolError('filters and columns are not available here. Nothing was opened.'));
+
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
@@ -68,6 +89,8 @@ export class OpenPageOperation {
       }
     }
 
+    if (narrowed) return this.narrow(ctx.pageContextId, input, this.narrowing!);
+
     return ok({
       pageContextId: ctx.pageContextId,
       pageType: ctx.pageType,
@@ -75,6 +98,41 @@ export class OpenPageOperation {
       isModal: ctx.isModal,
       sections: buildAllSections(ctx, input.keyBy),
       stateVersion: ctx.generation,
+    });
+  }
+
+  /**
+   * The narrowed result: the header section as bc_read_data returns it with the same filters
+   * and columns. Fails closed: when BC does not take a filter the page is closed and the error
+   * returned alone, never the rows BC had loaded.
+   */
+  private async narrow(
+    pageContextId: string,
+    input: OpenPageInput,
+    { readData, closePage }: { readData: ReadDataOperation; closePage: ClosePageOperation },
+  ): Promise<Result<OpenPageOutput, ProtocolError>> {
+    const read = await readData.execute({
+      pageContextId, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true,
+    });
+    const ctx = this.pageService.getPageContext(pageContextId);
+    if (!isOk(read) || !ctx) {
+      // bc_close_page's path, which first clears the filters already applied: BC keeps a filter
+      // active at close for the next open of the page (#57). The read error is what matters.
+      try { await closePage.execute({ pageContextId }); } catch { /* best effort */ }
+      return isOk(read) ? err(new ProtocolError(`Page ${input.pageId} closed while it was being filtered.`)) : read;
+    }
+    const { section, stateVersion, columnsNotFound } = read.value;
+    return ok({
+      pageContextId,
+      pageType: ctx.pageType,
+      caption: ctx.caption || ctx.rootFormId,
+      isModal: ctx.isModal,
+      sections: [section],
+      otherSections: buildAllSections(ctx, input.keyBy)
+        .filter(s => s.sectionId !== section.sectionId)
+        .map(({ sectionId, kind, caption }) => ({ sectionId, kind, caption })),
+      ...(columnsNotFound ? { columnsNotFound } : {}),
+      stateVersion,
     });
   }
 }
