@@ -531,7 +531,7 @@ export const LookupSelectOutputSchema = z.object({
   previousValue: z.string().optional(),
   echoed: z.boolean(),
   warning: z.string().optional(),
-  selected: z.object({ bookmark: z.string(), cells: z.record(z.string(), z.string().nullable()) }),
+  selected: SectionRow,
   changedSections: z.array(z.string()),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),

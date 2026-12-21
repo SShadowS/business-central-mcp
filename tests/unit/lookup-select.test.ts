@@ -74,14 +74,19 @@ function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unkno
     if (i.type === 'InvokeAction' && i.systemAction === 0) return ok([...chosen, completed]);
     return ok([completed]);
   });
+  const invokeSequence = vi.fn(async (is: Sent[]) => {
+    const all: BCEvent[] = [];
+    for (const i of is) { const r = await invoke(i); if (r.ok) all.push(...r.value); }
+    return ok(all);
+  });
   const removeOpenForm = vi.fn();
-  return { s: { invoke, removeOpenForm } as unknown as BCSession, sent, removeOpenForm };
+  return { s: { invoke, invokeSequence, removeOpenForm } as unknown as BCSession, sent, removeOpenForm, invokeSequence };
 }
 
 describe('LookupService.select', () => {
   it('positions the lookup row and runs its default action with AlwaysCommit; BC sets the field', async () => {
     const repo = page('');
-    const { s, sent, removeOpenForm } = session([lookupClosed, fieldEcho('JR')]);
+    const { s, sent, removeOpenForm, invokeSequence } = session([lookupClosed, fieldEcho('JR')]);
     const r = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
 
     expect(r.ok && r.value).toMatchObject({
@@ -94,6 +99,8 @@ describe('LookupService.select', () => {
       ['InvokeAction', LOOKUP_FORM, 'server:c[0]/cr', 0],
     ]);
     expect(sent[1]!.key).toBe('bm-jr');
+    // Positioning and taking the row are one queue entry.
+    expect(invokeSequence).toHaveBeenCalledOnce();
     expect(sent[2]!.namedParameters).toEqual({ Data: { AlwaysCommit: true } });
     // BC closed the lookup: no LookupCancel, and its temporary page context is gone.
     expect(sent.some(i => i.systemAction === 340)).toBe(false);
@@ -145,7 +152,7 @@ describe('LookupService.select', () => {
     const { s, sent } = session([]);
     const r = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.message).toContain('the lookup stayed open');
+    if (!r.ok) expect(r.error.message).toContain('may or may not have been set');
     expect(sent.at(-1)).toMatchObject({ formId: LOOKUP_FORM, systemAction: 340 });
     expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
   });
@@ -175,6 +182,33 @@ describe('LookupService.select', () => {
     const dialog = { type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent;
     const r = await new LookupService(session([lookupClosed, dialog]).s, page('AJ'), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
     expect(r.ok && r.value).toMatchObject({ status: 'awaitingDialog', success: false });
+  });
+
+  it('a dialog while the lookup is still open: no cancel (it would hit the dialog), awaitingDialog', async () => {
+    const dialog = { type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent;
+    const { s, sent, removeOpenForm } = session([dialog]);
+    const r = await new LookupService(s, page('AJ'), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    expect(r.ok && r.value).toMatchObject({ status: 'awaitingDialog' });
+    expect(sent.some(i => i.systemAction === 340)).toBe(false);
+    expect(removeOpenForm).not.toHaveBeenCalled();
+  });
+
+  it('refuses a field that stays read-only (BC would only preview the record), before opening the lookup', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc', CARD_FORM);
+    const lf = cardLf('');
+    (lf.Children[0]!.Children[0] as Record<string, unknown>).Editable = false;
+    repo.applyToPage('pc', [{ type: 'FormCreated', formId: CARD_FORM, isReload: false, controlTree: lf } as BCEvent]);
+    const { s, sent } = session([lookupClosed, fieldEcho('JR')]);
+    const r = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    expect(!r.ok && r.error.code).toBe('INPUT_VALIDATION_ERROR');
+    // Only the Edit attempt went out; no lookup was opened.
+    expect(sent.map(i => i.systemAction)).toEqual([40]);
+  });
+
+  it('an unknown field is FIELD_NOT_FOUND (a definite refusal), not a protocol error', async () => {
+    const r = await new LookupService(session([]).s, page(''), createNullLogger()).select('pc', 'Nope', 'bm-jr');
+    expect(!r.ok && r.error.code).toBe('FIELD_NOT_FOUND');
   });
 
   it('sends AlwaysCommit false on a page that opts out of prompt saving', async () => {

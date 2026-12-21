@@ -428,7 +428,9 @@ function daysIn(y: number, m: number): number {
  * The status of choosing a lookup row: like `classifyWrite`, with the row's cell values as the
  * values asked for (BC sets the field from the record's related field, `NavLinkBinder.
  * UpdateLinkFromRecordWithoutLookupForm`, which is one of the row's columns, usually the code).
- * Confirmed when BC echoed one of them, unchanged when the field already held one, reverted
+ * Confirmed when BC echoed one of them (BC always echoes an applied choice:
+ * `EditLogicalControlNewDisplayValueRequested` registers StringValue, so "unchanged" needs no
+ * echo and means the choice did not run), reverted
  * when BC echoed the previous value, adjusted when it echoed a value of none, unconfirmed
  * without an echo.
  */

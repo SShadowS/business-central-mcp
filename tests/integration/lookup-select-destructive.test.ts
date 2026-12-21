@@ -89,13 +89,16 @@ describe('bc_lookup_select (DESTRUCTIVE, sets a customer\'s Salesperson Code)', 
     if (!target) { console.error(`Skip: the ${FIELD} lookup has no row other than '${original}'`); return; }
     const code = Object.values(target.cells).find((c): c is string => typeof c === 'string' && c !== '')!;
 
+    const openForms = session.openFormIds.size;
     try {
       const chosen = unwrap(await selectOp.execute({ pageContextId: card, field: FIELD, bookmark: target.bookmark }));
       expect(chosen).toMatchObject({ status: 'confirmed', success: true, echoed: true, previousValue: original, selected: { bookmark: target.bookmark } });
       expect(Object.values(target.cells)).toContain(chosen.newValue);
       expect(valueOf(card)).toBe(chosen.newValue);
-      // The lookup form closed: nothing modal is left on the session.
-      expect(session.modalStackSnapshot()).toHaveLength(0);
+      // The lookup form is no longer tracked as open.
+      expect(session.openFormIds.size).toBe(openForms);
+      // A cached lookup is reused on the next Lookup: it must still list rows.
+      expect(unwrap(await lookupService.lookup(card, FIELD)).rows.length).toBeGreaterThan(0);
 
       // Saved at once (AlwaysCommit): a second card on the customer shows it.
       const reader = await openCard(false);

@@ -23,13 +23,14 @@
 //   remaps to column captions ("Code", "Name") via buildBinderToCaptionMap.
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, FieldNotFoundError, InvalidBookmarkError, type BCError } from '../core/errors.js';
+import { ProtocolError, PageContextNotFoundError, FieldNotFoundError, InvalidBookmarkError, InputValidationError, type BCError } from '../core/errors.js';
+import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
 import { SystemAction } from '../protocol/types.js';
 import type { BCEvent, RepeaterRow } from '../protocol/types.js';
-import { fields as treeFields, repeaters as treeRepeaters, resolveField, unresolvedName, fieldName, type KeyBy } from '../protocol/form-views.js';
+import { fields as treeFields, groupVisibility as treeGroupVisibility, repeaters as treeRepeaters, resolveField, unresolvedName, fieldName, type KeyBy } from '../protocol/form-views.js';
 import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
@@ -132,6 +133,10 @@ export class LookupService {
    *   record when AlwaysCommit is set (`BindingManager.CommitChanges`).
    * AlwaysCommit follows the page, as for a SaveValue (`commitsPromptly`): true on a regular
    * page bound to a real table, false on dialogs, wizards, request pages and opted-out forms.
+   * This is our rule; the web client sends it whenever prompt saving is on.
+   * Known gap: BC keeps a cached lookup hidden and reuses it (cleared) on the next Lookup of
+   * the field (`NavLookupBuilder.CreateSimpleLookup`); its LookupFormReady may carry no inline
+   * rows, which bc_lookup already reads as none. Unverified live.
    *
    * A lookup BC caches (`LookupCachePattern`: `CanBeReused`) is hidden, not closed:
    * `NavLookupForm.CloseLookup` calls `Hide()` (State Hidden, 3) and sets the field at once,
@@ -146,18 +151,23 @@ export class LookupService {
     bookmark: string,
     opts?: { search?: string; keyBy?: KeyBy },
   ): Promise<Result<LookupSelectResult, BCError>> {
-    const opened = await this.openLookup(pageContextId, fieldCaption, opts?.keyBy);
+    const opened = await this.openLookup(pageContextId, fieldCaption, opts?.keyBy, true);
     if (isErr(opened)) return opened;
     const lookup = opened.value;
     const { lookupFormId, lookupPcId, lookupRoot, rootFormId } = lookup;
     let closed = false;
+    let leaveOpen = false;
     try {
       if (opts?.search) await this.applyLookupSearch(lookupFormId, lookupPcId, lookupRoot, opts.search);
 
       const lookupForm = this.repo.get(lookupPcId)?.forms.get(lookupFormId);
       const repeater = lookupForm ? treeRepeaters(lookupForm.root).values().next().value : undefined;
       if (!lookupForm || !repeater) {
-        return err(new ProtocolError(`The lookup of "${fieldCaption}" has no list of rows to choose from.`));
+        return err(new InputValidationError([{ path: 'field', message: `The lookup of "${fieldCaption}" has no list of rows to choose from. Nothing was chosen.` }]));
+      }
+      // Backstop for the editable check: a preview lookup's rows open the related card.
+      if (/^peek:/.test(lookupForm.root.properties.designName ?? '')) {
+        return err(new InputValidationError([{ path: 'field', message: `BC opened a preview of "${fieldCaption}", whose rows open the related record instead of setting the field. Nothing was chosen.` }]));
       }
       const rawRows = lookupForm.rows.get(repeater.controlPath) ?? [];
       const rows = mapRowCellKeys([...rawRows], repeater.columns.map(toRepeaterColumn));
@@ -182,34 +192,35 @@ export class LookupService {
       // Saved at once on the pages where bc_write_data saves at once (commitsPromptly).
       const alwaysCommit = ctx ? commitsPromptly(ctx.forms.get(rootFormId)?.root, ctx) : false;
 
-      const positioned = await this.session.invoke(
+      // One queue entry: nothing may run between positioning the row and taking it.
+      const chosen = await this.session.invokeSequence([
         { type: 'SetCurrentRow', formId: lookupFormId, controlPath: repeater.controlPath, key: bookmark },
-        (e) => e.type === 'InvokeCompleted',
-      );
-      if (isErr(positioned)) return positioned;
-      this.repo.applyToPage(lookupPcId, positioned.value);
-
-      const chosen = await this.session.invoke(
         {
           type: 'InvokeAction', formId: lookupFormId, controlPath: `${repeater.controlPath}/cr`, systemAction: SystemAction.None,
           namedParameters: { Data: { AlwaysCommit: alwaysCommit } },
         },
-        (e) => e.type === 'InvokeCompleted',
-      );
+      ], (e) => e.type === 'InvokeCompleted');
       if (isErr(chosen)) return chosen;
       const events = chosen.value;
       closed = lookupDismissed(events, lookupFormId);
       this.repo.applyToPage(pageContextId, events);
-      if (!closed) {
+      const dialogOpened = events.some(e => e.type === 'DialogOpened');
+      if (!closed && dialogOpened) {
+        // BC asked something first: cancelling the lookup now would hit that modal dialog and
+        // recovery would answer it No. Leave both to the caller (dialogsOpened).
+        leaveOpen = true;
+      } else if (!closed) {
+        // CloseLookup may have run and registered the field update for the close
+        // (NavLinkBinder.UpdateLinkFromRecord), which the cancel below then triggers.
         return err(new ProtocolError(
-          `BC did not take row "${bookmark}" from the lookup of "${fieldCaption}": the lookup stayed open, so it was cancelled and the field is unchanged.`,
+          `BC did not close the lookup of "${fieldCaption}" after row "${bookmark}" was chosen, so it was cancelled. The field may or may not have been set: read it back.`,
           { pageContextId, field: fieldCaption, bookmark },
         ));
       }
 
       const echo = echoedValue(events, [rootFormId, rootFormId], lookup.fieldNode.controlPath);
       const candidates = Object.values(selected.cells).filter((c): c is string => typeof c === 'string' && c !== '');
-      const outcome = classifyChoice(candidates, previous, echo, { type: lookup.fieldNode.type, options: lookup.fieldNode.properties.options }, { dialogOpened: events.some(e => e.type === 'DialogOpened') });
+      const outcome = classifyChoice(candidates, previous, echo, { type: lookup.fieldNode.type, options: lookup.fieldNode.properties.options }, { dialogOpened });
       this.logger.info(`bc_lookup_select: "${fieldCaption}" <- row ${bookmark}: ${outcome.status}`);
       return ok({
         field: fieldCaption,
@@ -221,10 +232,13 @@ export class LookupService {
         echoed: echo !== undefined,
         ...(outcome.message ? { warning: outcome.message } : {}),
         selected,
-        events: [...positioned.value, ...events],
+        events,
       });
     } finally {
-      if (closed) {
+      if (leaveOpen) {
+        // Still open on BC under the dialog: keep it in openFormIds, drop our temporary context.
+        this.repo.remove(lookupPcId);
+      } else if (closed) {
         this.session.removeOpenForm(lookupFormId);
         this.repo.remove(lookupPcId);
       } else {
@@ -250,7 +264,7 @@ export class LookupService {
   }
 
   /** Steps 1-9: resolve the field, enter edit mode if needed, open its lookup and register it. */
-  private async openLookup(pageContextId: string, fieldCaption: string, keyBy?: KeyBy): Promise<Result<OpenLookup, ProtocolError>> {
+  private async openLookup(pageContextId: string, fieldCaption: string, keyBy?: KeyBy, forSelect = false): Promise<Result<OpenLookup, BCError>> {
     // 1. Resolve page context
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
@@ -273,7 +287,7 @@ export class LookupService {
       fieldNode = match.node;
     } else {
       fieldNode = treeFields(rootForm.root).find(f => (f.properties.caption ?? '').toLowerCase() === lower);
-      if (!fieldNode) return err(new ProtocolError(`Field not found: "${fieldCaption}"`, { lookupableFields: available() }));
+      if (!fieldNode) return err(new FieldNotFoundError(`Field not found: "${fieldCaption}"`, { availableFields: available() }));
     }
 
     // 3. Check field has a lookup
@@ -284,17 +298,15 @@ export class LookupService {
       const hint = other.length > 0
         ? ` It has ${other.join(' and ')}: run it with bc_execute_action { field: "${fieldCaption}", fieldAction: "${other[0]}" }.`
         : '';
-      return err(new ProtocolError(
-        `Field "${fieldCaption}" has no lookup. Use bc_lookup only on fields with isLookup=true (FK/related-table fields).${hint}`,
-      ));
+      return err(new InputValidationError([{ path: 'field', message:
+        `Field "${fieldCaption}" has no lookup. Use bc_lookup only on fields with isLookup=true (FK/related-table fields).${hint}` }]));
     }
 
     // 4. Detect AL OnLookup trigger (CanShowSimpleLookup=false -> BC won't emit LookupFormReady)
     if (fieldNode.canShowSimpleLookup === false) {
-      return err(new ProtocolError(
+      return err(new InputValidationError([{ path: 'field', message:
         `Field "${fieldCaption}" uses an AL OnLookup trigger; not browseable via bc_lookup. ` +
-        `BC will not emit a lookup form for this field — it drives a custom lookup instead.`,
-      ));
+        `BC will not emit a lookup form for this field — it drives a custom lookup instead.` }]));
     }
 
     // 5. Ensure edit mode if field is read-only
@@ -309,6 +321,25 @@ export class LookupService {
         ));
       }
       this.repo.applyToPage(pageContextId, editResult.value);
+    }
+
+    // 5b. Choosing a row needs a field BC lets the choice set: on a field that is not editable BC
+    // builds a preview lookup whose row action opens the related card (NavLookupBuilder.
+    // ShouldBuildPreviewLookup, NavPreviewLookupForm), and EditLogicalControlObserver ignores a
+    // new display value for a control that is not editable and enabled.
+    if (forSelect) {
+      const form = this.repo.get(pageContextId)?.forms.get(ctx.rootFormId);
+      const now = form ? findByControlPath(form.root, fieldNode.controlPath) : undefined;
+      const props = now?.properties ?? fieldNode.properties;
+      const visible = form ? isEffectivelyVisible(form.root, fieldNode.controlPath, treeGroupVisibility(form.root)) : props.visible !== false;
+      const reasons = [
+        ...(visible ? [] : ['hidden']),
+        ...(props.enabled === false ? ['disabled'] : []),
+        ...(props.editable === false ? ['not editable'] : []),
+      ];
+      if (reasons.length > 0) {
+        return err(new InputValidationError([{ path: 'field', message: `Field "${fieldCaption}" is ${reasons.join(' and ')}, so no lookup row can be chosen for it (BC would only preview the related record). Nothing was chosen.` }]));
+      }
     }
 
     // 6. Invoke Lookup=110 on the field controlPath
