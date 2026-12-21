@@ -73,12 +73,15 @@ means BC rejected the operation — surface the message, do not retry the post.
 
 A session-killing error returns code \`SESSION_LOST\` with
 \`impactedPageContextIds\` (now dead) and \`reconnectFailed\`. The server already
-reconnected with backoff; you do NOT reconnect yourself. Instead:
+reconnected with backoff, in the company the lost session was in; you do NOT reconnect
+yourself. Instead:
 
 1. Treat every \`pageContextId\` you held as invalid — re-open the pages you need
    with \`bc_open_page\` (and re-\`bc_navigate\` / re-drill to the record).
 2. If the lost call was a mutation, go to section 5 before repeating it.
-3. \`reconnectFailed: true\` means the server could not get back in — stop and
+3. If the message says the new session is in another company, call
+   \`bc_switch_company\` before anything else.
+4. \`reconnectFailed: true\` means the server could not get back in — stop and
    report; do not loop.
 
 A stale modal from a crashed session is reconciled by the server automatically

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- After a lost session the server reconnected to the user's default company, also when
+  `bc_switch_company` had chosen another one, and `SESSION_LOST` did not say so: later writes went
+  to the wrong company. It now switches back. `SESSION_LOST` names the company the session is in,
+  and says clearly when switching back failed.
+
 ## [3.5.2] - 2026-12-19
 
 ### Fixed

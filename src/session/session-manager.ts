@@ -13,6 +13,25 @@ export interface ReconnectOptions {
 
 const DEFAULT_RECONNECT: ReconnectOptions = { maxRetries: 4, baseDelayMs: 1000 };
 
+interface RestoredCompany {
+  /** The company of the session that died, if known. */
+  readonly expected: string | undefined;
+  /** The company the new session is in. */
+  readonly active: string;
+}
+
+function recreatedError({ expected, active }: RestoredCompany, impactedIds: string[]): SessionLostError {
+  const moved = expected !== undefined && active !== expected;
+  const where = moved
+    ? ` The new session is in company "${active}", NOT in "${expected}" as before, because switching back failed. Call bc_switch_company before anything else.`
+    : active ? ` The session is in company "${active}", as before.` : '';
+  return new SessionLostError(
+    `Session was lost and has been recreated.${where} Previous page contexts are no longer valid. Please re-open any pages you need.`,
+    impactedIds,
+    { context: { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}) } },
+  );
+}
+
 /**
  * Manages the BC session lifecycle including lazy creation and automatic recovery
  * after session death (InvalidSessionException, WebSocket disconnect).
@@ -21,7 +40,9 @@ const DEFAULT_RECONNECT: ReconnectOptions = { maxRetries: 4, baseDelayMs: 1000 }
  * 1. Closes the old session
  * 2. Clears all page contexts (they reference the dead session's form IDs)
  * 3. Creates a fresh session with exponential backoff
- * 4. Throws SessionLostError so the caller can inform the LLM
+ * 4. Switches it back to the company the dead session was in (OpenSession lands on the
+ *    user's default company)
+ * 5. Throws SessionLostError so the caller can inform the LLM
  *
  * BC holds the NTLM auth slot for ~15 seconds after a session crash,
  * so immediate reconnect typically fails. The exponential backoff
@@ -31,6 +52,8 @@ export class SessionManager {
   private session: BCSession | null = null;
   private servicesInvalidated = false;
   private inFlight: Promise<BCSession> | null = null;
+  /** The company of the session that died, until a new session is back in it. */
+  private lostCompany: string | undefined;
   private readonly reconnectOptions: ReconnectOptions;
 
   /** Exposed for testing -- override to avoid real delays. */
@@ -114,6 +137,9 @@ export class SessionManager {
       // Collect impacted page context IDs before clearing
       const impactedIds = this.pageContextRepo.listPageContextIds();
 
+      // A session that died while it was being switched back never reached the company to keep.
+      this.lostCompany ??= this.session.companyName || undefined;
+
       // Tear down dead session
       this.session.close();
       this.session = null;
@@ -133,14 +159,12 @@ export class SessionManager {
         );
       }
 
+      const company = await this.restoreCompany(created.session);
       this.session = created.session;
       this.logger.info('Session recovered successfully');
 
       // Throw SessionLostError so the MCP handler returns a clear message to the LLM
-      throw new SessionLostError(
-        'Session was lost and has been recreated. Previous page contexts are no longer valid. Please re-open any pages you need.',
-        impactedIds,
-      );
+      throw recreatedError(company, impactedIds);
     }
 
     // No session yet -- create one (first call), also with backoff for LogicalModalityViolation
@@ -150,9 +174,31 @@ export class SessionManager {
       throw new ConnectionError('Session creation failed after all retry attempts');
     }
 
-    this.session = created.session;
     this.logger.info('BC session established');
+
+    // The session before this one died and every reconnect failed then. A caller that switched
+    // company must not go on in the default company without being told.
+    const company = await this.restoreCompany(created.session);
+    this.session = created.session;
+    if (company.expected && company.active !== company.expected) throw recreatedError(company, []);
     return this.session;
+  }
+
+  /**
+   * Put a new session back in the company of the one that died. Live, BC Online (2026-12-21):
+   * the session died after bc_switch_company, the new one opened in the user's default company,
+   * and every later write went there. Runs before the session is published in `this.session`, so
+   * no concurrent caller gets it in the wrong company. The company is forgotten once BC answered
+   * (switched, or refused); if the new session dies meanwhile, the next recovery still knows it.
+   */
+  private async restoreCompany(session: BCSession): Promise<RestoredCompany> {
+    const expected = this.lostCompany;
+    if (expected && session.companyName !== expected) {
+      const switched = await session.changeCompany(expected);
+      if (isErr(switched)) this.logger.warn(`Could not switch back to company "${expected}": ${switched.error.message}`);
+    }
+    if (session.isAlive) this.lostCompany = undefined;
+    return { expected, active: session.companyName };
   }
 
   /**
