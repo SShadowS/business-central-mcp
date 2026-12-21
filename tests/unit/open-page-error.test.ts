@@ -7,7 +7,8 @@ import { PageService } from '../../src/services/page-service.js';
 import { GetOperationOperation } from '../../src/operations/get-operation.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { createNullLogger } from '../../src/core/logger.js';
-import { ok } from '../../src/core/result.js';
+import { ProtocolError } from '../../src/core/errors.js';
+import { ok, err } from '../../src/core/result.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
 const TEXT = 'PROBE: OnOpenPage failed on purpose.';
@@ -26,7 +27,6 @@ describe('bc_open_page when BC raises an error while opening', () => {
     ['ErrorDialog hint', { MappingHint: 'ErrorDialog', DialogType: 3, Message: TEXT }],
     ['actionable error: DialogType only', { DialogType: 3, Message: TEXT }],
     ['text-only fatal dialog', { DialogType: 4, Message: TEXT }],
-    ['permission error', { DialogType: 6, Message: TEXT }],
     ['text only in the static control', { MappingHint: 'ErrorDialog', Children: [{ t: 'gc', Children: [{ t: 'ssc', Caption: TEXT }] }] }],
   ])('%s: BUSINESS_ERROR with the text, dialog closed, no page context', async (_l, tree) => {
     const { op, repo, invoke } = setup([dialog(tree)]);
@@ -43,6 +43,26 @@ describe('bc_open_page when BC raises an error while opening', () => {
       const r = await op.execute({ pageId: '1' });
       expect(r.ok && r.value.isModal).toBe(true);
     }
+  });
+
+  it('finds the error behind an info dialog, and an Error message without any dialog', async () => {
+    const a = setup([dialog({ MappingHint: 'InfoDialog', DialogType: 2, Message: 'hi' }), { ...dialog({ DialogType: 3, Message: TEXT }), formId: '30E' } as BCEvent]);
+    expect(await a.op.execute({ pageId: '1' })).toMatchObject({ ok: false, error: { message: TEXT } });
+    const b = setup([{ type: 'MessageToShow', messageType: 'Error', text: TEXT } as BCEvent]);
+    expect(await b.op.execute({ pageId: '1' })).toMatchObject({ ok: false, error: { code: 'BUSINESS_ERROR', message: TEXT } });
+  });
+
+  it('an error beside a page that opened: page returned, error in messages, dialog closed', async () => {
+    const { op, invoke } = setup([page, dialog({ MappingHint: 'ErrorDialog', Message: TEXT })]);
+    const r = await op.execute({ pageId: '1' });
+    expect(r.ok && r.value).toMatchObject({ caption: 'List', messages: [{ text: TEXT, type: 'Error' }] });
+    expect(invoke.mock.calls.map(c => c[0])).toContainEqual({ type: 'CloseForm', formId: '30D' });
+  });
+
+  it('returns BC\'s error even when the dialog does not close', async () => {
+    const { op, invoke } = setup([dialog({ DialogType: 3, Message: TEXT })]);
+    invoke.mockImplementation(async (i: { type: string }) => (i.type === 'OpenForm' ? ok([dialog({ DialogType: 3, Message: TEXT })]) : err(new ProtocolError('x'))) as never);
+    expect(await op.execute({ pageId: '1' })).toMatchObject({ ok: false, error: { message: TEXT } });
   });
 
   it('returns the Message() texts of the open', async () => {

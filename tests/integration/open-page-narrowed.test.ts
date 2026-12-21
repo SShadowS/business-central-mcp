@@ -27,7 +27,7 @@ describe('bc_open_page with filters and columns (integration)', () => {
     const filters = new FilterService(session, repo, logger);
     const readData = new ReadDataOperation(new DataService(session, repo, logger), filters, new SortService(session, repo, logger), repo);
     close = new ClosePageOperation(pages, repo, filters);
-    open = new OpenPageOperation(pages, { readData, closePage: close });
+    open = new OpenPageOperation(pages, { readData, filters });
   }, 60_000);
   afterAll(async () => { if (lease) await integrationPool.checkIn(lease, { poisoned: !lease.session.isAlive }); });
 
@@ -50,8 +50,8 @@ describe('bc_open_page with filters and columns (integration)', () => {
   it('an error while opening is BC\'s error, and leaves no dialog behind (#105)', async () => {
     const r = await open.execute({ pageId: '21', bookmark: 'not-a-bookmark' });
     expect(r.ok).toBe(false);
-    if (!r.ok) console.error(`open error: ${r.error.code} ${r.error.message}`);
-    if (!r.ok && r.error.code === 'BUSINESS_ERROR') expect(lease.session.modalStackSnapshot()).toEqual([]);
+    expect(!r.ok && r.error.code, r.ok ? '' : r.error.message).toBe('BUSINESS_ERROR');
+    expect(lease.session.modalStackSnapshot()).toEqual([]);
     expect(repo.listPageContextIds()).toEqual([]);
   }, 60_000);
 

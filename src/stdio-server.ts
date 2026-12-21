@@ -132,13 +132,12 @@ async function main() {
     const uploadService = new UploadService(s, pageContextRepo, httpClient, logger);
 
     const readData = new ReadDataOperation(dataService, filterService, sortService, pageContextRepo, new AddInScriptScanner(httpClient, connectionFactory.httpBaseUrl, logger));
-    const closePage = new ClosePageOperation(pageService, pageContextRepo, filterService);
     const operations: Operations = {
-      openPage: new OpenPageOperation(pageService, { readData, closePage }),
+      openPage: new OpenPageOperation(pageService, { readData, filters: filterService }),
       readData,
       writeData: new WriteDataOperation(dataService, pageContextRepo),
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),
-      closePage,
+      closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),
       searchPages: new SearchPagesOperation(searchService),
       navigate: new NavigateOperation(navigationService),
       respondDialog: new RespondDialogOperation(s, pageContextRepo, downloadService),

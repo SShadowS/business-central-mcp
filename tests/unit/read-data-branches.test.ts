@@ -104,7 +104,7 @@ describe('ReadDataOperation — filter application (uncovered)', () => {
       filters: [{ column: 'Name', value: 'Contoso' }],
     });
 
-    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined);
+    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined, undefined);
   });
 
   it('propagates filterService error', async () => {

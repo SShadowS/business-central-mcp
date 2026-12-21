@@ -10,19 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `bc_open_page` takes `filters` and `columns`, so a list opens on the rows and columns you need
-  instead of returning everything first. The result then holds only the header section; the
-  other sections are named in `otherSections` without content (a FactBox loads for the record BC
-  had selected before the filter). If BC does not take a filter, the page is closed and only the
+  instead of returning everything first. The result then holds only the header section, without
+  cues, add-in data or record-based captions; the other sections are listed in `otherSections`
+  without content (a FactBox loads for the record BC had selected before the filter). If BC does not take a filter, the page is closed and only the
   error is returned.
 
 ### Fixed
 
 - `bc_open_page` returned an empty modal page when BC raised an error while opening it (for
   example in `OnOpenPage`), and the error text was lost (#105). It now fails with
-  `BUSINESS_ERROR` and BC's text, and closes the error dialog. `Message()` texts raised while a
-  page opens are returned in `messages`.
-- A filter value BC cannot use (`bc_read_data`, `bc_open_page`) was reported as applied while the
-  rows stayed unfiltered: BC answers it with a validation result, not an error. It now fails.
+  `BUSINESS_ERROR` and BC's text, and closes the error dialog. `Message()` texts, and errors
+  raised beside a page that did open, are returned in `messages`.
+- A filter value BC cannot use read as a successful, empty list in `bc_read_data`: BC answers it
+  with a warning on the filter, not an error. It now fails with BC's text.
 
 ## [3.5.2] - 2026-12-19
 

@@ -146,8 +146,8 @@ function promptDialogMessage(repo: PageContextRepository, formId: string): strin
   return area.properties.caption?.trim() || undefined;
 }
 
-/** Decompiled ClientMessageType: the DialogType of a MessageForm that reports an error (Error, Fatal, Permission). */
-const ERROR_DIALOG_TYPES = new Set<unknown>([3, 4, 6]);
+/** Decompiled ClientMessageType: the DialogType of a MessageForm that reports an error (Error, Fatal). Permission 6 is QueryForUniqueKeyHandler's OK/Cancel form, no error. */
+const ERROR_DIALOG_TYPES = new Set<unknown>([3, 4]);
 
 /**
  * The error a dialog reports, or null when it is no error dialog. For an OpenForm answered by a

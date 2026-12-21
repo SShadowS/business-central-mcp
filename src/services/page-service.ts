@@ -7,7 +7,7 @@ import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
-import { errorDialogOf } from '../protocol/error-classifier.js';
+import { classifyBusinessError, errorDialogOf } from '../protocol/error-classifier.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
@@ -76,23 +76,30 @@ export class PageService {
     const root = formCreated ?? dialogOpened;
 
     if (!root) {
+      const messageError = classifyBusinessError(events.filter(e => e.type === 'MessageToShow'));
+      if (messageError) return err(messageError);
       this.logger.warn(`No FormCreated/DialogOpened event for page ${pageId}. Events: ${events.map(e => e.type).join(', ')}`);
       return err(new ProtocolError(`Page ${pageId} did not return a form root. Events: ${events.map(e => e.type).join(', ')}`));
     }
 
-    // An error raised while the page opens (OnOpenPage, #105) answers OpenForm with an ownerless
-    // error dialog and no page. It is not the page: return BC's error, and close the dialog so it
-    // does not block the session's next call.
-    const openError = root.type === 'DialogOpened' ? errorDialogOf(root) : null;
-    if (openError) {
+    // An error raised while the page opens (OnOpenPage, #105) comes as an ownerless error dialog,
+    // instead of the page or beside it. It is never the page. Close it, or it blocks the
+    // session's next call; one that does not close stays tracked, and reconcileModalStack gets it.
+    const errorDialogs = events.flatMap(e => {
+      const error = e.type === 'DialogOpened' ? errorDialogOf(e) : null;
+      return error && e.type === 'DialogOpened' ? [{ formId: e.formId, error }] : [];
+    });
+    const closeEvents: BCEvent[] = [];
+    for (const { formId: dialogId } of [...errorDialogs].reverse()) {
       const closed = await this.session.invoke(
-        { type: 'CloseForm', formId: root.formId } satisfies CloseFormInteraction,
+        { type: 'CloseForm', formId: dialogId } satisfies CloseFormInteraction,
         (event) => event.type === 'InvokeCompleted',
       );
-      // Still tracked as open then: the next call that hits it closes it (reconcileModalStack).
-      if (!isOk(closed)) this.logger.warn(`Error dialog of page ${pageId} did not close: ${closed.error.message}`);
-      return err(openError);
+      if (isOk(closed)) closeEvents.push(...closed.value);
+      else this.logger.warn(`Error dialog of page ${pageId} did not close: ${closed.error.message}`);
     }
+    // No page: BC's error is the answer. With a page, the caller gets it through onEvents.
+    if (!formCreated && errorDialogs[0]) return err(errorDialogs[0].error);
     options?.onEvents?.(events);
 
     const formId = root.formId;
@@ -102,7 +109,7 @@ export class PageService {
     // DialogOpened whose formId equals rootFormId and treats it as the root
     // layout (see applyRootControlTree).
     this.repo.create(pageContextId, formId, { isModal });
-    this.repo.applyToPage(pageContextId, events);
+    this.repo.applyToPage(pageContextId, [...events.filter(e => e.type !== 'DialogOpened' || !errorDialogs.some(d => d.formId === e.formId)), ...closeEvents]);
 
     // Discover child forms embedded in the root form's control tree (fhc -> lf
     // nodes) and load their lines/factbox data. Shared with the drill-down and

@@ -20,6 +20,8 @@ export interface ReadDataInput {
   clearFilters?: boolean;
   filters?: Array<{ column: string; value: string }>;
   sort?: { column: string; direction: 'asc' | 'desc' };
+  /** Internal (bc_open_page): fail unless BC shows it refilled the list for each filter. */
+  requireFilterRefill?: boolean;
   columns?: string[];
   range?: { offset: number; limit: number };
   /** Include the section's actions (bc_open_page already returned them). */
@@ -93,7 +95,7 @@ export class ReadDataOperation {
     }
 
     if (input.filters && input.filters.length > 0) {
-      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy);
+      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy, input.requireFilterRefill);
       if (isErr(filterResult)) return filterResult;
     }
 

@@ -97,24 +97,30 @@ function emptyValueAfter(events: readonly BCEvent[], path: string, formId: strin
 }
 
 /**
- * Why BC did not run the filter, or undefined when it reported no problem. A value BC cannot
- * use raises no RPC error and leaves the rows unfiltered: `FilterLogicalControl.ExecuteFilterCore`
- * swallows the DataBindingException and records a validation result (an Error for the value, or
- * an Info "could not be executed" on the filter control itself; decompiled BC 28.0). A Warning
- * on the value control (an unknown option) is BC's own zero-row answer, not a failure.
+ * What BC reported against the filter, or undefined. A value BC cannot use is no RPC error:
+ * `FilterLogicalControl.ExecuteFilterCore` catches the DataBindingException, empties the list
+ * and records a validation result on the filter control (severity Warning,
+ * `DataBindingException.CreateValidationResultItem`), so it read as "no records found"
+ * (decompiled BC 28.0). Any result on the filter control itself counts (also the Info "could not
+ * be executed"); below it, on a line or its value, only an Error, since a Warning there is BC's
+ * answer to an unknown option. Results elsewhere (a FactBox failing on the new current row) are
+ * not about the filter.
  */
 function filterRefusal(events: BCEvent[], filcPath: string, formId: string): string | undefined {
-  const onFilter = events.filter(e => e.type === 'PropertyChanged' && e.controlPath === filcPath && ownForm(e) === formId);
-  const item = extractValidationErrors(events).find(v => v.Severity === 'Error')
-    ?? extractValidationErrors(onFilter).find(v => v.Severity === 'Info');
-  if (item) return item.Description;
-  return events.some(e => e.type === 'DialogOpened') ? 'BC opened a dialog instead of filtering' : undefined;
+  const at = (match: (path: string) => boolean) => extractValidationErrors(
+    events.filter(e => e.type === 'PropertyChanged' && ownForm(e) === formId && match(e.controlPath)));
+  const item = at(p => p === filcPath)[0] ?? at(p => p.startsWith(`${filcPath}/`)).find(v => v.Severity === 'Error');
+  return item?.Description;
 }
+
+/** BC refilled the list: a full DataRefreshChange, sent for every refill even with equal rows (`LogicalControlDataObserver`, collection Reset). */
+const refilled = (events: readonly BCEvent[], repeaterPath: string, formId: string) =>
+  events.some(e => e.type === 'DataLoaded' && !e.currentRowOnly && e.controlPath === repeaterPath && ownForm(e) === formId);
 
 const activeKey = (pageContextId: string, sectionId?: string) => `${pageContextId}|${sectionId ?? 'header'}`;
 
 const notApplied = (f: Filter, why: string) =>
-  new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why}. The rows may be unfiltered, so none are returned.`);
+  new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why}. No rows are returned.`);
 
 export class FilterService {
   /** Page contexts this session added a filter to, so close_page can clear it first (#57). */
@@ -132,7 +138,13 @@ export class FilterService {
     return this.applyFilters(pageContextId, [{ column, value }], sectionId, keyBy);
   }
 
-  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, ProtocolError>> {
+  /**
+   * `requireRefill`: also fail when BC shows no refill of the list. BC skips the filter without a
+   * word when the current row cannot be left (`OnFilterLineValueChangedCore` ->
+   * `CanExecuteFilter`), and the rows then stay unfiltered. For a caller that must not pass
+   * unfiltered rows on (bc_open_page).
+   */
+  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy, requireRefill = false): Promise<Result<PageContext, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
@@ -196,6 +208,7 @@ export class FilterService {
       // unfiltered), while BC28 sets it in the same AddLine. Typing the value into that
       // control (SaveValue) runs the filter on both. So when BC reports the new line with an
       // empty value, write it there; otherwise the filter would silently not apply.
+      const answers = [...addResult.value];
       const refused = filterRefusal(addResult.value, fpath, currentResolved.form.formId);
       if (refused) return err(notApplied(filter, refused));
       const line = insertedFilterLine(addResult.value, fpath, currentResolved.form.formId);
@@ -218,11 +231,15 @@ export class FilterService {
         );
         if (isErr(saveResult)) return saveResult;
         this.repo.applyToPage(pageContextId, saveResult.value);
+        answers.push(...saveResult.value);
         const saveRefused = filterRefusal(saveResult.value, fpath, currentResolved.form.formId);
         if (saveRefused) return err(notApplied(filter, saveRefused));
         if (emptyValueAfter(saveResult.value, valuePath, currentResolved.form.formId)) {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
+      }
+      if (requireRefill && line.kind !== 'unchanged' && !refilled(answers, currentResolved.repeater.controlPath, currentResolved.form.formId)) {
+        return err(notApplied(filter, 'BC did not reload the list'));
       }
       // A column has one filter line: a filter on a filtered column replaces its value, whichever
       // name space named it (the column's controlPath is the identity).

@@ -1,11 +1,23 @@
 import { isOk, ok, err, type Result } from '../core/result.js';
 import { CardPartStubError, ProtocolError, type BCError } from '../core/errors.js';
 import type { ReadDataOperation } from './read-data.js';
-import type { ClosePageOperation } from './close-page.js';
-import { collectMessages, type ShownMessage } from '../protocol/mutation-result.js';
+import type { FilterService } from '../services/filter-service.js';
+import { sectionIdFor } from '../protocol/section-resolver.js';
+import { type ShownMessage } from '../protocol/mutation-result.js';
+import { errorDialogOf } from '../protocol/error-classifier.js';
+import type { BCEvent } from '../protocol/types.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
+
+/** What the page showed while opening: Message() texts, and errors BC raised beside the page it opened. */
+function openMessages(events: BCEvent[]): ShownMessage[] {
+  return events.flatMap((e): ShownMessage[] => {
+    if (e.type === 'MessageToShow') return [{ text: e.text, type: e.messageType }];
+    const error = e.type === 'DialogOpened' ? errorDialogOf(e) : null;
+    return error ? [{ text: error.bcText, type: 'Error' }] : [];
+  });
+}
 
 export interface OpenPageInput {
   pageId: string;
@@ -36,7 +48,7 @@ export interface OpenPageOutput {
    * With `filters` or `columns`: the page's other sections, without their content. A FactBox
    * loads for the row BC had selected before the filter, so it can show an unrelated record.
    */
-  otherSections?: Array<Pick<Section, 'sectionId' | 'kind' | 'caption'>>;
+  otherSections?: Array<{ sectionId?: string; kind: Section['kind'] }>;
   /** Names in `columns` the header section does not have (see bc_read_data). */
   columnsNotFound?: string[];
   /** AL Message() texts raised while the page opened (OnOpenPage); empty when none. */
@@ -54,7 +66,7 @@ export class OpenPageOperation {
   constructor(
     private readonly pageService: PageService,
     /** Needed for `filters` / `columns`; without it a call that passes them is refused. */
-    private readonly narrowing?: { readData: ReadDataOperation; closePage: ClosePageOperation },
+    private readonly narrowing?: { readData: ReadDataOperation; filters: FilterService },
   ) {}
 
   async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, BCError>> {
@@ -65,7 +77,7 @@ export class OpenPageOperation {
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
-      onEvents: (events) => { messages = collectMessages(events); },
+      onEvents: (events) => { messages = openMessages(events); },
     });
     if (!isOk(result)) return result;
 
@@ -109,35 +121,49 @@ export class OpenPageOperation {
 
   /**
    * The narrowed result: the header section as bc_read_data returns it with the same filters
-   * and columns. Fails closed: when BC does not take a filter the page is closed and the error
-   * returned alone, never the rows BC had loaded.
+   * and columns, without anything BC may have filled from another record or column:
+   * - captions: BC builds page and part captions from the current record (CaptionManager,
+   *   DataCaptionExpression), and ours date from before the filter, so the AL page name stands in,
+   *   for the other sections too;
+   * - cues and add-in calls, which `columns` cannot select.
+   * Fails closed: when BC does not take a filter the page is closed and the error returned
+   * alone, never the rows BC had loaded.
    */
   private async narrow(
     pageContextId: string,
     input: OpenPageInput,
     messages: ShownMessage[],
-    { readData, closePage }: { readData: ReadDataOperation; closePage: ClosePageOperation },
-  ): Promise<Result<OpenPageOutput, ProtocolError>> {
+    { readData, filters }: { readData: ReadDataOperation; filters: FilterService },
+  ): Promise<Result<OpenPageOutput, BCError>> {
     const read = await readData.execute({
-      pageContextId, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true,
+      pageContextId, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true, requireFilterRefill: true,
     });
     const ctx = this.pageService.getPageContext(pageContextId);
     if (!isOk(read) || !ctx) {
-      // bc_close_page's path, which first clears the filters already applied: BC keeps a filter
-      // active at close for the next open of the page (#57). The read error is what matters.
-      try { await closePage.execute({ pageContextId }); } catch { /* best effort */ }
+      // The read error is what matters; the cleanup is best effort. Clear first: BC keeps a filter
+      // active at close for the next open of the page (#57). The caller gets no id for this page,
+      // so a dialog on close is answered, not left behind.
+      try {
+        if (filters.hasFilters(pageContextId)) await filters.clearFilters(pageContextId);
+        await this.pageService.closePage(pageContextId, { discardChanges: true });
+      } catch { /* the session is gone, and the page with it */ }
       return isOk(read) ? err(new ProtocolError(`Page ${input.pageId} closed while it was being filtered.`)) : read;
     }
     const { section, stateVersion, columnsNotFound } = read.value;
+    const pageName = (formId: string | undefined) => (formId ? ctx.forms.get(formId)?.root.properties.designName : undefined);
+    const name = pageName(ctx.rootFormId) ?? String(ctx.pageType);
+    const { cues: _cues, addIns: _addIns, ...header } = section;
     return ok({
       pageContextId,
       pageType: ctx.pageType,
-      caption: ctx.caption || ctx.rootFormId,
+      caption: name,
       isModal: ctx.isModal,
-      sections: [section],
-      otherSections: buildAllSections(ctx, input.keyBy)
-        .filter(s => s.sectionId !== section.sectionId)
-        .map(({ sectionId, kind, caption }) => ({ sectionId, kind, caption })),
+      sections: [{ ...header, caption: name }],
+      otherSections: buildAllSections(ctx)
+        .filter(s => s.sectionId !== 'header')
+        // The id holds the caption unless the part's page is named; without a name, no id.
+        .map(({ sectionId, kind }) => (pageName(ctx.sections.get(sectionId)?.formId) || !sectionId.includes(':')
+          ? { sectionId: sectionIdFor(ctx, sectionId, 'designName'), kind } : { kind })),
       ...(columnsNotFound ? { columnsNotFound } : {}),
       messages,
       stateVersion,
