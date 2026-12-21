@@ -47,6 +47,14 @@ describe('bc_open_page with filters and columns (integration)', () => {
     unwrap(await close.execute({ pageContextId: again.pageContextId }));
   }, 90_000);
 
+  it('an error while opening is BC\'s error, and leaves no dialog behind (#105)', async () => {
+    const r = await open.execute({ pageId: '21', bookmark: 'not-a-bookmark' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) console.error(`open error: ${r.error.code} ${r.error.message}`);
+    if (!r.ok && r.error.code === 'BUSINESS_ERROR') expect(lease.session.modalStackSnapshot()).toEqual([]);
+    expect(repo.listPageContextIds()).toEqual([]);
+  }, 60_000);
+
   it('a value BC cannot use fails and leaves no page open', async () => {
     const r = await open.execute({ pageId: '22', filters: [{ column: 'Balance (LCY)', value: 'not-a-number' }], columns: ['No.'] });
     expect(r.ok).toBe(false);

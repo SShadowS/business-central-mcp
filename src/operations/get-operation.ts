@@ -1,5 +1,5 @@
 import { isErr, ok, err, type Result } from '../core/result.js';
-import { InputValidationError, type BCError } from '../core/errors.js';
+import { BusinessError, InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildSection } from '../protocol/section-dto.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
@@ -90,11 +90,15 @@ export class GetOperationOperation {
     // The recorded call's name space: its fields, row cells and written names are keyed that way.
     const keyBy = keyByOf(target.args['keyBy']);
     const opened = await this.pageService.openPage(pageId, { bookmark });
+    // A bookmark BC cannot open (record deleted, wrong table) yields an ownerless error dialog
+    // instead of the page (verified live, cronus29), which openPage closes and returns.
+    if (isErr(opened) && opened.error instanceof BusinessError) {
+      return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted. BC: ${opened.error.message}` } });
+    }
     if (isErr(opened)) return opened;
     const ctx = opened.value;
     try {
-      // A bookmark BC cannot open (record deleted, wrong table) yields an
-      // ownerless error dialog instead of the page (verified live, cronus29).
+      // Any other dialog in place of the page.
       if (ctx.isModal) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted.` } });
       }

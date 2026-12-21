@@ -1,12 +1,13 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, PageNotFoundError, PageContextNotFoundError } from '../core/errors.js';
+import { ProtocolError, type BCError, PageNotFoundError, PageContextNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
+import { errorDialogOf } from '../protocol/error-classifier.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
@@ -33,7 +34,7 @@ export class PageService {
     this.childFormHydration = new ChildFormHydrationStrategy(session, repo, logger, this.autoLoadSections);
   }
 
-  async openPage(pageId: string, options?: { bookmark?: string; tenantId?: string }): Promise<Result<PageContext, ProtocolError>> {
+  async openPage(pageId: string, options?: { bookmark?: string; tenantId?: string; onEvents?: (events: BCEvent[]) => void }): Promise<Result<PageContext, BCError>> {
     const tenantId = options?.tenantId ?? this.session.boundTenantId;
     let query = `page=${pageId}&tenant=${tenantId}`;
     if (options?.bookmark) {
@@ -78,6 +79,21 @@ export class PageService {
       this.logger.warn(`No FormCreated/DialogOpened event for page ${pageId}. Events: ${events.map(e => e.type).join(', ')}`);
       return err(new ProtocolError(`Page ${pageId} did not return a form root. Events: ${events.map(e => e.type).join(', ')}`));
     }
+
+    // An error raised while the page opens (OnOpenPage, #105) answers OpenForm with an ownerless
+    // error dialog and no page. It is not the page: return BC's error, and close the dialog so it
+    // does not block the session's next call.
+    const openError = root.type === 'DialogOpened' ? errorDialogOf(root) : null;
+    if (openError) {
+      const closed = await this.session.invoke(
+        { type: 'CloseForm', formId: root.formId } satisfies CloseFormInteraction,
+        (event) => event.type === 'InvokeCompleted',
+      );
+      // Still tracked as open then: the next call that hits it closes it (reconcileModalStack).
+      if (!isOk(closed)) this.logger.warn(`Error dialog of page ${pageId} did not close: ${closed.error.message}`);
+      return err(openError);
+    }
+    options?.onEvents?.(events);
 
     const formId = root.formId;
     const isModal = root.type === 'DialogOpened';

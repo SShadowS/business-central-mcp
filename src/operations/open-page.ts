@@ -1,7 +1,8 @@
 import { isOk, ok, err, type Result } from '../core/result.js';
-import { CardPartStubError, ProtocolError } from '../core/errors.js';
+import { CardPartStubError, ProtocolError, type BCError } from '../core/errors.js';
 import type { ReadDataOperation } from './read-data.js';
 import type { ClosePageOperation } from './close-page.js';
+import { collectMessages, type ShownMessage } from '../protocol/mutation-result.js';
 import type { PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
@@ -38,6 +39,8 @@ export interface OpenPageOutput {
   otherSections?: Array<Pick<Section, 'sectionId' | 'kind' | 'caption'>>;
   /** Names in `columns` the header section does not have (see bc_read_data). */
   columnsNotFound?: string[];
+  /** AL Message() texts raised while the page opened (OnOpenPage); empty when none. */
+  messages: ShownMessage[];
   /**
    * Generation token for the page's current state. Increments each time an
    * event batch mutates the page (form tree or rows changed). Pass as
@@ -54,13 +57,15 @@ export class OpenPageOperation {
     private readonly narrowing?: { readData: ReadDataOperation; closePage: ClosePageOperation },
   ) {}
 
-  async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, ProtocolError>> {
+  async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, BCError>> {
     const narrowed = input.filters !== undefined || input.columns !== undefined;
     if (narrowed && !this.narrowing) return err(new ProtocolError('filters and columns are not available here. Nothing was opened.'));
 
+    let messages: ShownMessage[] = [];
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
+      onEvents: (events) => { messages = collectMessages(events); },
     });
     if (!isOk(result)) return result;
 
@@ -89,7 +94,7 @@ export class OpenPageOperation {
       }
     }
 
-    if (narrowed) return this.narrow(ctx.pageContextId, input, this.narrowing!);
+    if (narrowed) return this.narrow(ctx.pageContextId, input, messages, this.narrowing!);
 
     return ok({
       pageContextId: ctx.pageContextId,
@@ -97,6 +102,7 @@ export class OpenPageOperation {
       caption: ctx.caption || ctx.rootFormId,
       isModal: ctx.isModal,
       sections: buildAllSections(ctx, input.keyBy),
+      messages,
       stateVersion: ctx.generation,
     });
   }
@@ -109,6 +115,7 @@ export class OpenPageOperation {
   private async narrow(
     pageContextId: string,
     input: OpenPageInput,
+    messages: ShownMessage[],
     { readData, closePage }: { readData: ReadDataOperation; closePage: ClosePageOperation },
   ): Promise<Result<OpenPageOutput, ProtocolError>> {
     const read = await readData.execute({
@@ -132,6 +139,7 @@ export class OpenPageOperation {
         .filter(s => s.sectionId !== section.sectionId)
         .map(({ sectionId, kind, caption }) => ({ sectionId, kind, caption })),
       ...(columnsNotFound ? { columnsNotFound } : {}),
+      messages,
       stateVersion,
     });
   }

@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_open_page` returned an empty modal page when BC raised an error while opening it (for
+  example in `OnOpenPage`), and the error text was lost (#105). It now fails with
+  `BUSINESS_ERROR` and BC's text, and closes the error dialog. `Message()` texts raised while a
+  page opens are returned in `messages`.
 - A filter value BC cannot use (`bc_read_data`, `bc_open_page`) was reported as applied while the
   rows stayed unfiltered: BC answers it with a validation result, not an error. It now fails.
 

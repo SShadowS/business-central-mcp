@@ -376,6 +376,7 @@ export const OpenPageOutputSchema = z.object({
   caption: z.string(),
   isModal: z.boolean(),
   sections: z.array(Section),
+  messages: z.array(ShownMessage),
   otherSections: z.array(z.strictObject({ sectionId: z.string(), kind: z.string(), caption: z.string() })).optional(),
   columnsNotFound: z.array(z.string()).optional(),
   stateVersion: z.number(),

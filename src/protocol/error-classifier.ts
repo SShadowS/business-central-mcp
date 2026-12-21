@@ -1,5 +1,5 @@
-import type { BCEvent, FormCreatedEvent, ValidationResultItem } from './types.js';
-import { extractValidationErrors } from './mutation-result.js';
+import type { BCEvent, DialogOpenedEvent, FormCreatedEvent, ValidationResultItem } from './types.js';
+import { describeDialog, extractValidationErrors } from './mutation-result.js';
 import { extractRows } from './form-state.js';
 import { BusinessValidationError, BusinessError } from '../core/errors.js';
 import type { PageContextRepository } from './page-context-repo.js';
@@ -144,6 +144,23 @@ function promptDialogMessage(repo: PageContextRepository, formId: string): strin
   const area = children.find(c => c.properties.mappingHint === 'PromptMessage');
   if (!area || area.properties.styleView === STYLE_VIEW_STANDARD) return undefined;
   return area.properties.caption?.trim() || undefined;
+}
+
+/** Decompiled ClientMessageType: the DialogType of a MessageForm that reports an error (Error, Fatal, Permission). */
+const ERROR_DIALOG_TYPES = new Set<unknown>([3, 4, 6]);
+
+/**
+ * The error a dialog reports, or null when it is no error dialog. For an OpenForm answered by a
+ * dialog instead of a page (#105). Not only `MappingHint: ErrorDialog`: MessageForm sets that
+ * hint on one of its error dialogs, while an actionable error (ErrorInfo with actions) and a
+ * text-only one (e.g. an unopenable bookmark) carry just their DialogType (decompiled BC 28.0
+ * MessageForm.BuildActionableErrorLogicalDialog / BuildLogicalDialog, LogicalMessageDialogSerializer).
+ */
+export function errorDialogOf(event: DialogOpenedEvent): BusinessError | null {
+  const tree = (event.controlTree ?? {}) as Record<string, unknown>;
+  if (tree['MappingHint'] !== 'ErrorDialog' && !ERROR_DIALOG_TYPES.has(tree['DialogType'])) return null;
+  const { message, title } = describeDialog(event.formId, tree);
+  return new BusinessError({ bcText: message ?? title ?? '(BC raised an error dialog with no message text)', severity: 'Error', source: 'dialog' });
 }
 
 /** Decompiled `StyleView.Standard`: how PromptDialogMessageHelper styles a logged message. */
