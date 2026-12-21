@@ -51,6 +51,27 @@ describe('classifyWrite', () => {
     expect(o.message).toContain('(empty)');
   });
 
+  it('awaitingDialog: no echo yet and the write opened a dialog', () => {
+    const o = classifyWrite('X', { stringValue: 'A' }, undefined, text, { dialogOpened: true });
+    expect(o).toMatchObject({ status: 'awaitingDialog', newValue: 'A' });
+    expect(o.message).toContain('bc_respond_dialog');
+    expect(isSuccessfulWrite(o.status)).toBe(false);
+    // An echo still decides: the value landed before the dialog.
+    expect(classifyWrite('X', { stringValue: 'A' }, { stringValue: 'X' }, text, { dialogOpened: true }).status).toBe('confirmed');
+  });
+
+  it('an unknown previous value is never unchanged, even for an empty write', () => {
+    expect(classifyWrite('', undefined, undefined, text).status).toBe('unconfirmed');
+    expect(classifyWrite('0', undefined, undefined, { type: 'dc' }).status).toBe('unconfirmed');
+  });
+
+  it('a Text field keeps case: no echo for a case-only change is not unchanged', () => {
+    expect(classifyWrite('Contoso', { stringValue: 'contoso' }, undefined, text).status).toBe('unconfirmed');
+    expect(classifyWrite('Contoso', { stringValue: 'contoso' }, { stringValue: 'contoso' }, text).status).toBe('reverted');
+    // A Code field upper-cases what is typed.
+    expect(classifyWrite('abc', { stringValue: 'ABC' }, undefined, text).status).toBe('unchanged');
+  });
+
   it('unconfirmed with an unknown previous value reports no value at all', () => {
     const o = classifyWrite('GRP1', undefined, undefined, text);
     expect(o.status).toBe('unconfirmed');
@@ -66,12 +87,15 @@ describe('classifyWrite', () => {
 describe('sameValue: formatting BC adds is not a mismatch', () => {
   it.each([
     ['code upper-cased', 'abc', { stringValue: 'ABC' }, text],
-    ['surrounding and repeated whitespace', '  Main   St ', { stringValue: 'Main St' }, text],
+    ['surrounding whitespace', '  Main St ', { stringValue: 'Main St' }, text],
     ['GUID in braces', '6c3f0b8e-4f49-4b49-9a49-0049c0de4949', { stringValue: '{6C3F0B8E-4F49-4B49-9A49-0049C0DE4949}' }, text],
     ['decimal with group and decimals (en)', '1000', { stringValue: '1,000.00' }, { type: 'dc' }],
     ['decimal with group and decimals (da)', '1234.5', { stringValue: '1.234,50' }, { type: 'dc' }],
     ['decimal written with a comma, typed value', '12,5', { stringValue: '12.50', objectValue: 12.5 }, { type: 'dc' }],
-    ['integer with thousands', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
+    ['integer with thousands, typed value', '130450', { stringValue: '130,450', objectValue: 130450 }, { type: 'i32c' }],
+    ['emptied number holds 0', '', { stringValue: '0.00', objectValue: 0 }, { type: 'dc' }],
+    ['ambiguous display settled by a /Date(ms)/ value (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
+    ['ambiguous text equal to the display', '1,000', { stringValue: '1,000' }, { type: 'dc' }],
     ['blank zero', '0', { stringValue: '', objectValue: 0 }, { type: 'dc' }],
     ['negative trailing sign', '-5', { stringValue: '5-' }, { type: 'dc' }],
     ['option by caption', 'order', { stringValue: 'Order', objectValue: 1 }, { type: 'sec', options: DOC_TYPE }],
@@ -103,6 +127,13 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['a time BC dropped', '2026-01-15 14:30', { stringValue: '15-01-2026' }, { type: 'dtc' }],
     ['another time', '2026-01-15 14:30', { stringValue: '15-01-2026 2:31 PM' }, { type: 'dtc' }],
     ['a completed name', 'Cont', { stringValue: 'Contoso' }, text],
+    ['a Text field keeps case', 'Contoso', { stringValue: 'contoso' }, text],
+    ['repeated inner whitespace', 'Main  St', { stringValue: 'Main St' }, text],
+    ['"1,000" read two ways, BC (da) took 1', '1,000', { stringValue: '1,00', objectValue: 1 }, { type: 'dc' }],
+    ['"1,000" read two ways, BC (en) took 1000', '1,000', { stringValue: '1,000.00', objectValue: 1000 }, { type: 'dc' }],
+    ['an ambiguous display without a typed value', '2026-02-01', { stringValue: '02-01-2026' }, { type: 'dtc' }],
+    ['an ambiguous request', '01/02/2026', { stringValue: '01-02-2026', objectValue: '2026-02-01T00:00:00Z' }, { type: 'dtc' }],
+    ['an ambiguous display without a typed value (integer)', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
     ['an unknown control type compares text only', '5', { stringValue: '5.00' }, {}],
   ] as const)('not the same: %s', (_label, requested, held, control) => {
     expect(sameValue(requested, held, control)).toBe(false);
@@ -122,7 +153,9 @@ describe('numberCandidates / dateTimeCandidates', () => {
   });
 
   it('keeps every reading of an ambiguous date, rejects impossible ones', () => {
-    expect([...dateTimeCandidates('01/02/2026')!.dates].sort()).toEqual(['2026-01-02', '2026-02-01']);
+    expect(dateTimeCandidates('01/02/2026')!.dates.map(d => `${d.y}-${d.m}-${d.d}`).sort()).toEqual(['2026-1-2', '2026-2-1']);
+    expect(dateTimeCandidates('15.01.26')!.dates).toEqual([{ y: 26, m: 1, d: 15, twoDigitYear: true }]);
+    expect(dateTimeCandidates('2026-02-01')!.dates).toHaveLength(1);
     expect(dateTimeCandidates('31/02/2026')).toBeUndefined();
     expect(dateTimeCandidates('t')).toBeUndefined();
     expect(dateTimeCandidates('15-Jan-2026')).toBeUndefined();
@@ -143,6 +176,8 @@ describe('echoedValue', () => {
       pc('X', 'server:c[0]', { StringValue: 'other form' }),
     ];
     expect(echoedValue(events, ['F1', 'ROOT'], 'server:c[0]')).toEqual({ stringValue: 'B', objectValue: 'B' });
+    // The last echo wins whole: no ObjectValue from an earlier change.
+    expect(echoedValue([pc('F1', 'server:c[0]', { StringValue: '1', ObjectValue: 1 }), pc('F1', 'server:c[0]', { StringValue: '2' })], ['F1'], 'server:c[0]')).toEqual({ stringValue: '2' });
   });
 
   it('a change that names another form (refFormId) is not the echo, even on the same path under the root', () => {
@@ -261,6 +296,29 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     await data.writeField('pc', 'Qty', '1', { bookmark: 'B1' });
     const saves = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue');
     expect(saves.map(i => i.alwaysCommitChange)).toEqual([true, true]);
+  });
+
+  it.each([
+    ['a modal page', { PageType: 0 }, true],
+    ['a request page', { MappingHint: 'RequestPage' }, false],
+    ['a wizard', { PageType: 9 }, false],
+    ['a StandardDialog', { PageType: 10 }, false],
+    ['a temporary-table form', { IsBoundToTemporaryTable: true }, false],
+    ['an unbound form', { IsBoundToSourceTable: false }, false],
+  ] as const)('not on %s (Cancel keeps its meaning; nothing to save)', async (_label, lf, modal) => {
+    const repo = new PageContextRepository();
+    repo.create('pc', 'F1', { isModal: modal });
+    repo.applyToPage('pc', [{ type: 'FormCreated', formId: 'F1', isReload: false, controlTree: { t: 'lf', ServerId: 'F1', PageType: 0, ...lf, Children: [{ t: 'sc', Caption: 'X', Editable: true }] } } as BCEvent]);
+    const s = session();
+    await new DataService(s as never, repo, logger).writeField('pc', 'X', 'v');
+    expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+  });
+
+  it('a write whose own answer opens a dialog is awaitingDialog', async () => {
+    const repo = open({ Children: [{ t: 'sc', Caption: 'Name', Editable: true, StringValue: 'A' }] });
+    const s = session(() => [{ type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent]);
+    const r = await new DataService(s as never, repo, logger).writeField('pc', 'Name', 'B');
+    expect(r.ok && r.value).toMatchObject({ status: 'awaitingDialog', success: false, newValue: 'A' });
   });
 
   it('not on a form that opts out (IgnoreSaveValueToDatabasePromptly: the Notes and Links cards)', async () => {

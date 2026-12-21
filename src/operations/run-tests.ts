@@ -168,7 +168,11 @@ export class RunTestsOperation {
         if (value === undefined) continue;
         const w = await this.data.writeField(pcId, field, String(value));
         if (isErr(w)) return w;
-        if (!w.value.success) return err(new ProtocolError(`Setting "${field}" to "${value}" failed: ${w.value.error ?? 'BC rejected the value'}`));
+        // Abort when the value did not take; an adjusted one (BC normalised a filter) is BC's
+        // reading of it and the run goes on.
+        if (w.value.status !== 'adjusted' && !w.value.success) {
+          return err(new ProtocolError(`Setting "${field}" to "${value}" failed (${w.value.status}): ${w.value.error ?? w.value.warning ?? 'BC rejected the value'}`));
+        }
       }
 
       const results: TestResultRow[] = [];

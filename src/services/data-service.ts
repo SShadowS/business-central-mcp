@@ -185,15 +185,24 @@ function rowTargetError(
   return undefined;
 }
 
+/** Page types whose record is saved on close anyway: no OK/Cancel whose meaning prompt saving would change. */
+const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet', 'ListPlus', 'CardPart', 'ListPart']);
+
 /**
  * Send AlwaysCommitChange with a form's SaveValues, as the web client does when
  * "SaveValueToDatabasePromptly" is on (`capabilities.alwaysCommitChange(form)`, decompiled BC 28.0
- * client.js): every form except one that opts out (`IgnoreSaveValueToDatabasePromptly`, the
- * Notes and Links cards). BC then saves the record right after the value validates, so a
- * confirmed write is in the database instead of waiting for the page to close.
+ * client.js), so BC saves the record right after the value validates instead of when the page
+ * closes. Narrower than the web client: only on a regular, non-modal page bound to a real table.
+ * Not on a form that opts out (`IgnoreSaveValueToDatabasePromptly`, the Notes and Links cards),
+ * an unbound or temporary-table form (nothing to save), or a dialog (modal page, request page,
+ * wizard, confirmation): there Cancel discards what was written, and saving each value at once
+ * would take that away.
  */
-function commitsPromptly(formRoot: FormNode): boolean {
-  return !(isLogicalFormNode(formRoot) && formRoot.ignoreSaveValueToDatabasePromptly);
+function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): boolean {
+  if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal) return false;
+  if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
+  if (formRoot.properties.mappingHint === 'RequestPage') return false;
+  return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
 }
 
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
@@ -216,8 +225,8 @@ function columnCellType(repeater: RepeaterNode, col: RepeaterColumnNode): string
 }
 
 /** The write's result fields from BC's answer: status, the value BC holds, and why when it is not the one written. */
-function writeResultOf(requested: string, previous: HeldValue | undefined, echo: HeldValue | undefined, control: { type?: string; options?: NodeProperties['options'] }) {
-  const outcome = classifyWrite(requested, previous, echo, control);
+function writeResultOf(requested: string, previous: HeldValue | undefined, echo: HeldValue | undefined, control: { type?: string; options?: NodeProperties['options'] }, events: readonly BCEvent[]) {
+  const outcome = classifyWrite(requested, previous, echo, control, { dialogOpened: events.some(e => e.type === 'DialogOpened') });
   return {
     status: outcome.status,
     success: isSuccessfulWrite(outcome.status),
@@ -341,14 +350,16 @@ export class DataService {
 
     // The value BC last reported for the field: tells a revert (BC echoes it back) and a
     // rewrite of the current value (BC echoes nothing) from a write that did not take.
+    // Neither value published: unknown, not empty.
     const { stringValue, objectValue, hideValue } = fieldNode.properties;
-    const previous: HeldValue = { ...(stringValue !== undefined ? { stringValue } : {}), ...(objectValue !== undefined ? { objectValue } : {}), ...(hideValue ? { hideValue } : {}) };
+    const previous: HeldValue | undefined = stringValue === undefined && objectValue === undefined ? undefined
+      : { ...(stringValue !== undefined ? { stringValue } : {}), ...(objectValue !== undefined ? { objectValue } : {}), ...(hideValue ? { hideValue } : {}) };
     const interaction: SaveValueInteraction = {
       type: 'SaveValue',
       formId: form.formId,
       controlPath: fieldNode.controlPath,
       newValue: optionWriteValue(fieldNode.type === 'bc' ? undefined : fieldNode.properties.options, value),
-      ...(commitsPromptly(form.root) ? { alwaysCommitChange: true } : {}),
+      ...(commitsPromptly(form.root, ctx) ? { alwaysCommitChange: true } : {}),
     };
 
     this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
@@ -366,7 +377,7 @@ export class DataService {
     return ok({
       fieldName,
       controlPath: fieldNode.controlPath,
-      ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }),
+      ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
       events,
     });
   }
@@ -473,7 +484,8 @@ export class DataService {
     // missing cell is empty; any other missing cell is unknown.
     const previous = heldCell(row.cells[col.columnBinder?.name ?? ''])
       ?? (row.bookmark.startsWith('DraftRecord') ? { stringValue: '' } : undefined);
-    const formRoot = this.repo.get(pageContextId)?.forms.get(formId)?.root;
+    const pageCtx = this.repo.get(pageContextId);
+    const formRoot = pageCtx?.forms.get(formId)?.root;
 
     // Step 1: select the row
     const selectInteraction: SetCurrentRowInteraction = {
@@ -494,7 +506,7 @@ export class DataService {
     const cellType = columnCellType(repeater, col);
     const saveInteraction: SaveValueInteraction = {
       type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellType === 'bc' ? undefined : col.properties.options, value),
-      ...(formRoot && commitsPromptly(formRoot) ? { alwaysCommitChange: true } : {}),
+      ...(pageCtx && commitsPromptly(formRoot, pageCtx) ? { alwaysCommitChange: true } : {}),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
@@ -512,7 +524,7 @@ export class DataService {
     return ok({
       fieldName,
       controlPath: cellPath,
-      ...writeResultOf(value, previous, echo, { type: cellType, options: col.properties.options }),
+      ...writeResultOf(value, previous, echo, { type: cellType, options: col.properties.options }, saveResult.value),
       events: allEvents,
     });
   }

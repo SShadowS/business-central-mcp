@@ -48,6 +48,8 @@ function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
     children,
     ...(metadata ? { metadata } : {}),
     ...(obj.IgnoreSaveValueToDatabasePromptly === true ? { ignoreSaveValueToDatabasePromptly: true as const } : {}),
+    ...(obj.IsBoundToSourceTable === false ? { unbound: true as const } : {}),
+    ...(obj.IsBoundToTemporaryTable === true ? { temporary: true as const } : {}),
   };
 }
 

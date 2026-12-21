@@ -171,6 +171,10 @@ export interface LogicalFormNode extends NodeBase<'lf'> {
    * web client then sends no `AlwaysCommitChange` with its SaveValues.
    */
   readonly ignoreSaveValueToDatabasePromptly?: true;
+  /** Wire `IsBoundToSourceTable: false` (written only when false, `LogicalFormSerializer`): no record behind the form. */
+  readonly unbound?: true;
+  /** Wire `IsBoundToTemporaryTable: true`: the record is in memory only. */
+  readonly temporary?: true;
 }
 
 export interface GroupNode extends NodeBase<'gc'> {

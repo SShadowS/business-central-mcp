@@ -161,7 +161,7 @@ describe('DataService.writeField when BC sends no echo', () => {
 
   it('rewriting the value the field holds is unchanged: a success without an echo', async () => {
     const { data } = service(fresh(), completed);
-    const res = await data.writeField('pc:card', 'Name', ' old ');
+    const res = await data.writeField('pc:card', 'Name', ' Old ');
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value).toMatchObject({ status: 'unchanged', success: true, echoed: false, newValue: 'Old' });
