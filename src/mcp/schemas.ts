@@ -525,7 +525,7 @@ export const LookupOutputSchema = z.object({
 
 export const LookupSelectOutputSchema = z.object({
   field: z.string(),
-  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'awaitingDialog']),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'awaitingDialog', 'notSaved']),
   success: z.boolean(),
   newValue: z.string().optional(),
   previousValue: z.string().optional(),

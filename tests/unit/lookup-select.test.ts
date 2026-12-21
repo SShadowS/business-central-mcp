@@ -61,7 +61,7 @@ const fieldEcho = (value: string): BCEvent => ({ type: 'PropertyChanged', formId
 interface Sent { type: string; formId?: string; controlPath?: string; systemAction?: number; key?: string; newValue?: string; namedParameters?: Record<string, unknown> }
 
 /** A session: Lookup=110 opens the lookup form; the row's default action answers `chosen`. */
-function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unknown[] } = {}) {
+function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unknown[]; rejected?: boolean } = {}) {
   const sent: Sent[] = [];
   const invoke = vi.fn(async (i: Sent) => {
     sent.push(i);
@@ -80,7 +80,7 @@ function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unkno
     return ok(all);
   });
   const removeOpenForm = vi.fn();
-  return { s: { invoke, invokeSequence, removeOpenForm } as unknown as BCSession, sent, removeOpenForm, invokeSequence };
+  return { s: { invoke, invokeSequence, removeOpenForm, hasValidationErrors: () => opts.rejected === true } as unknown as BCSession, sent, removeOpenForm, invokeSequence };
 }
 
 describe('LookupService.select', () => {
@@ -108,6 +108,12 @@ describe('LookupService.select', () => {
     expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
     // The page applied the echo.
     expect(repo.get('pc')!.forms.get(CARD_FORM)!.root).toBeDefined();
+  });
+
+  it('is notSaved while another field on the page holds a value BC rejected', async () => {
+    const { s } = session([lookupClosed, fieldEcho('JR')], { rejected: true });
+    const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    expect(r.ok && r.value).toMatchObject({ status: 'notSaved', success: false, newValue: 'JR' });
   });
 
   it('refuses a bookmark the lookup has not loaded: no row chosen, lookup cancelled, a hint that names search', async () => {

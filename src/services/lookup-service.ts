@@ -34,7 +34,7 @@ import { fields as treeFields, groupVisibility as treeGroupVisibility, repeaters
 import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
-import { commitsPromptly } from './data-service.js';
+import { commitsPromptly, unlessUnsaved } from './data-service.js';
 import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
@@ -114,7 +114,7 @@ export class LookupService {
 
   /**
    * Choose a lookup row: BC sets the field from that record, as when a user picks the row in
-   * the lookup the field opens (live-unverified; decompiled BC 28.0, see below).
+   * the lookup the field opens (verified live on BC Online 29.x; decompiled BC 28.0, see below).
    *
    * Opens the field's lookup (as `lookup` does), applies `search` (so a row a filtered
    * bc_lookup returned is loaded again), and refuses a bookmark the lookup has not loaded,
@@ -225,12 +225,14 @@ export class LookupService {
       return ok({
         field: fieldCaption,
         controlPath: lookup.fieldNode.controlPath,
-        status: outcome.status,
-        success: isSuccessfulWrite(outcome.status),
-        ...(outcome.newValue !== undefined ? { newValue: outcome.newValue } : {}),
-        ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
-        echoed: echo !== undefined,
-        ...(outcome.message ? { warning: outcome.message } : {}),
+        ...unlessUnsaved({
+          status: outcome.status,
+          success: isSuccessfulWrite(outcome.status),
+          ...(outcome.newValue !== undefined ? { newValue: outcome.newValue } : {}),
+          ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
+          echoed: echo !== undefined,
+          ...(outcome.message ? { warning: outcome.message } : {}),
+        }, alwaysCommit, this.session, rootFormId),
         selected,
         events,
       });
