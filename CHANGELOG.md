@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A changed header field could land in a FactBox instead: when a FactBox had a field at the same
+  control path, it took the header's new value, so the open page kept reading the old one (seen on
+  a sales order's "Shipment Date") and the FactBox showed the header's. BC names the form a change
+  belongs to; that now decides.
+
 ## [3.5.2] - 2026-12-19
 
 ### Fixed
