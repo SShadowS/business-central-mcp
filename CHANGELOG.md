@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
+  `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
+  the field from that record. Use it when typing the code with `bc_write_data` does not take.
+  The result reports the field like `bc_write_data` (`status`, `newValue`, `previousValue`) plus
+  the chosen row; a bookmark the lookup has not loaded is refused with `INVALID_BOOKMARK` before
+  any row is chosen. `bc_lookup` itself still never changes the field.
+
 ### Changed
 
 - `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has

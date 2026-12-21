@@ -130,9 +130,12 @@ export class GetOperationOperation {
           }
         }
         const written = target.args['fields'];
+        // bc_lookup_select sets one field, named in `field`.
+        const chosen = entry.tool === 'bc_lookup_select' && typeof target.args['field'] === 'string' ? [target.args['field']] : [];
         const names = new Set([
           ...Object.keys(target.fields ?? {}),
           ...(written && typeof written === 'object' ? Object.keys(written) : []),
+          ...chosen,
         ]);
         // Named fields are looked up in the whole form tree: a written field can be
         // hidden in a fresh (view-mode, collapsed) page and so be absent from section.fields.

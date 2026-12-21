@@ -1,0 +1,25 @@
+// src/operations/lookup-select.tool.ts
+import { LookupSelectSchema, LookupSelectOutputSchema, toMcpJsonSchema } from '../mcp/schemas.js';
+import type { ToolDefinition, Operations } from '../mcp/tool-registry.js';
+
+export function createToolDefinition(ops: Operations): ToolDefinition {
+  return {
+    name: 'bc_lookup_select',
+    description: `Sets a related-table (FK) field by choosing one of the rows bc_lookup returned for it, the way a user picks a row in the field's lookup: BC fills the field from that record and validates it like a typed value. Use it when typing the code with bc_write_data does not take (status adjusted, reverted or unconfirmed), when the value to choose is easier to find by its other columns than by its code, or when a page only accepts a value chosen from its lookup. Requires the pageContextId of the open page and a bookmark from bc_lookup's rows for the same field.
+
+BC loads only part of a lookup, so pass the same search you gave bc_lookup when it returned the row; a bookmark the reopened lookup has not loaded is refused with INVALID_BOOKMARK before any row is chosen (the lookup is cancelled, the field unchanged). BC saves the record right after the value validates, as bc_write_data does.
+
+The result reports the field like a bc_write_data result: status confirmed (BC set the field to one of the chosen row's values), unchanged (the field already held it), reverted (BC put the previous value back), adjusted (BC set a value that is none of the row's) or unconfirmed (no new value reported); success is true for confirmed and unchanged. selected is the chosen row. An error from the field's validation fails the call as VALIDATION_ERROR or BUSINESS_ERROR; a confirm the validation raises is in dialogsOpened.
+
+Do NOT use this for option/enum fields (write the option caption with bc_write_data), for fields with lookupCustom=true (an AL OnLookup; bc_lookup lists nothing for them), or to just list values (bc_lookup).
+
+Workflow: bc_lookup { field, search } -> pick a row -> bc_lookup_select { field, bookmark, search }.
+
+Optional keyBy: "designName" names the field by its AL control name, as in bc_lookup.`,
+    inputSchema: toMcpJsonSchema(LookupSelectSchema),
+    outputSchema: toMcpJsonSchema(LookupSelectOutputSchema),
+    zodSchema: LookupSelectSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    execute: (input) => ops.lookupSelect.execute(input as Parameters<typeof ops.lookupSelect.execute>[0]),
+  };
+}

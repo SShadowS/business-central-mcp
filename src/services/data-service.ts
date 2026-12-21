@@ -198,7 +198,7 @@ const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet',
  * wizard, confirmation): there Cancel discards what was written, and saving each value at once
  * would take that away.
  */
-function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): boolean {
+export function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): boolean {
   if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;

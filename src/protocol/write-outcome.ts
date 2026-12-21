@@ -423,3 +423,42 @@ function dateCandidates(text: string): DateReading[] {
 function daysIn(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
+
+/**
+ * The status of choosing a lookup row: like `classifyWrite`, with the row's cell values as the
+ * values asked for (BC sets the field from the record's related field, `NavLinkBinder.
+ * UpdateLinkFromRecordWithoutLookupForm`, which is one of the row's columns, usually the code).
+ * Confirmed when BC echoed one of them, unchanged when the field already held one, reverted
+ * when BC echoed the previous value, adjusted when it echoed a value of none, unconfirmed
+ * without an echo.
+ */
+export function classifyChoice(
+  rowValues: readonly string[],
+  previous: HeldValue | undefined,
+  echo: HeldValue | undefined,
+  control: WrittenControl,
+  opts: { dialogOpened?: boolean } = {},
+): WriteOutcome {
+  const outcomes = rowValues.map(v => classifyWrite(v, previous, echo, control, opts));
+  const best = outcomes.find(o => o.status === 'confirmed') ?? outcomes.find(o => o.status === 'unchanged');
+  if (best) return { status: best.status, ...(best.newValue !== undefined ? { newValue: best.newValue } : {}), ...(best.previousValue !== undefined ? { previousValue: best.previousValue } : {}) };
+  const previousValue = previous ? displayOf(previous, control) : undefined;
+  const values = { ...(previousValue !== undefined ? { previousValue } : {}) };
+  if (echo) {
+    const newValue = displayOf(echo, control);
+    if (outcomes.some(o => o.status === 'reverted') || (rowValues.length === 0 && previous && sameHeld(echo, previous, control))) {
+      return { status: 'reverted', newValue, ...values, message: `BC put the previous value '${newValue}' back: the chosen row did not take. The page's validation (OnValidate) refused or replaced it without an error.` };
+    }
+    return { status: 'adjusted', newValue, ...values, message: `BC set the field to '${newValue}', which is none of the chosen row's values. Check that this is the value you meant.` };
+  }
+  if (opts.dialogOpened) {
+    return { status: 'awaitingDialog', ...(previousValue !== undefined ? { newValue: previousValue } : {}), ...values, message: 'BC opened a dialog before applying the chosen row (see dialogsOpened). Answer it with bc_respond_dialog, then read the field back.' };
+  }
+  const held = previousValue === undefined ? 'its previous value' : previousValue === '' ? 'its previous value (empty)' : `'${previousValue}'`;
+  return {
+    status: 'unconfirmed',
+    ...(previousValue !== undefined ? { newValue: previousValue } : {}),
+    ...values,
+    message: `BC closed the lookup without an error but did not report a new value for the field, so the choice is not confirmed: as far as BC told us, the field still holds ${held}. Read the field back to check.`,
+  };
+}

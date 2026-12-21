@@ -1,7 +1,8 @@
 // src/services/lookup-service.ts
 //
-// Drives BC's field Lookup flow to enumerate related-table (FK) candidate values.
-// Non-mutating: always cancels with LookupCancel=340 even on error.
+// Drives BC's field Lookup flow: `lookup` enumerates related-table (FK) candidate values and
+// always cancels with LookupCancel=340, even on error; `select` picks one of those rows the way
+// the web client does, so BC sets the field from the record (see select below).
 //
 // Protocol flow (live-verified on BC28, Customer Card page 21, Salesperson Code):
 //   1. Validate field has a LookupAction and canShowSimpleLookup !== false
@@ -22,17 +23,20 @@
 //   remaps to column captions ("Code", "Name") via buildBinderToCaptionMap.
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, FieldNotFoundError } from '../core/errors.js';
+import { ProtocolError, PageContextNotFoundError, FieldNotFoundError, InvalidBookmarkError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
 import { SystemAction } from '../protocol/types.js';
-import type { RepeaterRow } from '../protocol/types.js';
+import type { BCEvent, RepeaterRow } from '../protocol/types.js';
 import { fields as treeFields, repeaters as treeRepeaters, resolveField, unresolvedName, fieldName, type KeyBy } from '../protocol/form-views.js';
 import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
-import { walkTree } from '../protocol/form-tree-walk.js';
+import { commitsPromptly } from './data-service.js';
+import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
+import { formClosed } from '../protocol/replay-safety.js';
+import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
 
 /** Same row shape as a page section's rows. */
 export interface LookupRow {
@@ -56,6 +60,33 @@ export interface LookupResult {
 
 const DEFAULT_MAX_ROWS = 50;
 
+/** What `select` did: the field's status as for a written value, and the row chosen. */
+export interface LookupSelectResult {
+  /** The field as the caller named it. */
+  field: string;
+  controlPath: string;
+  status: Exclude<WriteStatus, 'notSent'>;
+  /** The field holds a value of the chosen row: status confirmed or unchanged. */
+  success: boolean;
+  newValue?: string;
+  previousValue?: string;
+  echoed: boolean;
+  warning?: string;
+  /** The lookup row chosen, as bc_lookup returns it. */
+  selected: LookupRow;
+  /** Every BC event of the selection (for dialogs, messages and business errors). */
+  events: BCEvent[];
+}
+
+/** A lookup form open on BC, registered as a temporary page context. */
+interface OpenLookup {
+  lookupFormId: string;
+  lookupPcId: string;
+  lookupRoot: FormNode | null;
+  fieldNode: FieldNode;
+  rootFormId: string;
+}
+
 export class LookupService {
   constructor(
     private readonly session: BCSession,
@@ -69,7 +100,157 @@ export class LookupService {
     opts?: { search?: string; maxRows?: number; keyBy?: KeyBy },
   ): Promise<Result<LookupResult, ProtocolError>> {
     const maxRows = opts?.maxRows ?? DEFAULT_MAX_ROWS;
+    const opened = await this.openLookup(pageContextId, fieldCaption, opts?.keyBy);
+    if (isErr(opened)) return opened;
+    const { lookupFormId, lookupPcId, lookupRoot } = opened.value;
+    // Always cancel in finally (non-mutating cleanup)
+    try {
+      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search);
+    } finally {
+      await this.cancelLookup(opened.value);
+    }
+  }
 
+  /**
+   * Choose a lookup row: BC sets the field from that record, as when a user picks the row in
+   * the lookup the field opens (live-unverified; decompiled BC 28.0, see below).
+   *
+   * Opens the field's lookup (as `lookup` does), applies `search` (so a row a filtered
+   * bc_lookup returned is loaded again), and refuses a bookmark the lookup has not loaded,
+   * sending nothing more: SetCurrentRow on a bookmark BC has not loaded ends the session (#48).
+   * Then, like the web client's row default action (`client.js` invokeRowDefaultAction:
+   * `currentRow.invokeAction(SystemAction.None, { parameters: { AlwaysCommit } })`):
+   * - SetCurrentRowAndRowsSelection on the lookup repeater: the binding manager's CurrentRow;
+   * - InvokeAction SystemAction 0 on `{repeater}/cr` (`RepeaterControl.ResolvePathName("cr")` is
+   *   the current RepeaterRowControl, whose `DefaultAction` is the repeater's), with
+   *   `Data: { AlwaysCommit }` (`InvokeActionExecutionStrategy` reads `Data` as the action state).
+   *   The lookup repeater's DefaultAction is `CloseLookupAction` (`LookupForm.CreateFormObjects`):
+   *   it sets `ShouldAlwaysCommitChange` from `AlwaysCommit` and calls `CloseLookup`;
+   *   `NavLookupForm.CloseLookup` hands the binding manager's CurrentRow to
+   *   `NavLinkBinder.UpdateLinkFromRecord`, which on the lookup's close sets the field
+   *   (`RequestNewDisplayValue(value, isDirty: true)`, validated like a typed value) and saves the
+   *   record when AlwaysCommit is set (`BindingManager.CommitChanges`).
+   * AlwaysCommit follows the page, as for a SaveValue (`commitsPromptly`): true on a regular
+   * page bound to a real table, false on dialogs, wizards, request pages and opted-out forms.
+   *
+   * A lookup BC caches (`LookupCachePattern`: `CanBeReused`) is hidden, not closed:
+   * `NavLookupForm.CloseLookup` calls `Hide()` (State Hidden, 3) and sets the field at once,
+   * and `LookupForm.CloseLookup` returns before closing; either state means BC took the row.
+   *
+   * The field's echo is classified like a written value (`classifyChoice`): confirmed when BC
+   * reports one of the row's values for the field. A lookup BC leaves open is cancelled.
+   */
+  async select(
+    pageContextId: string,
+    fieldCaption: string,
+    bookmark: string,
+    opts?: { search?: string; keyBy?: KeyBy },
+  ): Promise<Result<LookupSelectResult, BCError>> {
+    const opened = await this.openLookup(pageContextId, fieldCaption, opts?.keyBy);
+    if (isErr(opened)) return opened;
+    const lookup = opened.value;
+    const { lookupFormId, lookupPcId, lookupRoot, rootFormId } = lookup;
+    let closed = false;
+    try {
+      if (opts?.search) await this.applyLookupSearch(lookupFormId, lookupPcId, lookupRoot, opts.search);
+
+      const lookupForm = this.repo.get(lookupPcId)?.forms.get(lookupFormId);
+      const repeater = lookupForm ? treeRepeaters(lookupForm.root).values().next().value : undefined;
+      if (!lookupForm || !repeater) {
+        return err(new ProtocolError(`The lookup of "${fieldCaption}" has no list of rows to choose from.`));
+      }
+      const rawRows = lookupForm.rows.get(repeater.controlPath) ?? [];
+      const rows = mapRowCellKeys([...rawRows], repeater.columns.map(toRepeaterColumn));
+      const selected = rows.find(r => r.bookmark === bookmark);
+      if (!selected) {
+        return err(new InvalidBookmarkError(bookmark, { pageContextId, field: fieldCaption, loadedRows: rows.length }, false, {
+          message: `Bookmark "${bookmark}" is not among the ${rows.length} rows the lookup of "${fieldCaption}" loaded${opts?.search ? ` for search "${opts.search}"` : ''}, so no row was chosen: the lookup was cancelled and the field is unchanged.`,
+          hint: 'Pass the same search you gave bc_lookup when it returned this bookmark (BC loads only part of a lookup), or call bc_lookup again and take a bookmark from its rows.',
+        }));
+      }
+
+      // The field's value before the selection (after any Edit the lookup needed).
+      const ctx = this.repo.get(pageContextId);
+      const fieldNow = ctx?.forms.get(rootFormId) ? findByControlPath(ctx.forms.get(rootFormId)!.root, lookup.fieldNode.controlPath) : undefined;
+      const props = (fieldNow ?? lookup.fieldNode).properties;
+      // Neither value published: unknown, not empty.
+      const previous: HeldValue | undefined = props.stringValue === undefined && props.objectValue === undefined ? undefined : {
+        ...(props.stringValue !== undefined ? { stringValue: props.stringValue } : {}),
+        ...(props.objectValue !== undefined ? { objectValue: props.objectValue } : {}),
+        ...(props.hideValue ? { hideValue: true } : {}),
+      };
+      // Saved at once on the pages where bc_write_data saves at once (commitsPromptly).
+      const alwaysCommit = ctx ? commitsPromptly(ctx.forms.get(rootFormId)?.root, ctx) : false;
+
+      const positioned = await this.session.invoke(
+        { type: 'SetCurrentRow', formId: lookupFormId, controlPath: repeater.controlPath, key: bookmark },
+        (e) => e.type === 'InvokeCompleted',
+      );
+      if (isErr(positioned)) return positioned;
+      this.repo.applyToPage(lookupPcId, positioned.value);
+
+      const chosen = await this.session.invoke(
+        {
+          type: 'InvokeAction', formId: lookupFormId, controlPath: `${repeater.controlPath}/cr`, systemAction: SystemAction.None,
+          namedParameters: { Data: { AlwaysCommit: alwaysCommit } },
+        },
+        (e) => e.type === 'InvokeCompleted',
+      );
+      if (isErr(chosen)) return chosen;
+      const events = chosen.value;
+      closed = lookupDismissed(events, lookupFormId);
+      this.repo.applyToPage(pageContextId, events);
+      if (!closed) {
+        return err(new ProtocolError(
+          `BC did not take row "${bookmark}" from the lookup of "${fieldCaption}": the lookup stayed open, so it was cancelled and the field is unchanged.`,
+          { pageContextId, field: fieldCaption, bookmark },
+        ));
+      }
+
+      const echo = echoedValue(events, [rootFormId, rootFormId], lookup.fieldNode.controlPath);
+      const candidates = Object.values(selected.cells).filter((c): c is string => typeof c === 'string' && c !== '');
+      const outcome = classifyChoice(candidates, previous, echo, { type: lookup.fieldNode.type, options: lookup.fieldNode.properties.options }, { dialogOpened: events.some(e => e.type === 'DialogOpened') });
+      this.logger.info(`bc_lookup_select: "${fieldCaption}" <- row ${bookmark}: ${outcome.status}`);
+      return ok({
+        field: fieldCaption,
+        controlPath: lookup.fieldNode.controlPath,
+        status: outcome.status,
+        success: isSuccessfulWrite(outcome.status),
+        ...(outcome.newValue !== undefined ? { newValue: outcome.newValue } : {}),
+        ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
+        echoed: echo !== undefined,
+        ...(outcome.message ? { warning: outcome.message } : {}),
+        selected,
+        events: [...positioned.value, ...events],
+      });
+    } finally {
+      if (closed) {
+        this.session.removeOpenForm(lookupFormId);
+        this.repo.remove(lookupPcId);
+      } else {
+        await this.cancelLookup(lookup);
+      }
+    }
+  }
+
+  /** Cancel an open lookup (LookupCancel=340, best effort) and drop its temporary page context. */
+  private async cancelLookup(lookup: OpenLookup): Promise<void> {
+    try {
+      await this.session.invoke(
+        { type: 'InvokeAction', formId: lookup.lookupFormId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
+        (e) => e.type === 'InvokeCompleted',
+      );
+    } catch {
+      // best effort
+    }
+    this.session.removeOpenForm(lookup.lookupFormId);
+    // Drop the temporary lookup page context so the session:lookup:* pcId and
+    // its formId index entry do not accumulate in the repo on every call.
+    this.repo.remove(lookup.lookupPcId);
+  }
+
+  /** Steps 1-9: resolve the field, enter edit mode if needed, open its lookup and register it. */
+  private async openLookup(pageContextId: string, fieldCaption: string, keyBy?: KeyBy): Promise<Result<OpenLookup, ProtocolError>> {
     // 1. Resolve page context
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
@@ -78,7 +259,6 @@ export class LookupService {
     if (!rootForm) return err(new ProtocolError(`Root form not loaded for page: ${pageContextId}`));
 
     // 2. Find the field by caption (case-insensitive); keyBy 'designName': by design name
-    const keyBy = opts?.keyBy;
     const lower = fieldCaption.toLowerCase();
     const available = () => treeFields(rootForm.root)
       .filter(f => f.properties.fieldActions?.lookup !== undefined)
@@ -181,23 +361,7 @@ export class LookupService {
       }
     }
 
-    // 10. Always cancel in finally (non-mutating cleanup)
-    try {
-      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search);
-    } finally {
-      try {
-        await this.session.invoke(
-          { type: 'InvokeAction', formId: lookupFormId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
-          (e) => e.type === 'InvokeCompleted',
-        );
-      } catch {
-        // best effort
-      }
-      this.session.removeOpenForm(lookupFormId);
-      // Drop the temporary lookup page context so the session:lookup:* pcId and
-      // its formId index entry do not accumulate in the repo on every call.
-      this.repo.remove(lookupPcId);
-    }
+    return ok({ lookupFormId, lookupPcId, lookupRoot, fieldNode, rootFormId: ctx.rootFormId });
   }
 
   private async doLookupWork(
@@ -302,6 +466,16 @@ export class LookupService {
       }
     }
   }
+}
+
+/**
+ * BC dismissed the lookup form: closed (`State` 0, `formClosed`) or, for a lookup it caches for
+ * reuse, hidden (`State` 3, `ClientLogicalFormState.Hidden`; `LogicalFormSerializer.
+ * CalculateClientFormState`), both reported on the form's `server:` path by `LogicalFormObserver`.
+ */
+function lookupDismissed(events: readonly BCEvent[], lookupFormId: string): boolean {
+  return formClosed(events, lookupFormId)
+    || events.some(e => e.type === 'PropertyChanged' && e.formId === lookupFormId && e.controlPath === 'server:' && e.changes['State'] === 3);
 }
 
 /**
