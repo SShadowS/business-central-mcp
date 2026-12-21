@@ -9,21 +9,26 @@ import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVi
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
-import { findByControlPath } from '../protocol/form-tree-walk.js';
-import { isFieldNode, type FieldNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
+import { isLogicalFormNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
 import { mapRowCellKeys, toRepeaterColumn, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
-import { valueEchoed } from '../protocol/replay-safety.js';
+import { classifyWrite, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
 
 export interface FieldWriteResult {
   fieldName: string;
   controlPath: string;
+  /** What the write did (write-outcome.ts): confirmed, adjusted, reverted, unchanged, unconfirmed, or notSent. */
+  status: WriteStatus;
+  /** The field holds the value written: status confirmed or unchanged. */
   success: boolean;
+  /** The value the field holds after the call as BC reports it ('' when empty). Never the requested value BC did not confirm. */
   newValue?: string;
-  /** BC echoed the stored value (PropertyChanged on the written control): the write provably landed. */
+  /** The value the field held before the call, as BC reported it. */
+  previousValue?: string;
+  /** BC echoed a value for the written control (PropertyChanged StringValue/ObjectValue). */
   echoed?: boolean;
   error?: string;
-  /** Set when BC sent no echo for the written control: the write is not confirmed (success only means BC raised no error). */
+  /** Why the write is not a plain confirmation (adjusted, reverted, unconfirmed). */
   warning?: string;
   events?: BCEvent[];
 }
@@ -98,13 +103,6 @@ export function optionWriteValue(
   if (!byValue) return value;
   const first = options.find(o => fold(o.text) === fold(byValue.text));
   return first === byValue ? byValue.text : value;
-}
-
-/** A column whose row-cell template (matched by column binder) is a boolean control (`bc`). */
-function isBooleanColumn(repeater: RepeaterNode, col: RepeaterColumnNode): boolean {
-  const binder = col.columnBinder?.name;
-  if (!binder) return false;
-  return repeater.children.some(c => 'columnBinder' in c && c.columnBinder?.name === binder && c.type === 'bc');
 }
 
 
@@ -187,8 +185,47 @@ function rowTargetError(
   return undefined;
 }
 
-function unconfirmedWarning(name: string): string {
-  return `BC did not echo a stored value for '${name}', so the write is not confirmed. BC echoes only a value that changed, so this is also what rewriting the current value looks like; read the field back to verify.`;
+/**
+ * Send AlwaysCommitChange with a form's SaveValues, as the web client does when
+ * "SaveValueToDatabasePromptly" is on (`capabilities.alwaysCommitChange(form)`, decompiled BC 28.0
+ * client.js): every form except one that opts out (`IgnoreSaveValueToDatabasePromptly`, the
+ * Notes and Links cards). BC then saves the record right after the value validates, so a
+ * confirmed write is in the database instead of waiting for the page to close.
+ */
+function commitsPromptly(formRoot: FormNode): boolean {
+  return !(isLogicalFormNode(formRoot) && formRoot.ignoreSaveValueToDatabasePromptly);
+}
+
+/** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
+function heldCell(cell: unknown): HeldValue | undefined {
+  if (cell === undefined || cell === null) return undefined;
+  if (typeof cell !== 'object') return { stringValue: String(cell) };
+  const c = cell as { stringValue?: unknown; objectValue?: unknown; hideValue?: unknown };
+  return {
+    ...(typeof c.stringValue === 'string' ? { stringValue: c.stringValue } : {}),
+    ...('objectValue' in c ? { objectValue: c.objectValue } : {}),
+    ...(c.hideValue === true ? { hideValue: true } : {}),
+  };
+}
+
+/** The wire type of a column's row cells (its template control in the repeater, by column binder). */
+function columnCellType(repeater: RepeaterNode, col: RepeaterColumnNode): string | undefined {
+  const binder = col.columnBinder?.name;
+  if (!binder) return undefined;
+  return repeater.children.find(c => 'columnBinder' in c && c.columnBinder?.name === binder)?.type;
+}
+
+/** The write's result fields from BC's answer: status, the value BC holds, and why when it is not the one written. */
+function writeResultOf(requested: string, previous: HeldValue | undefined, echo: HeldValue | undefined, control: { type?: string; options?: NodeProperties['options'] }) {
+  const outcome = classifyWrite(requested, previous, echo, control);
+  return {
+    status: outcome.status,
+    success: isSuccessfulWrite(outcome.status),
+    ...(outcome.newValue !== undefined ? { newValue: outcome.newValue } : {}),
+    ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
+    echoed: echo !== undefined,
+    ...(outcome.message ? { warning: outcome.message } : {}),
+  };
 }
 
 export class DataService {
@@ -302,11 +339,16 @@ export class DataService {
     const reasons = unwritableReasons(fieldNode.properties, visible);
     if (reasons.length > 0) return err(notWritableError('Field', fieldName, reasons, { pageContextId, controlPath: fieldNode.controlPath }));
 
+    // The value BC last reported for the field: tells a revert (BC echoes it back) and a
+    // rewrite of the current value (BC echoes nothing) from a write that did not take.
+    const { stringValue, objectValue, hideValue } = fieldNode.properties;
+    const previous: HeldValue = { ...(stringValue !== undefined ? { stringValue } : {}), ...(objectValue !== undefined ? { objectValue } : {}), ...(hideValue ? { hideValue } : {}) };
     const interaction: SaveValueInteraction = {
       type: 'SaveValue',
       formId: form.formId,
       controlPath: fieldNode.controlPath,
       newValue: optionWriteValue(fieldNode.type === 'bc' ? undefined : fieldNode.properties.options, value),
+      ...(commitsPromptly(form.root) ? { alwaysCommitChange: true } : {}),
     };
 
     this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
@@ -320,19 +362,11 @@ export class DataService {
     const events = result.value;
     this.repo.applyToPage(pageContextId, events);
 
-    const updatedCtx = this.repo.get(pageContextId);
-    const updatedForm = updatedCtx?.forms.get(form.formId);
-    const updatedNode = updatedForm ? findByControlPath(updatedForm.root, fieldNode.controlPath) : undefined;
-    const newValue = updatedNode && isFieldNode(updatedNode) ? (updatedNode.properties.stringValue ?? value) : value;
-
-    const echoed = valueEchoed(events, [form.formId, ctx.rootFormId], fieldNode.controlPath);
+    const echo = echoedValue(events, [form.formId, ctx.rootFormId], fieldNode.controlPath);
     return ok({
       fieldName,
       controlPath: fieldNode.controlPath,
-      success: true,
-      newValue,
-      echoed,
-      ...(echoed ? {} : { warning: unconfirmedWarning(fieldName) }),
+      ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }),
       events,
     });
   }
@@ -385,7 +419,7 @@ export class DataService {
         if (result.error instanceof WriteInvokeError) return result;
         // A field's own refusal reads as the field's error, without InputValidationError's prefix.
         const error = result.error instanceof InputValidationError ? result.error.fieldErrors.map(f => f.message).join(' ') : result.error.message;
-        results.push({ fieldName: name, controlPath: '', success: false, error });
+        results.push({ fieldName: name, controlPath: '', status: 'notSent', success: false, error });
       } else {
         results.push(result.value);
         if (result.value.events) allEvents.push(...result.value.events);
@@ -435,6 +469,11 @@ export class DataService {
     if (cellReasons.length > 0) {
       return err(notWritableError('Column', fieldName, cellReasons.map(r => `${r} on this row`), { pageContextId, controlPath: col.controlPath, bookmark }));
     }
+    // The cell's value before the write, from the row BC loaded. A new (DraftRecord) row's
+    // missing cell is empty; any other missing cell is unknown.
+    const previous = heldCell(row.cells[col.columnBinder?.name ?? ''])
+      ?? (row.bookmark.startsWith('DraftRecord') ? { stringValue: '' } : undefined);
+    const formRoot = this.repo.get(pageContextId)?.forms.get(formId)?.root;
 
     // Step 1: select the row
     const selectInteraction: SetCurrentRowInteraction = {
@@ -452,8 +491,10 @@ export class DataService {
     if (!match) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
     const colIndex = parseInt(match[1]!, 10);
     const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
+    const cellType = columnCellType(repeater, col);
     const saveInteraction: SaveValueInteraction = {
-      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(isBooleanColumn(repeater, col) ? undefined : col.properties.options, value),
+      type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellType === 'bc' ? undefined : col.properties.options, value),
+      ...(formRoot && commitsPromptly(formRoot) ? { alwaysCommitChange: true } : {}),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
@@ -464,13 +505,16 @@ export class DataService {
     const allEvents = [...selectResult.value, ...saveResult.value];
     this.repo.applyToPage(pageContextId, saveResult.value);
 
-    const updatedCtx = this.repo.get(pageContextId);
-    const updatedForm = updatedCtx?.forms.get(formId);
-    const updatedNode = updatedForm ? findByControlPath(updatedForm.root, cellPath) : undefined;
-    const newValue = updatedNode && isFieldNode(updatedNode) ? (updatedNode.properties.stringValue ?? value) : value;
-
-    const echoed = valueEchoed(saveResult.value, [formId, updatedCtx?.rootFormId ?? formId], cellPath);
-    return ok({ fieldName, controlPath: cellPath, success: true, newValue, echoed, ...(echoed ? {} : { warning: unconfirmedWarning(fieldName) }), events: allEvents });
+    const rootFormId = this.repo.get(pageContextId)?.rootFormId ?? formId;
+    // The cell has no node of its own: its echo is read from the events (it comes under the
+    // page's root formId with the subpage-relative `cr` path), the previous value from the row.
+    const echo = echoedValue(saveResult.value, [formId, rootFormId], cellPath);
+    return ok({
+      fieldName,
+      controlPath: cellPath,
+      ...writeResultOf(value, previous, echo, { type: cellType, options: col.properties.options }),
+      events: allEvents,
+    });
   }
 }
 

@@ -18,7 +18,7 @@ Every result from those tools (and its ledger entry) carries `replaySafe`. `true
 
 | Tool | `replaySafe: true` when |
 |------|-------------------------|
-| `bc_write_data` | BC echoed every written value (it echoes only a value that changed, and a write to a read-only field is silently dropped), and no dialog is pending |
+| `bc_write_data` | BC echoed every written value back as written (every field `status: confirmed`; it echoes only a value that changed, and a write to a read-only field is silently dropped), and no dialog is pending |
 | `bc_execute_action` | the action was Refresh, or BC closed the form the action ran on (a re-run on a closed form is rejected with `FormNotFoundException`) |
 | `bc_respond_dialog` | BC closed the dialog form |
 | `bc_wizard_navigate` | BC closed the wizard form (finish/cancel); next/back never |

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
+  a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
+  already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded
+  amount), `reverted` (BC put the previous value back: the page's validation refused it without
+  an error), `unconfirmed` (no error and no new value: the field still holds the previous one) or
+  `notSent` (refused before sending). `success` and `allSucceeded` are true only for `confirmed`
+  and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
+  answer with an error was `success: true`, a write BC answered with the previous value was
+  `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,
+  options, booleans, GUIDs and case are compared by meaning, not text.
+- BC now saves the record right after each written value validates (`AlwaysCommitChange`, as the
+  web client does when "save values promptly" is on). Before, a card kept the written values
+  until it closed, so a second page on the same record showed the old values, and a session that
+  ended first lost them. A save error now answers the write itself. Pages that insert a new line
+  only when you leave it (DelayedInsert), new records not yet inserted, and the Notes and Links
+  cards keep BC's save-on-leave behaviour. A Cancel on a modal page bound to a real record no
+  longer undoes values already written.
+
+### Fixed
+
+- `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
+  always on list lines, even when BC kept the old value or stored another one. It is now always
+  the value BC holds after the call.
+
 ## [3.5.2] - 2026-12-19
 
 ### Fixed

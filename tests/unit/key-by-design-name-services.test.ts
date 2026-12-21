@@ -128,7 +128,8 @@ describe('DataService writes', () => {
 
   it('writeFields: caption mode, and a control that cannot be written, stay per-field failures', async () => {
     const run = async (fields: Record<string, string>, keyBy?: 'designName') => {
-      const s = stub();
+      // Both name spaces resolve the writable field to c[0]; BC echoes it.
+      const s = stub([echo('F1', 'server:c[0]', 'x'), completed]);
       const r = await new DataService(s as never, open('pc', 'F1', CARD), logger).writeFields('pc', fields, { keyBy });
       expect(s.invoke).toHaveBeenCalledTimes(1);
       return r.ok && r.value.results.map(x => x.success);
@@ -139,10 +140,10 @@ describe('DataService writes', () => {
 
   it('a line cell is written by column design name; keyBy survives the bookmark -> row index re-key', async () => {
     const repo = open('pc', 'F1', LIST, ROWS);
-    const s = stub();
+    const s = stub([echo('F1', 'server:c[1]/cr/c[0]', 'AFD'), completed]);
     const r = await new DataService(s as never, repo, logger)
       .writeFields('pc', { 'Shortcut Dimension 1 Code': 'AFD' }, { keyBy: 'designName', bookmark: 'B1' });
-    expect(r.ok && r.value.results[0]).toMatchObject({ success: true, fieldName: 'Shortcut Dimension 1 Code' });
+    expect(r.ok && r.value.results[0]).toMatchObject({ status: 'confirmed', success: true, fieldName: 'Shortcut Dimension 1 Code', newValue: 'AFD', previousValue: 'SALG' });
     expect(s.invoke.mock.calls.map(c => [c[0]!['type'], c[0]!['controlPath']])).toEqual([
       ['SetCurrentRow', 'server:c[1]'], ['SaveValue', 'server:c[1]/cr/c[0]'],
     ]);

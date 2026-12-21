@@ -32,6 +32,7 @@ export type WriteResult = Omit<FieldWriteResult, 'events' | 'controlPath'>;
 
 export interface WriteDataOutput {
   results: WriteResult[];
+  /** Every field succeeded: status confirmed or unchanged. */
   allSucceeded: boolean;
   changedSections: string[];
   /** Dialogs the write opened (e.g. an OnValidate confirm), each with its own pageContextId. */
@@ -47,7 +48,7 @@ export interface WriteDataOutput {
   validationWarnings: ReturnType<typeof fieldMessages>;
   /** AL Message() texts raised by OnValidate (Error/Fatal ones become an error instead); empty when none. */
   messages: ShownMessage[];
-  /** True when BC echoed every written value and no dialog is pending: re-running cannot double-apply. */
+  /** True when every field is confirmed (BC echoed the value written) and no dialog is pending: re-running cannot double-apply. */
   replaySafe: boolean;
 }
 

@@ -356,8 +356,10 @@ const FieldMessage = z.strictObject({
 });
 const WriteResult = z.strictObject({
   fieldName: z.string(),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'notSent']),
   success: z.boolean(),
   newValue: z.string().optional(),
+  previousValue: z.string().optional(),
   echoed: z.boolean().optional(),
   error: z.string().optional(),
   warning: z.string().optional(),

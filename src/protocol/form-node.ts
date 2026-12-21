@@ -165,6 +165,12 @@ export interface LogicalFormNode extends NodeBase<'lf'> {
    * Live cronus29: Customer Card 21 `[1]`, Sales Order 42 `[1, 3]`.
    */
   readonly metadata?: { readonly id: number; readonly sourceTableId: number; readonly primaryKeyIds?: readonly number[] };
+  /**
+   * The form opts out of prompt saving (wire `IgnoreSaveValueToDatabasePromptly`, written only
+   * when true by `LogicalFormSerializer`; set by `NotesCardBuilder` / `LinksCardBuilder`). The
+   * web client then sends no `AlwaysCommitChange` with its SaveValues.
+   */
+  readonly ignoreSaveValueToDatabasePromptly?: true;
 }
 
 export interface GroupNode extends NodeBase<'gc'> {
