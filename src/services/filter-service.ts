@@ -35,6 +35,7 @@ type InsertedFilterLine =
   | { kind: 'none' }
   | { kind: 'no-value-control' }
   | { kind: 'unchanged' }
+  | { kind: 'dropped'; accepted: string[] }
   | { kind: 'line'; valuePath: string; empty: boolean };
 
 /**
@@ -67,6 +68,18 @@ function insertedFilterLine(events: readonly BCEvent[], filcPath: string, formId
       if (m && Number(m[1]) !== inserted.index) merged = { valuePath: e.controlPath, value: e.changes['StringValue'] };
     }
     return merged ? { kind: 'line', valuePath: merged.valuePath, empty: !merged.value } : { kind: 'unchanged' };
+  }
+  // BC took the line back: it knows no such value for the column, reports nothing against it and
+  // refills the list UNFILTERED (live BC Online 29.x, German: "true" on a Boolean column whose
+  // values are "Ja" / "Nein"). A line the column had goes first, which moves this one up.
+  let position: number | undefined = inserted.index;
+  for (const e of events.slice(events.indexOf(inserted) + 1)) {
+    if (position === undefined || e.type !== 'ControlRemoved' || e.controlPath !== filcPath || ownForm(e) !== formId) continue;
+    position = e.index === position ? undefined : e.index < position ? position - 1 : position;
+  }
+  if (position === undefined) {
+    const items = (children[valueIndex]!['Items'] as Array<{ Text?: unknown }> | undefined) ?? [];
+    return { kind: 'dropped', accepted: items.map(i => i.Text).filter((t): t is string => typeof t === 'string' && t.trim() !== '') };
   }
   const valuePath = `${filcPath}/c[${inserted.index}]/c[${valueIndex}]`;
   let value = children[valueIndex]!['StringValue'];
@@ -117,10 +130,21 @@ function filterRefusal(events: BCEvent[], filcPath: string, formId: string): str
 const refilled = (events: readonly BCEvent[], repeaterPath: string, formId: string) =>
   events.some(e => e.type === 'DataLoaded' && !e.currentRowOnly && e.controlPath === repeaterPath && ownForm(e) === formId);
 
+/**
+ * BC says the list is filtered: the column's `IsFiltered`, or a new `UserFilter` on the form (a
+ * second filter on a filtered column changes only that). A refill alone does not prove it (see
+ * `dropped`).
+ */
+const reportsFilter = (events: readonly BCEvent[], columnPath: string, formId: string) =>
+  events.some(e => e.type === 'PropertyChanged' && ownForm(e) === formId
+    && ((e.controlPath === columnPath && e.changes['IsFiltered'] === true) || (e.controlPath === 'server:' && !!e.changes['UserFilter'])));
+
 const activeKey = (pageContextId: string, sectionId?: string) => `${pageContextId}|${sectionId ?? 'header'}`;
 
 const notApplied = (f: Filter, why: string) =>
-  new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why}. No rows are returned.`);
+  new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why.replace(/\.$/, '')}. No rows are returned.`);
+/** The same for a value BC cannot use: the caller's input, not a protocol fault to retry or report. */
+const badValue = (f: Filter, why: string) => new ProtocolError(notApplied(f, why).message, undefined, 'INPUT_VALIDATION_ERROR');
 
 export class FilterService {
   /** Page contexts this session added a filter to, so close_page can clear it first (#57). */
@@ -139,7 +163,7 @@ export class FilterService {
   }
 
   /**
-   * `requireRefill`: also fail when BC shows no refill of the list. BC skips the filter without a
+   * `requireRefill`: also fail when BC shows no refill of the list, or does not report it as filtered. BC skips the filter without a
    * word when the current row cannot be left (`OnFilterLineValueChangedCore` ->
    * `CanExecuteFilter`), and the rows then stay unfiltered. For a caller that must not pass
    * unfiltered rows on (bc_open_page).
@@ -210,7 +234,7 @@ export class FilterService {
       // empty value, write it there; otherwise the filter would silently not apply.
       const answers = [...addResult.value];
       const refused = filterRefusal(addResult.value, fpath, currentResolved.form.formId);
-      if (refused) return err(notApplied(filter, refused));
+      if (refused) return err(badValue(filter, refused));
       const line = insertedFilterLine(addResult.value, fpath, currentResolved.form.formId);
       if (line.kind === 'none') {
         // AddLine inserts nothing when an empty line for the column is already there (live
@@ -218,6 +242,12 @@ export class FilterService {
         // then applies nothing either. An earlier call that failed after its AddLine leaves
         // such a line behind.
         return err(new ProtocolError(`BC added no filter line for '${filter.column}', so the filter was not applied (the page already has an empty filter line for that column, e.g. from an earlier call that failed). Pass clearFilters: true together with the filters.`));
+      }
+      if (line.kind === 'dropped') {
+        // The filter the column had is gone too (live: UserFilter '', IsFiltered false).
+        const key = activeKey(pageContextId, sectionId);
+        this.active.set(key, (this.active.get(key) ?? []).filter(f => f.controlPath !== column.controlPath));
+        return err(badValue(filter, `it does not know that value for the column and removed the filter again. ${line.accepted.length > 0 ? `Accepted values: ${line.accepted.map(a => `'${a}'`).join(', ')}` : 'Write the value as the page shows it'}`));
       }
       if (line.kind === 'no-value-control') {
         return err(new ProtocolError(`BC's filter line for '${filter.column}' has no value control this server recognises (fvc or fsec), so the filter was not applied.`));
@@ -233,13 +263,16 @@ export class FilterService {
         this.repo.applyToPage(pageContextId, saveResult.value);
         answers.push(...saveResult.value);
         const saveRefused = filterRefusal(saveResult.value, fpath, currentResolved.form.formId);
-        if (saveRefused) return err(notApplied(filter, saveRefused));
+        if (saveRefused) return err(badValue(filter, saveRefused));
         if (emptyValueAfter(saveResult.value, valuePath, currentResolved.form.formId)) {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
       }
       if (requireRefill && line.kind !== 'unchanged' && !refilled(answers, currentResolved.repeater.controlPath, currentResolved.form.formId)) {
         return err(notApplied(filter, 'BC did not reload the list'));
+      }
+      if (requireRefill && line.kind !== 'unchanged' && !reportsFilter(answers, column.controlPath, currentResolved.form.formId)) {
+        return err(notApplied(filter, 'BC reloaded the list but did not report it as filtered'));
       }
       // A column has one filter line: a filter on a filtered column replaces its value, whichever
       // name space named it (the column's controlPath is the identity).

@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised beside a page that did open, are returned in `messages`.
 - A filter value BC cannot use read as a successful, empty list in `bc_read_data`: BC answers it
   with a warning on the filter, not an error. It now fails with BC's text.
+- A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
+  unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
+  fails and lists the accepted values.
+- `bc_open_page` with text that is no bookmark failed with an unspecific `PROTOCOL_ERROR`; it is
+  now refused as an invalid argument that says so.
 
 ## [3.5.2] - 2026-12-19
 

@@ -27,13 +27,13 @@ const list: BCEvent = {
 } as BCEvent;
 const line = (value: string): BCEvent => ({ type: 'ControlInserted', formId: 'L1', controlPath: 'server:c[1]', index: 1, control: { t: 'flc', Children: [{ t: 'sec' }, { t: 'fvc', StringValue: value }] } } as BCEvent);
 
-function setup(filterAnswer: BCEvent[]) {
+function setup(filterAnswer: BCEvent[], opened: BCEvent = list) {
   const sent: string[] = [];
   const session = {
     boundTenantId: 'default', removeOpenForm: vi.fn(),
     invoke: vi.fn(async (i: { type: string; filterOperation?: number }) => {
       sent.push(i.type === 'Filter' ? `Filter${i.filterOperation}` : i.type);
-      if (i.type === 'OpenForm') return ok([list, loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
+      if (i.type === 'OpenForm') return ok([opened, loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
       return ok(i.type === 'Filter' && sent.filter(s => s === 'OpenForm' || s.startsWith('Filter')).length === 2 ? filterAnswer : []);
     }),
   };
@@ -44,11 +44,12 @@ function setup(filterAnswer: BCEvent[]) {
   const readData = new ReadDataOperation(new DataService(session as never, repo, logger), filters, new SortService(session as never, repo, logger), repo);
   return { op: new OpenPageOperation(pages, { readData, filters }), repo, sent };
 }
+const isFiltered: BCEvent = { type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[0]/co[0]', changes: { IsFiltered: true } } as BCEvent;
 const EH = [{ column: 'No.', value: 'EH' }];
 
 describe('bc_open_page with filters and columns', () => {
   it('returns only the filtered rows and named columns, and no FactBox content', async () => {
-    const { op } = setup([line('EH'), loaded([row('EH', 'Esther')])]);
+    const { op } = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')])]);
     const r = await op.execute({ pageId: '5201', filters: EH, columns: ['No.', 'First Name', 'Nope'] });
     if (!r.ok) throw r.error;
     expect(r.value.sections).toHaveLength(1);
@@ -96,14 +97,44 @@ describe('bc_open_page with filters and columns', () => {
     expect(repo.listPageContextIds()).toEqual([]);
   });
 
+  // Live BC Online 29.x (German): "true" on a Boolean column. BC inserts the line, removes it,
+  // reports nothing and refills the list with every row.
+  it('fails closed when BC takes the filter line back and reloads the list unfiltered', async () => {
+    const inserted = { ...line('true'), control: { t: 'flc', Children: [{ t: 'sec', CurrentIndex: 15 }, { t: 'fsec', StringValue: 'true', CurrentIndex: -1, Items: [{ Text: '', Value: '' }, { Text: 'Nein', Value: '0' }, { Text: 'Ja', Value: '1' }] }] } } as BCEvent;
+    const removed = { type: 'ControlRemoved', formId: 'L1', controlPath: 'server:c[1]', index: 1 } as BCEvent;
+    const { op, repo } = setup([inserted, removed, loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
+    const r = await op.execute({ pageId: '5201', filters: [{ column: 'No.', value: 'true' }] });
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining("Accepted values: 'Nein', 'Ja'") } });
+    expect(repo.listPageContextIds()).toEqual([]);
+  });
+
+  it('fails closed when BC reloads the list without reporting it as filtered', async () => {
+    const { op, repo } = setup([line('EH'), loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
+    const r = await op.execute({ pageId: '5201', filters: EH });
+    expect(r).toMatchObject({ ok: false, error: { message: expect.stringContaining('did not report it as filtered') } });
+    expect(repo.listPageContextIds()).toEqual([]);
+  });
+
+  it('clears filters the page opened with before applying its own (#57)', async () => {
+    const inherited = { ...list, controlTree: { ...(list as { controlTree: object }).controlTree, HasFiltersApplied: true } } as BCEvent;
+    const { op, sent } = setup([], inherited);
+    await op.execute({ pageId: '5201', filters: EH });
+    const filterCalls = (all: string[]) => all.filter(x => x.startsWith('Filter'));
+    expect(filterCalls(sent).slice(0, 4)).toEqual(['Filter3', 'Filter0', 'Filter0', 'Filter1']); // Reset, Execute, Execute, AddLine
+
+    const plain = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')])]);
+    await plain.op.execute({ pageId: '5201', filters: EH });
+    expect(filterCalls(plain.sent)).toEqual(['Filter1']);
+  });
+
   it('an Error elsewhere (a FactBox failing on the new row) does not fail a filter that ran', async () => {
     const other = { type: 'PropertyChanged', formId: 'L1', refFormId: 'FB', controlPath: 'server:c[1]', changes: { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'factbox' }] } } as unknown as BCEvent;
-    const { op } = setup([line('EH'), loaded([row('EH', 'Esther')]), other]);
+    const { op } = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')]), other]);
     expect((await op.execute({ pageId: '5201', filters: EH })).ok).toBe(true);
   });
 
   it('when the second filter fails, no rows of the first come back', async () => {
-    const { op, repo } = setup([line('EH'), loaded([row('EH', 'Esther')])]);
+    const { op, repo } = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')])]);
     expect((await op.execute({ pageId: '5201', filters: [...EH, { column: 'First Name', value: 'x' }] })).ok).toBe(false);
     expect(repo.listPageContextIds()).toEqual([]);
   });

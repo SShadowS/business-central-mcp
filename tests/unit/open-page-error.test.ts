@@ -65,6 +65,13 @@ describe('bc_open_page when BC raises an error while opening', () => {
     expect(await op.execute({ pageId: '1' })).toMatchObject({ ok: false, error: { message: TEXT } });
   });
 
+  it('text that is no bookmark is an invalid argument, not a protocol fault (live BC Online 29.x)', async () => {
+    const { op, invoke } = setup([]);
+    invoke.mockImplementation(async () => err(new ProtocolError('JSON-RPC error: {"errorType":"Microsoft.Dynamics.Nav.Client.ExtendedUriFormatException"}')) as never);
+    expect(await op.execute({ pageId: '21', bookmark: 'garbage!!' })).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining("'garbage!!'") } });
+    expect(await op.execute({ pageId: '21' })).toMatchObject({ ok: false, error: { code: 'PROTOCOL_ERROR' } });
+  });
+
   it('returns the Message() texts of the open', async () => {
     const { op } = setup([page, { type: 'MessageToShow', messageType: 'Info', text: 'Setup is incomplete.' } as BCEvent]);
     const r = await op.execute({ pageId: '1' });

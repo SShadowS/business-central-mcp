@@ -135,8 +135,13 @@ export class OpenPageOperation {
     messages: ShownMessage[],
     { readData, filters }: { readData: ReadDataOperation; filters: FilterService },
   ): Promise<Result<OpenPageOutput, BCError>> {
+    // BC opens a page with the filters this session last left on it (#57). They would narrow the
+    // result unasked, and adding one of them again to an Option or Boolean column reports nothing
+    // that proves it (live BC Online 29.x: a second line, no refill), so start from none.
+    const root = this.pageService.getPageContext(pageContextId);
+    const inherited = root?.forms.get(root.rootFormId)?.root.properties.hasFiltersApplied === true;
     const read = await readData.execute({
-      pageContextId, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true, requireFilterRefill: true,
+      pageContextId, clearFilters: input.filters !== undefined && inherited, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true, requireFilterRefill: true,
     });
     const ctx = this.pageService.getPageContext(pageContextId);
     if (!isOk(read) || !ctx) {

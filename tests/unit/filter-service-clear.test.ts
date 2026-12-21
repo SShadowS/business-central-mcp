@@ -316,6 +316,35 @@ describe('FilterService.clearFilters with a filter control (#57)', () => {
     changes: { ResolvedFilterValue: value, UserTypedFilterValue: value, Editable: true, StringValue: value, ObjectValue: value },
   });
 
+  // Live BC Online 29.x (German), Boolean "Direct Posting": "Ja", then "true". The old line goes
+  // first, so the new one is removed at the old one's index; nothing filters the column then.
+  it('fails, and forgets the old filter, when BC drops the value that replaces it', async () => {
+    const repo = new PageContextRepository();
+    makeFilteredList(repo);
+    const session = makeSession();
+    const boolLine = (index: number, value: string): BCEvent => ({
+      type: 'ControlInserted', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]', index,
+      control: { t: 'flc', Children: [{ t: 'sec', CurrentIndex: 15 }, { t: 'fsec', StringValue: value, Items: [{ Text: '', Value: '' }, { Text: 'Nein', Value: '0' }, { Text: 'Ja', Value: '1' }] }] },
+    });
+    const removed: BCEvent = { type: 'ControlRemoved', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]', index: 1 };
+    session.invoke
+      .mockResolvedValueOnce(ok([boolLine(1, 'Ja')]))
+      .mockResolvedValueOnce(ok([boolLine(2, 'true'), removed, removed]));
+    const filters = new FilterService(session as any, repo, createNullLogger());
+    expect((await filters.applyFilters('pc:list', [{ column: 'No.', value: 'Ja' }])).ok).toBe(true);
+    const second = await filters.applyFilters('pc:list', [{ column: 'No.', value: 'true' }]);
+    expect(second).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining("'Nein', 'Ja'") } });
+    expect(filters.activeFilters('pc:list')).toEqual([]);
+  });
+
+  it('only the old line removed: the new one took its place and the filter stands', async () => {
+    const repo = new PageContextRepository();
+    makeFilteredList(repo);
+    const removed: BCEvent = { type: 'ControlRemoved', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]', index: 1 };
+    const session = makeSession(ok([insertedLine('A'), removed]));
+    expect((await new FilterService(session as any, repo, createNullLogger()).applyFilters('pc:list', [{ column: 'No.', value: 'A' }])).ok).toBe(true);
+  });
+
   it('a second filter on a filtered column replaces it on the existing line (#65)', async () => {
     const repo = new PageContextRepository();
     makeFilteredList(repo);

@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, type BCError, PageNotFoundError, PageContextNotFoundError } from '../core/errors.js';
+import { ProtocolError, InputValidationError, type BCError, PageNotFoundError, PageContextNotFoundError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -58,6 +58,10 @@ export class PageService {
       const m = result.error.message;
       if (m.includes('NavPageBuildErrorException') && /was not found/i.test(m)) {
         return err(new PageNotFoundError(pageId));
+      }
+      // Text that is no bookmark at all (live BC Online 29.x); BC's own message says nothing.
+      if (options?.bookmark && m.includes('ExtendedUriFormatException')) {
+        return err(new InputValidationError([{ path: 'bookmark', message: `BC cannot read '${options.bookmark}' as a bookmark, so no page was opened. Take a bookmark from a row bc_open_page or bc_read_data returned, or URL-decode the one from a Business Central link` }]));
       }
       return result;
     }
