@@ -337,9 +337,9 @@ export function unlessUnsaved<T extends { status: WriteStatus; success: boolean;
 
 /**
  * BC was not asked to save the call: no write asked at all (the last field stayed locked), or none
- * that came with or after the last value BC echoed. A write without an echo proves nothing, since BC ignores one on a
- * control that takes no value, its request to save included. That holds for `unchanged` too; where
- * BC did save, asking again saves nothing more (`NavTransactionManager.Save`: not dirty since).
+ * that came with or after the last value BC echoed. A write without an echo proves nothing, since
+ * BC ignores one on a control that takes no value, its request to save included. That holds for
+ * `unchanged` too; where BC did save, asking again saves nothing more (`NavTransactionManager.Save`: not dirty since).
  */
 function saveStillOwed(results: readonly FieldWriteResult[]): boolean {
   const left = results.filter(r => r.commit !== undefined);
