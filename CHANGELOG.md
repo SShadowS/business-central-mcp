@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_open_page` with the `bookmark` of a record that does not exist (deleted, posted) returned
+  success on another record, the next one or the last one, so a following write could change the
+  wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
+  `bc_get_operation` still answers `RECORD_NOT_OPENED` there.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
   and the dialog it left open ended the session on the next call. BC sends these, and some plain
   errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.

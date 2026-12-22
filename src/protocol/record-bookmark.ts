@@ -88,3 +88,16 @@ export function decodeBookmark(bookmark: string): DecodedBookmark | undefined {
   }
   return undefined;
 }
+
+/**
+ * Whether two bookmarks name the same record. BC writes one spelling, but also opens the record
+ * for others (live BC 29.0): base64 with its `=` padding or trailing zero bytes, or a Code key
+ * with another alpha-index byte.
+ */
+export function sameRecord(a: string, b: string): boolean {
+  const bytes = (s: string) => Buffer.from(s.slice(s.indexOf('_') + 1), 'base64url').toString('hex').replace(/(00)+$/, '');
+  if (a === b || bytes(a) === bytes(b)) return true;
+  const [p, q] = [decodeBookmark(a), decodeBookmark(b)];
+  return p !== undefined && q !== undefined && p.tableNo === q.tableNo
+    && p.values.length === q.values.length && p.values.every((v, i) => v === q.values[i]);
+}

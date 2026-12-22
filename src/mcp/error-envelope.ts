@@ -26,6 +26,7 @@ import {
   SectionNotFoundError,
   TabNotFoundError,
   PageNotFoundError,
+  RecordNotFoundError,
   FieldNotFoundError,
   AmbiguousFieldError,
   AddInNotFoundError,
@@ -62,6 +63,7 @@ export const BC_EXTENSION_CODES = [
   'SECTION_NOT_FOUND',
   'TAB_NOT_FOUND',
   'PAGE_NOT_FOUND',
+  'RECORD_NOT_FOUND',
   'FIELD_NOT_FOUND',
   'AMBIGUOUS_FIELD',
   'ADDIN_NOT_FOUND',
@@ -98,6 +100,7 @@ const RULES: Record<string, Rule> = {
   SECTION_NOT_FOUND: { code: 'SECTION_NOT_FOUND', category: 'validation', retryable: false },
   TAB_NOT_FOUND: { code: 'TAB_NOT_FOUND', category: 'validation', retryable: false },
   PAGE_NOT_FOUND: { code: 'PAGE_NOT_FOUND', category: 'validation', retryable: false },
+  RECORD_NOT_FOUND: { code: 'RECORD_NOT_FOUND', category: 'validation', retryable: false },
   FIELD_NOT_FOUND: { code: 'FIELD_NOT_FOUND', category: 'validation', retryable: false },
   AMBIGUOUS_FIELD: { code: 'AMBIGUOUS_FIELD', category: 'validation', retryable: false },
   ADDIN_NOT_FOUND: { code: 'ADDIN_NOT_FOUND', category: 'validation', retryable: false },
@@ -188,6 +191,10 @@ function detailsFor(e: unknown): ErrorDetails {
     d.availableSections = e.availableSections;
   } else if (e instanceof TabNotFoundError) {
     d.availableTabs = e.availableTabs;
+  } else if (e instanceof RecordNotFoundError) {
+    d.pageId = e.pageId;
+    d.bookmark = e.bookmark;
+    if (e.bcText) d.bcText = e.bcText;
   } else if (e instanceof PageNotFoundError) {
     d.pageId = e.pageId;
   } else if (e instanceof FieldNotFoundError) {

@@ -1,8 +1,9 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, PageNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
+import { ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
-import { awaitsAnswer, collectAnswers, type Answers } from '../protocol/mutation-result.js';
+import { awaitsAnswer, collectAnswers, collectMessages, type Answers } from '../protocol/mutation-result.js';
+import { sameRecord } from '../protocol/record-bookmark.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -105,6 +106,16 @@ export class PageService {
     // layout (see applyRootControlTree).
     this.repo.create(pageContextId, formId, { isModal });
     this.repo.applyToPage(pageContextId, events);
+
+    // A bookmark of a record that does not exist opens the next record, or the last one, with a
+    // message and no error (live BC 29.0). The caller would then write to the wrong record.
+    const landed = this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
+    if (options?.bookmark && landed !== undefined && !sameRecord(landed, options.bookmark)) {
+      const closed = await this.closePage(pageContextId, { discardChanges: true });
+      if (isOk(closed)) this.repo.applyEvents(closed.value.events);
+      else this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
+      return err(new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined));
+    }
 
     // Discover child forms embedded in the root form's control tree (fhc -> lf
     // nodes) and load their lines/factbox data. Shared with the drill-down and

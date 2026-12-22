@@ -1,5 +1,5 @@
 import { isErr, ok, err, type Result } from '../core/result.js';
-import { BusinessError, InputValidationError, type BCError } from '../core/errors.js';
+import { BusinessError, RecordNotFoundError, InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildSection } from '../protocol/section-dto.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
@@ -93,6 +93,9 @@ export class GetOperationOperation {
     if (isErr(opened)) {
       // A bookmark BC cannot open (record deleted, wrong table) answers with an error dialog
       // instead of the page (live cronus28/29), which openPage returns as BusinessError.
+      if (opened.error instanceof RecordNotFoundError) {
+        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `The recorded record (bookmark ${bookmark}) no longer exists: page ${pageId} opened a different one. A posting that fully ships and invoices a document deletes it.` } });
+      }
       if (!(opened.error instanceof BusinessError)) return opened;
       return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}). BC says: ${opened.error.bcText}` } });
     }
@@ -101,12 +104,6 @@ export class GetOperationOperation {
       // Any other modal in place of the page (e.g. a confirm from OnOpenPage).
       if (ctx.isModal) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted.` } });
-      }
-      // A deleted record does not error: BC opens the nearest record instead (live,
-      // cronus29: a fully posted Sales Order's bookmark landed on the next order).
-      const landed = ctx.forms.get(ctx.rootFormId)?.root.properties.bookmark;
-      if (bookmark === target.page!.bookmark && landed !== undefined && landed !== bookmark) {
-        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} opened a different record (bookmark ${landed}) than the recorded one (${bookmark}); the recorded record no longer exists. A posting that fully ships and invoices a document deletes it.` } });
       }
       const named = resolveSectionId(ctx, sectionId, keyBy);
       const id = isErr(named) ? sectionId : named.value!;
