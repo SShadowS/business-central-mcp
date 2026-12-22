@@ -472,11 +472,16 @@ export class LookupService {
         // so the next Lookup brings a full form. A context of its own first: cancelLookup skips a
         // lookup without one as closed already.
         this.repo.create(lookup.lookupPcId, lookupFormId, { ownerPageContextId: pageContextId });
-        const closed = formClosed(await this.cancelLookup(lookup), lookupFormId);
+        const cancelled = await this.cancelLookup(lookup);
+        const closed = formClosed(cancelled, lookupFormId);
+        const raised = refusedWhileOpen(fieldCaption, lookupResult.value) ?? await this.refusal(pageContextId, fieldCaption, cancelled);
+        if (raised) return err(raised);
+        const said = collectMessages([...events, ...cancelled]).map(m => m.text).join(' ');
         return err(new ProtocolError(
           `BC reopened a lookup of "${fieldCaption}" that this server no longer has the rows of, so its rows are unknown. Nothing was chosen. ` + (closed
             ? 'The lookup was closed: repeat the call, which opens it anew. The page can stay open.'
-            : 'BC did not close it: close the page with bc_close_page, open it again and repeat the call.'),
+            : 'BC did not close it: close the page with bc_close_page, open it again and repeat the call.')
+          + (said ? ` BC said: ${said}` : ''),
         ));
       }
       this.repo.setHidden(lookup.lookupPcId, false);

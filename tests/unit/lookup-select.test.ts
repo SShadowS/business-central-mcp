@@ -220,6 +220,16 @@ describe('LookupService.select', () => {
     }
   });
 
+  it('that error carries what BC raised instead of the advice', async () => {
+    for (const opts of [{ stub: [confirm], cancel: [lookupClosed] }, { stub: [], cancel: [confirm] }]) {
+      const { s } = session([], opts);
+      await s.invoke({ type: 'InvokeAction', systemAction: 110 } as never, () => true);
+      const r = await new LookupService(s, page(''), createNullLogger()).lookup('pc', 'Report Group');
+      expect(!r.ok && r.error.code).toBe('BUSINESS_ERROR');
+      expect(!r.ok && r.error.message).toContain('dialog');
+    }
+  });
+
   // Live BC Online 29: `State` 0, all controls, no rows.
   it('a lookup BC sends already closed is an error, never an empty list, and nothing more is sent', async () => {
     const run = async (call: (svc: LookupService) => Promise<{ ok: boolean; error?: unknown }>, State: number, more: BCEvent[]) => {
