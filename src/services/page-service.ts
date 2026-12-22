@@ -1,6 +1,8 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, PageNotFoundError, PageContextNotFoundError } from '../core/errors.js';
+import { ProtocolError, PageNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
+import { raisedError } from '../protocol/error-classifier.js';
+import { awaitsAnswer, collectAnswers, type Answers } from '../protocol/mutation-result.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -14,6 +16,9 @@ import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strate
 export interface ClosePageResult {
   events: BCEvent[];
 }
+
+/** A page just opened, with the AL `Message()` texts its opening showed (OnOpenPage). */
+export interface OpenedPageContext extends PageContext, Answers {}
 
 // DEFAULT_AUTO_LOAD_SECTIONS now lives with the ChildFormHydrationStrategy;
 // re-exported here for existing importers.
@@ -33,7 +38,7 @@ export class PageService {
     this.childFormHydration = new ChildFormHydrationStrategy(session, repo, logger, this.autoLoadSections);
   }
 
-  async openPage(pageId: string, options?: { bookmark?: string; tenantId?: string }): Promise<Result<PageContext, ProtocolError>> {
+  async openPage(pageId: string, options?: { bookmark?: string; tenantId?: string }): Promise<Result<OpenedPageContext, BCError>> {
     const tenantId = options?.tenantId ?? this.session.boundTenantId;
     let query = `page=${pageId}&tenant=${tenantId}`;
     if (options?.bookmark) {
@@ -72,6 +77,19 @@ export class PageService {
     const dialogOpened = !formCreated
       ? events.find((e): e is BCEvent & { type: 'DialogOpened' } => e.type === 'DialogOpened')
       : undefined;
+
+    // An error dialog instead of the page: the page did not open. OnOpenPage raised an error, or
+    // BC could not open the bookmark (live cronus28, #105). Only the dialog itself is classified:
+    // a wizard may open with validation errors on its fields. Closed here, since nothing names it
+    // to the caller; if that fails, BCSession's modal reconcile closes it on the next call.
+    const openError = dialogOpened && raisedError([dialogOpened]);
+    if (openError) {
+      this.repo.applyEvents(events.filter(e => e !== dialogOpened));
+      const closed = await this.session.invoke({ type: 'CloseForm', formId: dialogOpened.formId }, (event) => event.type === 'InvokeCompleted');
+      if (isOk(closed)) this.repo.applyEvents(closed.value);
+      else this.logger.warn(`Page ${pageId}: closing its error dialog failed: ${closed.error.message}`);
+      return err(openError);
+    }
     const root = formCreated ?? dialogOpened;
 
     if (!root) {
@@ -91,7 +109,10 @@ export class PageService {
     // Discover child forms embedded in the root form's control tree (fhc -> lf
     // nodes) and load their lines/factbox data. Shared with the drill-down and
     // action-opened-page paths so those targets get their lines section too.
-    await this.childFormHydration.hydrate(pageContextId, events);
+    // Not while BC waits for an answer: another request would make the modal reconcile close the dialog.
+    const beside = events.filter(e => e !== dialogOpened);
+    if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
+    const answers = await collectAnswers(this.repo, pageContextId, beside);
 
     const finalState = this.repo.get(pageContextId);
     if (!finalState) {
@@ -99,7 +120,7 @@ export class PageService {
     }
 
     this.logger.info(`Page opened: ${pageId} (${pageContextId}, formId: ${formId})`);
-    return ok(finalState);
+    return ok({ ...finalState, ...answers });
   }
 
   async closePage(pageContextId: string, options?: { discardChanges?: boolean }): Promise<Result<ClosePageResult, ProtocolError>> {
@@ -107,7 +128,7 @@ export class PageService {
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
     const allEvents: BCEvent[] = [];
-    let blockingDialog = false;
+    let closeRefused = false;
     let closeError: ProtocolError | undefined;
     try {
       for (const formId of ctx.ownedFormIds) {
@@ -139,7 +160,14 @@ export class PageService {
               }
             }
           } else if (result.value.some(e => e.type === 'DialogOpened' && e.formId)) {
-            blockingDialog = true;
+            closeRefused = true;
+            break;
+          }
+          // An error in OnQueryClosePage: BC answers with its text as a message, no dialog, and no
+          // close (live cronus28, fixture page 50977). Every real close reports the form closed.
+          if (formId === ctx.rootFormId && result.value.some(e => e.type === 'MessageToShow')
+            && !result.value.some(e => e.type === 'FormClosed' && e.formId === formId)) {
+            closeRefused = true;
             break;
           }
         }
@@ -148,9 +176,9 @@ export class PageService {
     } finally {
       // Remove the page context unless a save-changes dialog is now awaiting the
       // caller's response (keep it so bc_respond_dialog can target the dialog).
-      // On a throw, blockingDialog stays false so a context dangling on a dead
+      // On a throw, closeRefused stays false so a context dangling on a dead
       // form is still cleaned up (avoids stale-context errors on later calls).
-      if (!blockingDialog) {
+      if (!closeRefused) {
         this.repo.remove(pageContextId);
         this.logger.info(`Page closed: ${pageContextId}`);
       } else {

@@ -143,7 +143,7 @@ describe('Customer Card writes (DESTRUCTIVE, writes customer 10000)', () => {
       await closeAndUntrack(listState.pageContextId);
       return;
     }
-    const cardCtx = unwrap(drillResult).targetPageContext.pageContextId;
+    const cardCtx = unwrap(drillResult).targetPageContext!.pageContextId;
     openedPages.push(cardCtx);
     console.error(`[A8] Drilled to card: ${cardCtx}`);
 
@@ -210,7 +210,7 @@ describe('Customer Card writes (DESTRUCTIVE, writes customer 10000)', () => {
         await closeAndUntrack(listState.pageContextId);
         return;
       }
-      const cardCtx = unwrap(drillResult).targetPageContext.pageContextId;
+      const cardCtx = unwrap(drillResult).targetPageContext!.pageContextId;
       openedPages.push(cardCtx);
 
       try {
@@ -259,7 +259,7 @@ describe('Customer Card writes (DESTRUCTIVE, writes customer 10000)', () => {
       await closeAndUntrack(listState.pageContextId);
       return;
     }
-    const cardCtx = unwrap(drillResult).targetPageContext.pageContextId;
+    const cardCtx = unwrap(drillResult).targetPageContext!.pageContextId;
     openedPages.push(cardCtx);
 
     /** Write `value`, then restore `original` in finally (always, blank included). */

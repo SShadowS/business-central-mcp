@@ -6,6 +6,7 @@
 //   - navigationService.selectRow (for all other actions: 'select', 'lookup', undefined)
 // Tests: error propagation, output shape, and correct service routing.
 
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { describe, it, expect, vi } from 'vitest';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { ok, err } from '../../src/core/result.js';
@@ -34,8 +35,9 @@ function makeNavigationService(overrides?: Record<string, unknown>) {
     drillDown: vi.fn(async () => ok({
       sourcePageContextId: 'pc:list:1',
       targetPageContext: makeMinimalPageContext(),
+      events: [],
     })),
-    selectRow: vi.fn(async () => ok(makeMinimalPageContext())),
+    selectRow: vi.fn(async () => ok({ ...makeMinimalPageContext(), events: [] })),
     ...overrides,
   } as any;
 }
@@ -43,7 +45,7 @@ function makeNavigationService(overrides?: Record<string, unknown>) {
 describe('NavigateOperation routing', () => {
   it('calls drillDown when action is "drill_down"', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk1', action: 'drill_down' });
 
@@ -53,7 +55,7 @@ describe('NavigateOperation routing', () => {
 
   it('calls drillDown with section when provided', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk5', action: 'drill_down', section: 'lines' });
 
@@ -62,7 +64,7 @@ describe('NavigateOperation routing', () => {
 
   it('calls selectRow when action is "select"', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk2', action: 'select' });
 
@@ -72,7 +74,7 @@ describe('NavigateOperation routing', () => {
 
   it('rejects the unsupported "lookup" action instead of silently selecting', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     const result = await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk3', action: 'lookup' as never });
 
@@ -84,7 +86,7 @@ describe('NavigateOperation routing', () => {
 
   it('calls selectRow when action is omitted (default path)', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk4' });
 
@@ -94,7 +96,7 @@ describe('NavigateOperation routing', () => {
 
   it('passes section to selectRow when provided', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk2', action: 'select', section: 'header' });
 
@@ -105,7 +107,7 @@ describe('NavigateOperation routing', () => {
 describe('NavigateOperation output shape', () => {
   it('drill_down output reports the opened page in openedPages, with its stateVersion', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     const result = await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk1', action: 'drill_down' });
 
@@ -124,7 +126,7 @@ describe('NavigateOperation output shape', () => {
   // which row was now current.
   it('select output names the current row and carries no sections', async () => {
     const svc = makeNavigationService();
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     const result = await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk2', action: 'select' });
 
@@ -145,7 +147,7 @@ describe('NavigateOperation error propagation', () => {
     const svc = makeNavigationService({
       drillDown: vi.fn(async () => err(navErr)),
     });
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     const result = await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bk1', action: 'drill_down' });
 
@@ -160,7 +162,7 @@ describe('NavigateOperation error propagation', () => {
     const svc = makeNavigationService({
       selectRow: vi.fn(async () => err(navErr)),
     });
-    const op = new NavigateOperation(svc);
+    const op = new NavigateOperation(svc, new PageContextRepository());
 
     const result = await op.execute({ pageContextId: 'pc:list:1', bookmark: 'bad-bk', action: 'select' });
 

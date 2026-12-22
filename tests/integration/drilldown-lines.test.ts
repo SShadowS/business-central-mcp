@@ -50,7 +50,7 @@ describe.sequential('Drill-down loads document lines (Sales Order List 9305 -> S
 
     const drill = await navigationService.drillDown(listPcId, rows[0]!.bookmark);
     if (!isOk(drill)) { console.error('Skip: drill-down failed:', drill.error.message); return; }
-    const target = drill.value.targetPageContext;
+    const target = drill.value.targetPageContext!;
     targetPcId = target.pageContextId;
 
     const sections = Array.from(target.sections.entries()).map(([id, s]) => `${id}:${s.kind}`);

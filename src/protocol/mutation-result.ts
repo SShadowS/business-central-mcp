@@ -123,11 +123,50 @@ export function closedPagesIn(
     .map(([id]) => id);
 }
 
-export function collectMessages(events: BCEvent[]): ShownMessage[] {
+export function collectMessages(events: readonly BCEvent[]): ShownMessage[] {
   return events
     .filter((e): e is MessageToShowEvent => e.type === 'MessageToShow'
       && e.messageType !== 'Error' && e.messageType !== 'Fatal')
     .map(e => ({ text: e.text, type: e.messageType }));
+}
+
+function isErrorDialog(e: BCEvent): boolean {
+  return e.type === 'DialogOpened' && (e.controlTree as { MappingHint?: unknown } | undefined)?.MappingHint === 'ErrorDialog';
+}
+
+/** True when BC waits for an answer: any dialog but an error dialog, which the next call's modal reconcile closes. */
+export function awaitsAnswer(events: readonly BCEvent[]): boolean {
+  return events.some(e => e.type === 'DialogOpened' && !isErrorDialog(e));
+}
+
+/** What BC said during a call that did what it was asked to. */
+export interface Answers {
+  dialogsOpened: OpenedDialog[];
+  messages: ShownMessage[];
+}
+
+/**
+ * Every dialog and message in `events`, for a call that succeeded although BC may also have raised
+ * an error (a page that opened with one): errors are messages of type Error here. Callers check
+ * `raisedError` first where an error means failure.
+ */
+export async function collectAnswers(repo: PageContextRepository, ownerPageContextId: string, events: BCEvent[]): Promise<Answers> {
+  return {
+    dialogsOpened: await registerDialogs(repo, ownerPageContextId, events.filter(e => !isErrorDialog(e))),
+    messages: allMessages(events),
+  };
+}
+
+/** `collectMessages` plus the error messages and error dialogs. */
+export function allMessages(events: readonly BCEvent[]): ShownMessage[] {
+  return events.flatMap((e): ShownMessage[] => {
+    if (e.type === 'MessageToShow') return [{ text: e.text, type: e.messageType }];
+    if (e.type === 'DialogOpened' && isErrorDialog(e)) {
+      const d = describeDialog(e.formId, e.controlTree);
+      return [{ text: d.message ?? d.title ?? 'BC raised an error without a text.', type: 'Error' }];
+    }
+    return [];
+  });
 }
 
 /** What a dialog is, from its `MappingHint` (MessageForm kinds, NavRequestPage), else a modal page. */
