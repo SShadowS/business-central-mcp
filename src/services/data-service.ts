@@ -10,7 +10,7 @@ import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
 import { findByControlPath } from '../protocol/form-tree-walk.js';
-import { isFieldNode, type FieldNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
+import { currentRowCellPath, isFieldNode, type FieldNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
 import { mapRowCellKeys, toRepeaterColumn, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
 import { valueEchoed } from '../protocol/replay-safety.js';
@@ -449,10 +449,7 @@ export class DataService {
     this.repo.applyToPage(pageContextId, selectResult.value);
 
     // Step 2: address the column's cell in the current row
-    const match = col.controlPath.match(/co\[(\d+)\]/);
-    if (!match) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
-    const colIndex = parseInt(match[1]!, 10);
-    const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
+    const cellPath = currentRowCellPath(repeater, col);
     const saveInteraction: SaveValueInteraction = {
       type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(isBooleanColumn(repeater, col) ? undefined : col.properties.options, value),
     };
