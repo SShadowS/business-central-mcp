@@ -17,6 +17,15 @@ describe('issue #41 error mapping', () => {
     expect(recovered.nextSteps[0]).toMatch(/was reconnected/);
   });
 
+  it('SESSION_LOST names the companies in details, and switches back first when that failed', () => {
+    const back = toBcErrorBody('bc_open_page', new SessionLostError('gone', [], { company: 'A' }));
+    expect(back.error.details).toEqual({ impactedPageContextIds: [], reconnectFailed: false, company: 'A' });
+    expect(back.nextSteps[0]).toMatch(/^The session was reconnected\. Re-open/);
+    const moved = toBcErrorBody('bc_open_page', new SessionLostError('gone', [], { company: 'B', previousCompany: 'A' }));
+    expect(moved.error.details).toMatchObject({ company: 'B', previousCompany: 'A' });
+    expect(moved.nextSteps[0]).toMatch(/bc_switch_company, then re-open/);
+  });
+
   it('NTLM sign-in that cannot reach BC is a retryable connection error, not an auth failure', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     const auth = new NTLMAuthProvider({ baseUrl: 'http://bc.test/BC', username: 'u', password: 'p', tenantId: 'default' }, logger);

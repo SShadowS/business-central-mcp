@@ -14,6 +14,7 @@ import {
   StaleContextError,
   InvalidBookmarkError,
   LOCAL_BOOKMARK_HINT,
+  OTHER_COMPANY_HINT,
   MultiRowActionUnavailableError,
   SignInRequiredError,
   DeviceLoginRequiredError,
@@ -141,6 +142,8 @@ function detailsFor(e: unknown): ErrorDetails {
   if (e instanceof SessionLostError) {
     d.impactedPageContextIds = [...e.impactedPageContextIds];
     d.reconnectFailed = e.reconnectFailed;
+    if (e.company !== undefined) d.company = e.company;
+    if (e.previousCompany !== undefined) d.previousCompany = e.previousCompany;
   } else if (e instanceof BusinessValidationError) {
     d.fieldErrors = e.fieldErrors.map(f => ({
       ...(f.field ? { field: f.field } : {}),
@@ -220,9 +223,11 @@ export function toBcErrorBody(
   const nextSteps = [
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
-      : localBookmark
-        ? LOCAL_BOOKMARK_HINT
-        : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
+      : like instanceof SessionLostError && like.previousCompany !== undefined
+        ? OTHER_COMPANY_HINT
+        : localBookmark
+          ? LOCAL_BOOKMARK_HINT
+          : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };
   return errorBody(

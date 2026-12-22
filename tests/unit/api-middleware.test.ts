@@ -190,6 +190,12 @@ describe('bcErrorToHttp', () => {
     expect(body.reconnectFailed).toBe(true);
   });
 
+  it('names the companies of a SessionLostError, and says to switch back when that failed', () => {
+    const { body } = bcErrorToHttp(new SessionLostError('gone', [], { company: 'B', previousCompany: 'A' }));
+    expect(body).toMatchObject({ company: 'B', previousCompany: 'A', hint: expect.stringContaining('bc_switch_company') });
+    expect(bcErrorToHttp(new SessionLostError('gone', [])).body).not.toHaveProperty('company');
+  });
+
   it('does not expose arbitrary error context to REST clients — the wire body is an explicit projection', () => {
     const { body } = bcErrorToHttp(new ConnectionError('down', { internalUrl: 'https://backend.internal/x' }));
     expect(body.internalUrl).toBeUndefined();

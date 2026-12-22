@@ -28,7 +28,7 @@ function recreatedError({ expected, active }: RestoredCompany, impactedIds: stri
   return new SessionLostError(
     `Session was lost and has been recreated.${where} Previous page contexts are no longer valid. Please re-open any pages you need.`,
     impactedIds,
-    { context: { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}) } },
+    { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}) },
   );
 }
 

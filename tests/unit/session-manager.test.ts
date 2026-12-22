@@ -342,7 +342,7 @@ describe('SessionManager.recoverAfterFatal', () => {
       expect(next.changeCompany).toHaveBeenCalledWith('SWITCHED');
       expect(error).toBeInstanceOf(SessionLostError);
       expect(error!.message).toContain('in company "SWITCHED", as before');
-      expect(error!.context).toEqual({ company: 'SWITCHED' });
+      expect([error!.company, error!.previousCompany]).toEqual(['SWITCHED', undefined]);
       expect((await mgr.getSession()).companyName).toBe('SWITCHED');
     });
 
@@ -355,7 +355,7 @@ describe('SessionManager.recoverAfterFatal', () => {
     it('says so when switching back fails', async () => {
       const { error } = await dieAndReconnect(session('DEFAULT', 'fails'));
       expect(error!.message).toContain('in company "DEFAULT", NOT in "SWITCHED"');
-      expect(error!.context).toEqual({ company: 'DEFAULT', previousCompany: 'SWITCHED' });
+      expect([error!.company, error!.previousCompany]).toEqual(['DEFAULT', 'SWITCHED']);
     });
 
     it('still restores the company when the first reconnect failed', async () => {

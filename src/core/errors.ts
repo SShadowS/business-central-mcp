@@ -106,10 +106,16 @@ export class ProtocolError extends BCError {
 export class SessionLostError extends BCError {
   public readonly impactedPageContextIds: string[];
   public readonly reconnectFailed: boolean;
-  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; context?: Record<string, unknown> }) {
-    super(message, 'SESSION_LOST', options?.context);
+  /** The company the new session is in, when known. */
+  public readonly company: string | undefined;
+  /** The company of the lost session, set only when switching back to it failed. */
+  public readonly previousCompany: string | undefined;
+  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; company?: string; previousCompany?: string }) {
+    super(message, 'SESSION_LOST');
     this.impactedPageContextIds = impactedPageContextIds;
     this.reconnectFailed = options?.reconnectFailed ?? false;
+    this.company = options?.company;
+    this.previousCompany = options?.previousCompany;
   }
 }
 /**
@@ -318,6 +324,9 @@ export class StaleContextError extends BCError {
     this.actualGeneration = actualGeneration;
   }
 }
+
+/** Next step for a SESSION_LOST whose new session could not be put back in its company. */
+export const OTHER_COMPANY_HINT = 'The session was reconnected in another company. Switch back with bc_switch_company, then re-open any pages with bc_open_page.';
 
 /** Next step for a bookmark refused locally (`sent: false`): nothing reached BC, so the session and page are intact. */
 export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open. Take a bookmark from the section\'s current rows (bc_read_data), or address the row by rowIndex, then call again.';
