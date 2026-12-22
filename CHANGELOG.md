@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the last field of a `bc_write_data` call (`AlwaysCommitChange`, as the web client sends when "save
   values promptly" is on), so the table's OnModify sees all fields of the call. Before, a card kept the written values until it closed, so a second
   page on the same record showed the old values, and a session that ended first lost them. A save
-  error now answers the write itself. DelayedInsert pages (every row), new records not yet
+  error now answers the write itself. DelayedInsert pages (every row, e.g. sales order lines), new records not yet
   inserted, the Notes and Links cards, unbound and temporary-table forms, and dialogs (modal
   pages, request pages, wizards, whose Cancel still discards) keep BC's save-on-leave behaviour.
 

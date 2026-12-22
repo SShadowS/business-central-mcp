@@ -295,8 +295,8 @@ function writeResultOf(requested: string, previous: HeldValue | undefined, echo:
   };
 }
 
-/** A row cell's control (`{repeater}/cr/c[N]`): its errors belong to the row, not to the form's own record. */
-const isRowCell = (controlPath: string | undefined): boolean => controlPath !== undefined && /\/cr(\/|$)/.test(controlPath);
+/** A row cell's control (`{repeater}/cr/c[N]`, or `{repeater}/dv[N]/c[N]` in the form's own results): its errors belong to the row, not to the form's own record. */
+const isRowCell = (controlPath: string | undefined): boolean => controlPath !== undefined && /\/(cr|dv\[\d+\])(\/|$)/.test(controlPath);
 
 /** A field of the form's own record (not of a list row) holds a value BC rejected. */
 export function recordHoldsRejectedValue(session: BCSession, formId: string): boolean {
@@ -318,7 +318,8 @@ export function unlessUnsaved<T extends { status: WriteStatus; success: boolean;
   return { ...result, status: 'notSaved', success: false, warning: NOT_SAVED };
 }
 
-const hasErrorResults = (e: BCEvent): boolean => extractValidationErrors([e]).some(r => r.Severity === 'Error');
+const errorTexts = (e: BCEvent): string[] => extractValidationErrors([e]).filter(r => r.Severity === 'Error').map(r => r.Description ?? '');
+const hasErrorResults = (e: BCEvent): boolean => errorTexts(e).length > 0;
 
 /**
  * The values BC reported for the current row's cells (`{repeater}/cr/c[N]`) in the answer to a line
@@ -341,8 +342,8 @@ function currentRowValues(events: readonly BCEvent[], formId: string, rootFormId
 }
 
 export class DataService {
-  /** Per list form, the rows (bookmarks) with a cell that holds a value BC rejected. */
-  private readonly rowsWithErrors = new Map<string, Set<string>>();
+  /** Per list form, the rows (bookmarks) with a cell that holds a value BC rejected, and BC's texts about it. */
+  private readonly rowsWithErrors = new Map<string, Map<string, ReadonlySet<string>>>();
 
   constructor(
     private readonly session: BCSession,
@@ -569,7 +570,7 @@ export class DataService {
     const row = results.map(r => r.saves?.row).filter(b => b !== undefined).at(-1);
     return ok({
       results: results.map(({ saves, ...r }) => unlessUnsaved(r, saves !== undefined && (row !== undefined
-        ? this.rowsWithErrors.get(saves.formId)?.has(row) === true
+        ? this.rowHoldsRejectedValue(saves.formId, row)
         : recordHoldsRejectedValue(this.session, saves.formId)))),
       events: allEvents,
     });
@@ -635,7 +636,7 @@ export class DataService {
     );
     if (isErr(selectResult)) return invokeFailed(selectResult.error);
     this.repo.applyToPage(pageContextId, selectResult.value);
-    this.trackRowErrors(formId, bookmark, selectResult.value);
+    this.trackRowErrors(formId, repeater.controlPath, bookmark, selectResult.value);
     const selectError = raisedError(selectResult.value);
     if (selectError) return err(selectError);
     if (awaitsAnswer(selectResult.value)) {
@@ -665,15 +666,15 @@ export class DataService {
       (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',
     );
     if (isErr(saveResult)) return invokeFailed(saveResult.error);
-    // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome
-    // (the write may be the one that corrects them).
-    const allEvents = [...selectResult.value.filter(e => !hasErrorResults(e)), ...saveResult.value];
     this.repo.applyToPage(pageContextId, saveResult.value);
 
     const rootFormId = this.repo.get(pageContextId)?.rootFormId ?? formId;
     // Inserting a draft row gives it its real bookmark.
     const rowNow = saveResult.value.reduce((b, e) => e.type === 'BookmarkChanged' && e.previousBookmark === b ? e.bookmark : b, bookmark);
-    this.trackRowErrors(formId, rowNow, saveResult.value);
+    this.trackRowErrors(formId, repeater.controlPath, rowNow, saveResult.value);
+    // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome
+    // (the write may be the one that corrects them). Nor are those of other rows.
+    const allEvents = [...selectResult.value.filter(e => !hasErrorResults(e)), ...saveResult.value.filter(e => !this.onlyOtherRowsErrors(formId, rowNow, e))];
     this.repo.setRowValues(pageContextId, formId, repeater.controlPath, rowNow, currentRowValues(saveResult.value, formId, rootFormId, repeater));
     // The cell has no node of its own: its echo is read from the events (it comes under the
     // page's root formId with the subpage-relative `cr` path), the previous value from the row.
@@ -687,18 +688,43 @@ export class DataService {
     });
   }
 
+  /** This row has a cell that holds a value BC rejected. */
+  private rowHoldsRejectedValue(formId: string, bookmark: string): boolean {
+    return this.session.validationErrorsOn(formId).length > 0 && this.rowsWithErrors.get(formId)?.has(bookmark) === true;
+  }
+
   /**
-   * Which rows hold a rejected value. BC's results name the cell (`{repeater}/cr/c[N]`), not its row,
-   * so a new error is the row's that was current when it came; a row is cleared once BC reports no
-   * cell error on the form after a write to it or its selection.
+   * Which rows hold a rejected value, and what BC said about it. BC reports a row's own errors on
+   * `{repeater}/cr`, with the row's bookmark: when a cell is rejected or corrected, and again when the
+   * row is selected. The form's results on `server:` keep an error while another row is current, but
+   * no longer name a cell (live: `server:c[1]/dv[0]/c[29]`, then `server:c[1]` or `server:`), so
+   * they only tell that the form as a whole is clean (after a Refresh, say).
    */
-  private trackRowErrors(formId: string, bookmark: string, events: readonly BCEvent[]): void {
-    const rows = this.rowsWithErrors.get(formId) ?? new Set<string>();
-    if (!this.session.validationErrorsOn(formId).some(e => isRowCell(e.controlPath))) rows.delete(bookmark);
-    else if (extractValidationErrors([...events]).some(r => r.Severity === 'Error'
-      && r.OriginatingControl?.formId === formId && isRowCell(r.OriginatingControl.controlPath))) rows.add(bookmark);
-    if (rows.size > 0) this.rowsWithErrors.set(formId, rows);
+  private trackRowErrors(formId: string, repeaterPath: string, current: string, events: readonly BCEvent[]): void {
+    const rows = this.rowsWithErrors.get(formId) ?? new Map<string, ReadonlySet<string>>();
+    for (const e of events) {
+      if (e.type === 'BookmarkChanged' && e.previousBookmark !== undefined && rows.has(e.previousBookmark)) {
+        rows.set(e.bookmark, rows.get(e.previousBookmark)!);
+        rows.delete(e.previousBookmark);
+      }
+      if (e.type !== 'PropertyChanged' || (e.refFormId ?? e.formId) !== formId || e.controlPath !== `${repeaterPath}/cr` || e.changes['ValidationResults'] === undefined) continue;
+      const said = errorTexts(e);
+      if (said.length > 0) rows.set(e.rowBookmark ?? current, new Set(said));
+      else rows.delete(e.rowBookmark ?? current);
+    }
+    if (rows.size > 0 && this.session.validationErrorsOn(formId).length > 0) this.rowsWithErrors.set(formId, rows);
     else this.rowsWithErrors.delete(formId);
+  }
+
+  /**
+   * BC re-sends the pending error of another row in the answer to a write (live: writing a new line
+   * while line 1 held a rejected Quantity). It is not this write's outcome.
+   */
+  private onlyOtherRowsErrors(formId: string, bookmark: string, event: BCEvent): boolean {
+    const rows = this.rowsWithErrors.get(formId);
+    const said = errorTexts(event);
+    if (!rows || rows.has(bookmark) || said.length === 0) return false;
+    return said.every(text => [...rows.values()].some(texts => texts.has(text)));
   }
 }
 

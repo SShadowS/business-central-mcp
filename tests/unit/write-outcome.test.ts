@@ -574,33 +574,66 @@ describe('line cells: the row is kept current and blocks only itself', () => {
     expect(rows.ok && rows.value[0]!.cells['Qty']).toBe('6');
   });
 
-  it('a rejected cell makes later writes to that row notSaved, not those to other rows or to the header', async () => {
-    const repo = openLines();
-    const PRICE = 'server:c[0]/cr/c[1]';
-    let errors: Array<{ controlPath: string }> = [];
-    const results = (items: unknown[]) => echo('server:', { ValidationResults: items });
-    const s = {
-      validationErrorsOn: () => errors,
-      invoke: vi.fn(async (i: { type: string; controlPath: string; newValue?: string }) => {
-        if (i.type !== 'SaveValue') return ok([]);
-        if (i.newValue === 'abc') {
-          errors = [{ controlPath: PRICE }];
-          return ok([results([{ Id: 1, Severity: 'Error', Description: 'Not a number', OriginatingControl: { formId: 'F1', controlPath: PRICE } }])]);
-        }
-        if (i.controlPath === PRICE) { errors = []; return ok([results([]), cell(1, i.newValue!)]); }
-        return ok([echo(i.controlPath, { StringValue: i.newValue })]);
-      }),
+  // Frames as seen live (BC Online 29, lines of page 42): the form's results name the cell as
+  // `dv[N]` while its row is current and only the list or the form afterwards; `{repeater}/cr` names
+  // the row by its bookmark.
+  describe('while a row holds a rejected cell', () => {
+    const BAD = 'abc is not a number';
+    const vr = (controlPath: string, origins: string[], rowBookmark?: string): BCEvent => ({
+      type: 'PropertyChanged', formId: 'F1', controlPath, ...(rowBookmark ? { rowBookmark } : {}),
+      changes: { ValidationResults: origins.map(o => ({ Id: 1, Severity: 'Error', Description: BAD, OriginatingControl: { formId: 'F1', controlPath: o } })) },
+    }) as BCEvent;
+    const bc = (resend = false) => {
+      const repo = openLines();
+      let bad = false;
+      let current = '';
+      const s = {
+        validationErrorsOn: () => (bad ? [{ controlPath: 'server:c[0]' }] : []),
+        invoke: vi.fn(async (i: { type: string; controlPath: string; key?: string; newValue?: string }) => {
+          if (i.type !== 'SaveValue') {
+            current = i.key!;
+            return ok([vr('server:c[0]/cr', bad && current === 'A' ? ['server:c[0]/cr/c[1]'] : [], current), ...(bad && current !== 'A' ? [vr('server:', ['server:c[0]'])] : [])]);
+          }
+          const echoed = echo(i.controlPath, { StringValue: i.newValue });
+          if (i.newValue === 'abc') {
+            bad = true;
+            return ok([vr('server:', ['server:c[0]/dv[0]/c[1]']), vr('server:c[0]/cr', ['server:c[0]/cr/c[1]'], 'A')]);
+          }
+          if (current === 'A' && i.controlPath.endsWith('/c[1]') && bad) { bad = false; return ok([vr('server:', []), vr('server:c[0]/cr', [], 'A'), echoed]); }
+          return ok([...(resend && bad && current !== 'A' ? [vr('server:', ['server:'])] : []), echoed]);
+        }),
+      };
+      const op = new WriteDataOperation(new DataService(s as never, repo, logger), repo);
+      const write = async (fields: Record<string, string>, bookmark: string) => {
+        const r = await op.execute({ pageContextId: 'pc', fields, bookmark });
+        return r.ok ? r.value.results.map(x => x.status) : r.error.code;
+      };
+      return { write, refresh: () => { bad = false; } };
     };
-    const op = new WriteDataOperation(new DataService(s as never, repo, logger), repo);
-    const write = async (fields: Record<string, string>, bookmark?: string) => {
-      const r = await op.execute({ pageContextId: 'pc', fields, bookmark });
-      return r.ok ? r.value.results.map(x => x.status) : r.error.code;
-    };
-    expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
-    expect(await write({ Qty: '7' }, 'A')).toEqual(['notSaved']);
-    expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
-    expect(await write({ Price: '4' }, 'A')).toEqual(['confirmed']);
-    expect(await write({ Qty: '9' }, 'A')).toEqual(['confirmed']);
+
+    it('its other cells are notSaved until it is corrected; other rows are not affected', async () => {
+      const { write } = bc();
+      expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
+      expect(await write({ Qty: '7' }, 'A')).toEqual(['notSaved']);
+      expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
+      expect(await write({ Qty: '6' }, 'A')).toEqual(['notSaved']);
+      expect(await write({ Price: '4' }, 'A')).toEqual(['confirmed']);
+      expect(await write({ Qty: '9' }, 'A')).toEqual(['confirmed']);
+    });
+
+    it('its error, re-sent with the answer to another row, does not fail that write', async () => {
+      const { write } = bc(true);
+      expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
+      expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
+      expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
+    });
+
+    it('a Refresh that clears the form clears the row too', async () => {
+      const { write, refresh } = bc();
+      await write({ Price: 'abc' }, 'A');
+      refresh();
+      expect(await write({ Qty: '7' }, 'A')).toEqual(['confirmed']);
+    });
   });
 
   it('selecting the row: a dialog stops the write, an error fails the call, a re-sent error does neither', async () => {
