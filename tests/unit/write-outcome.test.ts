@@ -335,6 +335,14 @@ describe('bc_write_data reports what BC did with each field', () => {
       }
     });
 
+    it('a new card BC has not inserted yet is held back too', async () => {
+      const repo = open({ ...saved, Bookmark: 'DraftRecord1' });
+      const s = session(i => [echo('server:c[0]', { StringValue: i.newValue })], () => true);
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', fields: { Employee: 'E002' } });
+      expect(res.ok && res.value.results[0]!.status).toBe('notSaved');
+      expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+    });
+
     it('is confirmed when a later field of the same call corrects the rejected value', async () => {
       let rejected = true;
       const repo = open(saved);
@@ -628,10 +636,11 @@ describe('line cells: the row is kept current and blocks only itself', () => {
       expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
     });
 
-    it('holds for a new row BC has not inserted yet', async () => {
+    // Live: leaving the row inserts it with the other values, so nothing is held back.
+    it('does not hold back a new row BC has not inserted yet', async () => {
       const { write } = bc(false, 'DraftRecord1');
       expect(await write({ Price: 'abc' }, 'DraftRecord1')).toBe('VALIDATION_ERROR');
-      expect(await write({ Qty: '7' }, 'DraftRecord1')).toEqual(['notSaved']);
+      expect(await write({ Qty: '7' }, 'DraftRecord1')).toEqual(['confirmed']);
       expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
     });
 
