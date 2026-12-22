@@ -34,6 +34,8 @@ export interface FieldWriteResult {
   warning?: string;
   /** Internal: the record BC is asked to save with this call, so `writeFields` checks whether it could. */
   saves?: SavedRecord;
+  /** Internal: this write asked BC to save the record ('asked'), or left that to a later field of the call ('left'). */
+  commit?: 'asked' | 'left';
   events?: BCEvent[];
 }
 
@@ -264,6 +266,8 @@ const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith(
 
 const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
+const PART_BLOCKS_SAVE = 'The page holds the value, but BC has not saved the record: a part of the page (e.g. its lines) holds a value BC rejected, and BC saves the parts first. Correct that value, then write this field again or close the page.';
+
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
 function heldCell(cell: unknown): HeldValue | undefined {
   if (cell === undefined || cell === null) return undefined;
@@ -316,12 +320,21 @@ export function recordHoldsRejectedValue(session: BCSession, formId: string): bo
  * (`NavTransactionManager.Save(navRowEntry)` -> `NavRowEntry.CanUpdate` -> `HasErrors`), so
  * `blocked` is judged for the form or row written, not for the page.
  */
-export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, blocked: boolean): T {
+export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, blocked: boolean, why = NOT_SAVED): T {
   if (!blocked) return result;
   // BC stored another value than the one written, and has not saved that one either.
-  if (result.status === 'adjusted') return { ...result, warning: `${result.warning ?? ''} ${NOT_SAVED}`.trim() };
+  if (result.status === 'adjusted') return { ...result, warning: `${result.warning ?? ''} ${why}`.trim() };
   if (!result.success) return result;
-  return { ...result, status: 'notSaved', success: false, warning: NOT_SAVED };
+  return { ...result, status: 'notSaved', success: false, warning: why };
+}
+
+/**
+ * BC took a value of the call that it was not asked to save: no write that asked came with or after
+ * the last value BC echoed. A write without an echo proves nothing, since BC ignores one on a
+ * control that takes no value, its request to save included.
+ */
+function saveStillOwed(results: readonly FieldWriteResult[]): boolean {
+  return results.filter(r => r.echoed && r.commit !== undefined).at(-1)?.commit === 'left';
 }
 
 const errorTexts = (e: BCEvent): string[] => extractValidationErrors([e]).filter(r => r.Severity === 'Error').map(r => r.Description ?? '');
@@ -494,6 +507,7 @@ export class DataService {
       controlPath: fieldNode.controlPath,
       ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
       ...(options?.promptSave !== false && savesByItself(form.root, ctx) ? { saves: { formId: form.formId } } : {}),
+      ...(promptly ? { commit: options?.moreFollow ? 'left' as const : 'asked' as const } : {}),
       events,
     });
   }
@@ -570,16 +584,62 @@ export class DataService {
         if (awaitsAnswer(result.value.events ?? [])) dialogOpenedBy = name;
       }
     }
-    // Judged once the whole call is written: a later field can correct the rejected value, and that
-    // write saves the ones BC had held back.
     // Every field of a call goes to one record; inserting it can have replaced its bookmark.
     const row = results.map(r => r.saves?.row).filter(b => b !== undefined).at(-1);
+    const blocked = (saves: SavedRecord | undefined) => saves !== undefined && (row !== undefined
+      ? this.rowHoldsRejectedValue(saves.formId, row)
+      : recordHoldsRejectedValue(this.session, saves.formId));
+    let partBlocks = false;
+    if (dialogOpenedBy === undefined && !raisedError(allEvents) && saveStillOwed(results) && !results.some(r => blocked(r.saves))) {
+      const saved = await this.saveRecord(pageContextId, options, row);
+      if (isErr(saved)) return saved;
+      partBlocks = saved.value === undefined;
+      allEvents.push(...saved.value ?? []);
+      // The save raised a dialog (a rename confirm): what BC took waits for its answer.
+      if (awaitsAnswer(saved.value ?? [])) {
+        for (const [i, r] of results.entries()) {
+          if (r.echoed && r.commit) results[i] = { ...r, status: 'awaitingDialog', success: false, warning: 'Saving the record opened a dialog (see dialogsOpened), so the value is not saved yet. Answer it with bc_respond_dialog, then read the field back.' };
+        }
+      }
+    }
+    // Judged once the whole call is written: a later field can correct the rejected value, and that
+    // write saves the ones BC had held back.
     return ok({
-      results: results.map(({ saves, ...r }) => unlessUnsaved(r, saves !== undefined && (row !== undefined
-        ? this.rowHoldsRejectedValue(saves.formId, row)
-        : recordHoldsRejectedValue(this.session, saves.formId)))),
+      results: results.map(({ saves, commit, ...r }) => {
+        const judged = unlessUnsaved(r, blocked(saves));
+        return unlessUnsaved(judged, partBlocks && commit !== undefined && r.echoed === true, PART_BLOCKS_SAVE);
+      }),
       events: allEvents,
     });
+  }
+
+  /**
+   * Ask BC to save the record itself, without writing a field: the field that was to ask did not
+   * reach BC (an earlier field of the call made it read-only or hidden, so it was refused here, or
+   * BC ignored it: `SaveValueInteraction.InvokeCore` returns before `CommitChanges` on a control
+   * that takes no value). A SaveValue on a row (`{repeater}/cr`) or on the form (`server:`) sets no
+   * value but runs `TransactionManager.Save` (decompiled BC 28.0; the web client sends the row one
+   * from its row editor, `RepeaterRowControl.save`). Writing an accepted field again would also
+   * save, but BC validates an equal value too (`NstDataAccess.ValidateField`), and running
+   * OnValidate twice can undo what the other fields set. On the form BC saves its parts first and
+   * stops when one fails (`LogicalForm.Save`), so with a rejected value in a part nothing is sent
+   * and the result is undefined.
+   */
+  private async saveRecord(pageContextId: string, options: WriteFieldsOptions | undefined, row: string | undefined): Promise<Result<BCEvent[] | undefined, BCError>> {
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    const resolved = resolveSection(ctx, options?.sectionId, 'header');
+    if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
+    const { formId } = resolved.form;
+    const repeater = row !== undefined ? resolved.repeater : undefined;
+    if (!repeater && formId === ctx.rootFormId && [...ctx.forms.keys()].some(id => id !== formId && this.session.validationErrorsOn(id).length > 0)) return ok(undefined);
+    const interaction: SaveValueInteraction = { type: 'SaveValue', formId, controlPath: repeater ? `${repeater.controlPath}/cr` : 'server:', newValue: '' };
+    const result = await this.session.invoke(interaction, (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged');
+    if (isErr(result)) return invokeFailed(result.error);
+    this.repo.applyToPage(pageContextId, result.value);
+    if (!repeater || row === undefined) return ok(result.value);
+    this.trackRowErrors(formId, repeater.controlPath, row, result.value);
+    return ok(result.value.map(e => this.withoutOtherRowsErrors(formId, row, e)));
   }
 
   /** The write of `name` would reach BC as things stand: the name resolves and nothing says read-only. */
@@ -691,6 +751,7 @@ export class DataService {
       ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
       // Not a new row: BC inserts it when you leave it, without the rejected value (live, page 42).
       ...(options.promptSave !== false && !isDraft(rowNow) && pageCtx !== undefined && savesByItself(pageCtx.forms.get(formId)?.root, pageCtx) ? { saves: { formId, row: rowNow } } : {}),
+      ...(promptly ? { commit: options.moreFollow ? 'left' as const : 'asked' as const } : {}),
       events: allEvents,
     });
   }
