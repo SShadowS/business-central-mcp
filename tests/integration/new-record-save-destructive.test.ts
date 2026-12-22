@@ -8,8 +8,9 @@
  * pattern is decided in BC's builder. So a "Description" written before the "Code" is the case to
  * check: no record with a blank code may appear, and the record must be there once it has a code.
  *
- * Creates one payment term and one salesperson and deletes both in finally. NOT YET RUN: written
- * where no BC server was reachable. Destructive tier only: run with permission via
+ * New on both lists opens a page of its own for the draft (live BC 28.3: "New - Payment Terms"), so
+ * the draft is written there. Creates one payment term and one salesperson and deletes both in
+ * finally. Destructive tier only: run with permission via
  *   npx vitest run --config vitest.destructive.config.ts tests/integration/new-record-save-destructive.test.ts
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -81,9 +82,11 @@ describe('a new record is not saved half-filled (DESTRUCTIVE, creates and delete
 
   it('a new row on a plain list (Payment Terms): "Description" first, then "Code"', async () => {
     expect((await savedRows('4')).filter(r => r.code === CODE || r.code === ''), 'left over from an earlier run').toEqual([]);
-    const { pageContextId } = unwrap(await open.execute({ pageId: '4' }));
+    const list = unwrap(await open.execute({ pageId: '4' })).pageContextId;
+    let pageContextId = list;
     try {
-      unwrap(await act.execute({ pageContextId, action: 'New' }));
+      // The page New opened, else the list itself.
+      pageContextId = unwrap(await act.execute({ pageContextId: list, action: 'New' })).openedPages[0]?.pageContextId ?? list;
       const draft = unwrap(data.readRows(pageContextId)).find(r => r.bookmark.startsWith('DraftRecord'));
       expect(draft, 'New must give a draft row').toBeDefined();
 
@@ -96,7 +99,8 @@ describe('a new record is not saved half-filled (DESTRUCTIVE, creates and delete
       unwrap(await pages.closePage(pageContextId));
       expect((await savedRows('4')).find(r => r.code === CODE)).toMatchObject({ text: TEXT });
     } finally {
-      await pages.closePage(pageContextId, { discardChanges: true });
+      if (pageContextId !== list) await pages.closePage(pageContextId, { discardChanges: true });
+      await pages.closePage(list, { discardChanges: true });
       await cleanUp('4');
     }
   }, 120_000);

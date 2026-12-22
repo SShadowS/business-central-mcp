@@ -34,7 +34,8 @@ import type { FieldType } from './form-node.js';
  *   the value was applied, or one the save raised after BC echoed it (a rename confirm). Whether the
  *   value lands and is saved depends on the answer (bc_respond_dialog).
  * - notSaved: the page holds the value, but BC saved nothing, because another field of the same
- *   record still holds a rejected value (set by DataService, not by classifyWrite).
+ *   record, or of a part BC saves first, still holds a rejected value (set by DataService, not by
+ *   classifyWrite).
  * - notSent: refused before anything was sent (hidden, disabled, read-only, unknown name).
  */
 export type WriteStatus = 'confirmed' | 'adjusted' | 'reverted' | 'unchanged' | 'unconfirmed' | 'awaitingDialog' | 'notSaved' | 'notSent';

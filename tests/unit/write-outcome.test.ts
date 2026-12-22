@@ -412,6 +412,83 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     expect(r.ok && r.value.results.map(x => x.status)).toEqual(['unconfirmed', 'unconfirmed', 'notSent', 'notSent']);
   });
 
+  describe('when an earlier field keeps the last one from asking, BC is asked to save the record itself', () => {
+    // Sales Order 42: Type = Comment makes Quantity read-only on that line.
+    const LINES = {
+      Children: [{
+        t: 'rc',
+        Columns: [{ t: 'rcc', Caption: 'Type', ColumnBinder: { Name: 'type' } }, { t: 'rcc', Caption: 'Quantity', ColumnBinder: { Name: 'qty' } }],
+      }],
+    };
+    const line = () => open(LINES, { path: 'server:c[0]', rows: [{ bookmark: 'B1', cells: { type: { stringValue: 'Item' }, qty: { stringValue: '1' } } }] });
+    const typed = (i: SaveValueInteraction) => i.controlPath === 'server:c[0]/cr/c[0]' ? [echo(i.controlPath, { StringValue: i.newValue })] : [];
+    const field = (Caption: string) => ({ t: 'sc', Caption, Editable: true, StringValue: '' });
+    const run = async (repo: PageContextRepository, s: ReturnType<typeof session>, input: { fields: Record<string, string>; bookmark?: string }) => {
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', ...input });
+      const sent = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue')
+        .map(i => [i.controlPath, i.newValue, i.alwaysCommitChange]);
+      return { res, sent };
+    };
+
+    it('a line whose last cell became read-only, refused here', async () => {
+      const locked = { type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false, rows: [{ DataRowUpdated: [0, { bookmark: 'B1', cells: { type: { stringValue: 'Comment' }, qty: { stringValue: '', editable: false } } }] }] } as BCEvent;
+      const { res, sent } = await run(line(), session(i => [...typed(i), ...(i.newValue === 'Comment' ? [locked] : [])]), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'notSent']);
+      expect(sent).toEqual([['server:c[0]/cr/c[0]', 'Comment', undefined], ['server:c[0]/cr', '', undefined]]);
+      expect(res.ok && res.value.results[0]).not.toHaveProperty('commit');
+    });
+
+    it('a line whose last cell BC ignored without an echo', async () => {
+      const { res, sent } = await run(line(), session(typed), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'unconfirmed']);
+      expect(sent.at(-1)).toEqual(['server:c[0]/cr', '', undefined]);
+    });
+
+    it.each([
+      ['read-only', [echo('server:c[1]', { Editable: false })]],
+      ['hidden', [echo('server:c[1]', { Visible: false })]],
+    ])('a card whose last field became %s', async (_label, extra) => {
+      const { res, sent } = await run(open({ Children: [field('A'), field('B')] }), session(i => i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue }), ...extra] : []), { fields: { A: '1', B: '2' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'notSent']);
+      expect(sent).toEqual([['server:c[0]', '1', undefined], ['server:', '', undefined]]);
+    });
+
+    it('not when the last field asked, nothing was taken, or the record is new', async () => {
+      const all = (i: SaveValueInteraction) => [echo(i.controlPath, { StringValue: i.newValue })];
+      expect((await run(open({ Children: [field('A'), field('B')] }), session(all), { fields: { A: '1', B: '2' } })).sent).toHaveLength(2);
+      expect((await run(open({ Children: [field('A'), field('B')] }), session(), { fields: { A: '1', B: '2' } })).sent).toHaveLength(2);
+      const draft = open({ Bookmark: 'DraftRecord1', Children: [field('A'), field('B')] });
+      expect((await run(draft, session(i => i.controlPath === 'server:c[0]' ? all(i) : []), { fields: { A: '1', B: '2' } })).sent).toHaveLength(2);
+    });
+
+    const first = (onSave: BCEvent[]) => (i: SaveValueInteraction) => i.controlPath === 'server:' ? onSave
+      : i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue }), echo('server:c[1]', { Editable: false })] : [];
+
+    it('an error of that save fails the call', async () => {
+      const error = echo('server:', { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'OnModify refused' }] });
+      const { res } = await run(open({ Children: [field('A'), field('B')] }), session(first([error])), { fields: { A: '1', B: '2' } });
+      expect(!res.ok && res.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('a dialog that save opens leaves the written value waiting', async () => {
+      const dialog = { type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent;
+      const { res } = await run(open({ Children: [field('A'), field('B')] }), session(first([dialog])), { fields: { A: '1', B: '2' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['awaitingDialog', 'notSent']);
+      expect(res.ok && res.value.dialogsOpened).toHaveLength(1);
+      expect(res.ok && res.value.replaySafe).toBe(false);
+    });
+
+    it('a part with a rejected value blocks the save of the page: notSaved, nothing sent', async () => {
+      const repo = open({ Children: [field('A'), field('B')] });
+      repo.registerDiscoveredChildForm('pc', { serverId: 'PART', caption: 'Lines', isSubForm: true, isPart: false, controlTree: { t: 'lf', ServerId: 'PART', PageType: 4, IsSubForm: true, Children: [] } });
+      const s = session(first([]));
+      s.validationErrorsOn.mockImplementation((formId: string) => formId === 'PART' ? [{ controlPath: 'server:c[0]' }] : []);
+      const { res, sent } = await run(repo, s, { fields: { A: '1', B: '2' } });
+      expect(res.ok && res.value.results[0]).toMatchObject({ status: 'notSaved', success: false, warning: expect.stringContaining('part of the page') });
+      expect(sent).toHaveLength(1);
+    });
+  });
+
   it('on an existing list row although the list still stood on a new row', async () => {
     const repo = open({ PageType: 1, Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'Code', ColumnBinder: { Name: 'c' } }] }] },
       { path: 'server:c[0]', rows: [{ bookmark: 'DraftRecord7', cells: {} }, { bookmark: 'REAL', cells: {} }] });
