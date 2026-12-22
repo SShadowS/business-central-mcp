@@ -47,8 +47,8 @@ describe('OperationLedger entry format version (#37)', () => {
   it('gives a version 2 bc_write_data result the per-field status its schema now requires', async () => {
     const field = (fieldName: string, extra: object) => ({ fieldName, success: true, echoed: true, newValue: '', ...extra });
     writeRaw('v2', {
-      v: 2, tool: 'bc_write_data', status: 'completed', replaySafe: false, target: { args: { fields: { A: 'x', B: 'Con', C: 'c', D: 'd' } } },
-      result: { allSucceeded: true, results: [
+      v: 2, tool: 'bc_write_data', status: 'completed', replaySafe: true, target: { args: { fields: { A: 'x', B: 'Con', C: 'c', D: 'd' } } },
+      result: { allSucceeded: true, replaySafe: true, results: [
         field('A', { newValue: 'x' }), field('B', { newValue: 'Contoso' }), field('C', { echoed: false, newValue: 'c' }), { fieldName: 'D', success: false, error: 'hidden' },
       ] },
     });
@@ -59,6 +59,8 @@ describe('OperationLedger entry format version (#37)', () => {
       ['confirmed', true, 'x'], ['adjusted', false, 'Contoso'], ['unconfirmed', false, undefined], ['notSent', false, undefined],
     ]);
     expect(out.allSucceeded).toBe(false);
+    // An adjusted value is not proof any more.
+    expect(e).toMatchObject({ replaySafe: false, result: { replaySafe: false } });
   });
 
   it('replays an unversioned #30-era raw result as-is instead of marking it in doubt', async () => {

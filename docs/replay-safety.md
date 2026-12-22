@@ -19,7 +19,7 @@ Every result from those tools (and its ledger entry) carries `replaySafe`. `true
 | Tool | `replaySafe: true` when |
 |------|-------------------------|
 | `bc_write_data` | BC echoed every written value back as written (every field `status: confirmed`; it echoes only a value that changed, and a write to a read-only field is silently dropped), and no dialog is pending |
-| `bc_lookup_select` | BC set the field to one of the chosen row's values (`status: confirmed`) and no dialog is pending: a re-run sets the same record's value again |
+| `bc_lookup_select` | never: every choice runs the field's OnAfterLookup and OnValidate code again, also for the value it already holds |
 | `bc_execute_action` | the action was Refresh, or BC closed the form the action ran on (a re-run on a closed form is rejected with `FormNotFoundException`) |
 | `bc_respond_dialog` | BC closed the dialog form |
 | `bc_wizard_navigate` | BC closed the wizard form (finish/cancel); next/back never |

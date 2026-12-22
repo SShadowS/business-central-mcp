@@ -14,6 +14,7 @@ import { ok, err } from '../../src/core/result.js';
 import { InvalidBookmarkError, ProtocolError } from '../../src/core/errors.js';
 import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
 import { classifyChoice } from '../../src/protocol/write-outcome.js';
+import { PageService } from '../../src/services/page-service.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { fields as treeFields } from '../../src/protocol/form-views.js';
 import type { BCEvent } from '../../src/protocol/types.js';
@@ -121,7 +122,7 @@ describe('LookupService.select', () => {
     expect(removeOpenForm).toHaveBeenCalledWith(LOOKUP_FORM);
     expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
     // The page applied the echo.
-    expect(repo.get('pc')!.forms.get(CARD_FORM)!.root).toBeDefined();
+    expect(treeFields(repo.get('pc')!.forms.get(CARD_FORM)!.root)[0]!.properties.stringValue).toBe('JR');
   });
 
   it('is notSaved while another field on the page holds a value BC rejected', async () => {
@@ -170,14 +171,38 @@ describe('LookupService.select', () => {
     expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
   });
 
+  it('a lookup that sets nothing leaves the page\'s stateVersion alone', async () => {
+    const repo = page('AJ');
+    const closed: BCEvent[] = [lookupClosed, { type: 'FormClosed', formId: LOOKUP_FORM } as BCEvent];
+    const before = repo.get('pc')!.generation;
+    const svc = new LookupService(session([], { cancel: closed }).s, repo, createNullLogger());
+    expect((await svc.lookup('pc', 'Report Group')).ok).toBe(true);
+    expect((await svc.select('pc', 'Report Group', 'bm-unknown')).ok).toBe(false);
+    expect(repo.get('pc')!.generation).toBe(before);
+    expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
+  });
+
+  it('closing the page cancels a lookup still on the screen, not one BC keeps hidden', async () => {
+    for (const [chosen, cancels] of [[[confirm], 1], [[hidden, fieldEcho('JR')], 0]] as const) {
+      const repo = page('');
+      const { s, sent, removeOpenForm } = session([...chosen]);
+      await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+      expect((await new PageService(s, repo, createNullLogger()).closePage('pc')).ok).toBe(true);
+      expect(sent.filter(i => i.systemAction === 340)).toHaveLength(cancels);
+      expect(removeOpenForm).toHaveBeenCalledWith(LOOKUP_FORM);
+    }
+  });
+
   it('a reused lookup sent without controls keeps the rows, the changes in the answer included', async () => {
     const repo = page('');
     const reloaded = { type: 'DataLoaded', formId: LOOKUP_FORM, controlPath: 'server:c[0]', currentRowOnly: false, rows: [{ DataRowInserted: [0, row('bm-zz', 'ZZ', 'Zara Zane')] }] } as unknown as BCEvent;
     for (const [stub, codes] of [[[], ['AJ', 'JR']], [[reloaded], ['ZZ']]] as const) {
-      const svc = new LookupService(session([hidden, fieldEcho('JR')], { stub: [...stub], cancel: [hidden] }).s, repo, createNullLogger());
+      const svc = new LookupService(session([hidden, fieldEcho('JR')], { stub: [...stub], cancel: [lookupClosed] }).s, repo, createNullLogger());
       expect((await svc.select('pc', 'Report Group', 'bm-jr')).ok).toBe(true);
       const again = await svc.lookup('pc', 'Report Group');
       expect(again.ok && again.value.rows.map(r => r.cells.Code)).toEqual(codes);
+      // LookupCancel closes it for real, so the next Lookup brings a full form.
+      expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
     }
   });
 

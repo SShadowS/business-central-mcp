@@ -570,8 +570,14 @@ export class PageContextRepository {
   }
 
   /** The form ids of the lookups kept for a page's fields (see lookup-context.ts). */
-  lookupFormsOf(pageContextId: string): string[] {
-    return this.store.lookupsOf(pageContextId).map(id => this.store.get(id)!.rootFormId);
+  lookupFormsOf(pageContextId: string): Array<{ formId: string; hidden: boolean }> {
+    return this.store.lookupsOf(pageContextId).map(id => this.store.get(id)!).map(p => ({ formId: p.rootFormId, hidden: p.hidden === true }));
+  }
+
+  /** Record whether BC keeps a lookup hidden for reuse. */
+  setHidden(pageContextId: string, hidden: boolean): void {
+    const page = this.store.get(pageContextId);
+    if (page) this.store.set(pageContextId, { ...page, hidden });
   }
 
   /** Remove all page contexts (e.g., after session recovery). */

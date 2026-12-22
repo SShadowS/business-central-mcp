@@ -548,7 +548,7 @@ export const LookupSelectOutputSchema = z.object({
   requiresDialogResponse: z.boolean(),
   validationWarnings: z.array(FieldMessage),
   messages: z.array(ShownMessage),
-  replaySafe: z.boolean(),
+  replaySafe: z.literal(false),
 });
 
 export const QueryOutputSchema = z.object({

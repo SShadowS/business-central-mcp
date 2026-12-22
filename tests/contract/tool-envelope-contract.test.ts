@@ -221,7 +221,7 @@ describe('tool envelope contract — every tool success validates against its ou
     ['bc_run_report', RunReportOutputSchema, { messages: [], success: true, reportId: 6, dialogsOpened: [], requiresDialogResponse: false, downloads: [], externalUris: [], replaySafe: false }],
     ['bc_wizard_navigate', WizardNavigateOutputSchema, { messages: [], success: true, caption: 'c', fields: [], availableNav: [], closed: false, changedSections: [], dialogsOpened: [], downloads: [], externalUris: [], replaySafe: true }],
     ['bc_lookup', LookupOutputSchema, { rows: [{ bookmark: 'B1', cells: { Code: 'AJ', Name: null } }], returned: 1, truncated: false }],
-    ['bc_lookup_select', LookupSelectOutputSchema, { field: 'Salesperson Code', status: 'confirmed', success: true, newValue: 'AJ', previousValue: '', echoed: true, selected: { bookmark: 'B1', cells: { Code: 'AJ', Name: null } }, changedSections: [], dialogsOpened: [], requiresDialogResponse: false, validationWarnings: [], messages: [], replaySafe: true }],
+    ['bc_lookup_select', LookupSelectOutputSchema, { field: 'Salesperson Code', status: 'confirmed', success: true, newValue: 'AJ', previousValue: '', echoed: true, selected: { bookmark: 'B1', cells: { Code: 'AJ', Name: null } }, changedSections: [], dialogsOpened: [], requiresDialogResponse: false, validationWarnings: [], messages: [], replaySafe: false }],
     ['bc_query', QueryOutputSchema, { entity: 'customers', rows: [], rowCount: 0, hasMore: false }],
     ['bc_upload_file', UploadFileOutputSchema, { messages: [], success: true, fileName: 'f', sizeBytes: 0, formId: 'form', dialogsOpened: [], replaySafe: false }],
     ['bc_get_operation', GetOperationOutputSchema, { entry: {} }],

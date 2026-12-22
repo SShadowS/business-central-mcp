@@ -215,7 +215,7 @@ function sameText(requested: string, shown: string): boolean {
  * - decimal/integer/progress: the number, read with '.' or ',' as the decimal separator;
  * - date/time: the date (day-month-year, month-day-year, or year-month-day with a 4-digit year
  *   first; 2- or 4-digit years; compact digits) and time of day.
- * A number or date that can be read two ways ("1,000" is 1000 or 1; "01-02-2026" is 1 Feb or
+ * A number or date that can be read two ways ("1,000" is 1000 or 1, "1.125" is 1.125 or 1125; "01-02-2026" is 1 Feb or
  * 2 Jan) matches only when the text equals BC's: BC reads it by its own locale, which may not be
  * what was meant. A date BC holds must be unambiguous too (its typed ObjectValue settles a display
  * that is not); a plain number may match either reading of BC's display ("1000" shown as "1,000").
@@ -280,7 +280,8 @@ function sameNumber(requested: string, held: HeldValue, shown: string): boolean 
 /**
  * The numbers a typed amount can mean: '.' or ',' as the decimal separator, the other one (or a
  * space, apostrophe or no-break space) as a thousands separator that must group by three.
- * "1,000" -> [1000, 1]; "1.5" -> [1.5]; "1.234,56" -> [1234.56]. Empty or non-numeric -> [].
+ * "1,000" -> [1000, 1]; "1.5" -> [1.5]; "0.125" -> [0.125] (no group starts with 0);
+ * "1.234,56" -> [1234.56]. Empty or non-numeric -> [].
  */
 export function numberCandidates(text: string): number[] {
   let t = text.replace(/[\s\u00a0\u202f']/g, '');
@@ -296,7 +297,7 @@ export function numberCandidates(text: string): number[] {
     const [intPart = '', frac = ''] = parts;
     if (frac.includes(group)) continue;
     const groups = intPart.split(group);
-    if (groups.length > 1 && (!/^\d{1,3}$/.test(groups[0]!) || groups.slice(1).some(g => !/^\d{3}$/.test(g)))) continue;
+    if (groups.length > 1 && (!/^[1-9]\d{0,2}$/.test(groups[0]!) || groups.slice(1).some(g => !/^\d{3}$/.test(g)))) continue;
     const digits = groups.join('');
     if (!/^\d*$/.test(digits) || !/^\d*$/.test(frac) || (digits === '' && frac === '')) continue;
     const n = Number(`${sign}${digits || '0'}${frac ? `.${frac}` : ''}`);
@@ -437,13 +438,13 @@ function daysIn(y: number, m: number): number {
  * The status of choosing a lookup row: like `classifyWrite`, with the row's cell values as the
  * values asked for (BC sets the field from the record's related field, `NavLinkBinder.
  * UpdateLinkFromRecordWithoutLookupForm`, which is one of the row's columns, usually the code).
- * Confirmed when BC echoed one of them, reverted when it echoed the previous value, adjusted when
+ * Confirmed when BC echoed one of them, reverted when it echoed the previous value and the row shows no such value, adjusted when
  * it echoed a value of none. Unconfirmed without an echo, also when the field already held one of
  * the row's values: BC echoes every choice it applies (`EditLogicalControlNewDisplayValueRequested`
  * registers StringValue, changed or not), so silence means the choice did not run. A dialog comes
  * first: whether the value stays depends on the answer.
  * Known gap: a lookup does not name the column it fills the field from. A related field the lookup
- * does not show reads adjusted on a correct choice, and a value that equals another column's reads
+ * does not show reads adjusted on a correct choice (reverted when the field already held that value), and a value that equals another column's reads
  * confirmed.
  */
 export function classifyChoice(
@@ -464,7 +465,7 @@ export function classifyChoice(
     const outcomes = rowValues.map(v => classifyWrite(v, previous, echo, control));
     if (outcomes.some(o => o.status === 'confirmed')) return { status: 'confirmed', newValue, ...values };
     if (outcomes.some(o => o.status === 'reverted') || (rowValues.length === 0 && previous && sameHeld(echo, previous, control))) {
-      return { status: 'reverted', newValue, ...values, message: `BC put the previous value '${newValue}' back: the chosen row did not take. The page's validation (OnValidate) refused or replaced it without an error.` };
+      return { status: 'reverted', newValue, ...values, message: `The field still holds '${newValue}', which is none of the values the lookup shows for the chosen row. Either the page's validation (OnValidate) put it back, or it is the row's own value in a column the lookup does not show. Compare it with the row you chose.` };
     }
     return { status: 'adjusted', newValue, ...values, message: `BC set the field to '${newValue}', which is none of the values the lookup shows for the chosen row. Either the page's validation replaced it, or the lookup does not show the column the field is filled from. Check that this is the value you meant.` };
   }

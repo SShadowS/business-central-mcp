@@ -299,10 +299,14 @@ export class LookupService {
     return events;
   }
 
-  /** Apply an answer to the page and, for the lookup's own changes, to the lookup. */
+  /**
+   * Apply an answer: the lookup's own changes to the lookup, the rest to the page. The lookup's
+   * closing is no change of the page, so it leaves the page's stateVersion alone.
+   */
   private applyAnswer(lookup: OpenLookup, events: BCEvent[]): void {
-    this.repo.applyToPage(lookup.pageContextId, events);
-    this.repo.applyToPage(lookup.lookupPcId, events.filter(e => 'formId' in e && e.formId === lookup.lookupFormId));
+    const ofLookup = (e: BCEvent) => 'formId' in e && e.formId === lookup.lookupFormId;
+    this.repo.applyToPage(lookup.pageContextId, events.filter(e => !ofLookup(e)));
+    this.repo.applyToPage(lookup.lookupPcId, events.filter(ofLookup));
   }
 
   /**
@@ -310,7 +314,10 @@ export class LookupService {
    * the same form again for the next Lookup of the field, and may then send only what changed.
    */
   private release(lookup: OpenLookup, events: readonly BCEvent[]): void {
-    if (formHidden(events, lookup.lookupFormId)) return;
+    if (formHidden(events, lookup.lookupFormId)) {
+      this.repo.setHidden(lookup.lookupPcId, true);
+      return;
+    }
     this.session.removeOpenForm(lookup.lookupFormId);
     this.repo.remove(lookup.lookupPcId);
   }
@@ -445,6 +452,7 @@ export class LookupService {
           `BC reopened a lookup of "${fieldCaption}" that this server no longer has the rows of, so its rows are unknown. Close the page with bc_close_page, open it again and repeat the call.`,
         ));
       }
+      this.repo.setHidden(lookup.lookupPcId, false);
       this.repo.applyToPage(lookup.lookupPcId, lookupResult.value.filter(e => e !== lookupFormCreated));
       lookup.lookupRoot = kept.forms.get(lookupFormId)?.root ?? null;
     } else {
