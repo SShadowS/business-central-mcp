@@ -583,8 +583,8 @@ describe('line cells: the row is kept current and blocks only itself', () => {
       type: 'PropertyChanged', formId: 'F1', controlPath, ...(rowBookmark ? { rowBookmark } : {}),
       changes: { ValidationResults: origins.map(o => ({ Id: 1, Severity: 'Error', Description: BAD, OriginatingControl: { formId: 'F1', controlPath: o } })) },
     }) as BCEvent;
-    const bc = (resend = false) => {
-      const repo = openLines();
+    const bc = (resend = false, A = 'A') => {
+      const repo = open(LINES, { path: 'server:c[0]', rows: [{ bookmark: A, cells: cells('2') }, { bookmark: 'B', cells: cells('3') }] });
       let bad = false;
       let current = '';
       const s = {
@@ -592,15 +592,15 @@ describe('line cells: the row is kept current and blocks only itself', () => {
         invoke: vi.fn(async (i: { type: string; controlPath: string; key?: string; newValue?: string }) => {
           if (i.type !== 'SaveValue') {
             current = i.key!;
-            return ok([vr('server:c[0]/cr', bad && current === 'A' ? ['server:c[0]/cr/c[1]'] : [], current), ...(bad && current !== 'A' ? [vr('server:', ['server:c[0]'])] : [])]);
+            return ok([vr('server:c[0]/cr', bad && current === A ? ['server:c[0]/cr/c[1]'] : [], current), ...(bad && current !== A ? [vr('server:', ['server:c[0]'])] : [])]);
           }
           const echoed = echo(i.controlPath, { StringValue: i.newValue });
           if (i.newValue === 'abc') {
             bad = true;
-            return ok([vr('server:', ['server:c[0]/dv[0]/c[1]']), vr('server:c[0]/cr', ['server:c[0]/cr/c[1]'], 'A')]);
+            return ok([vr('server:', ['server:c[0]/dv[0]/c[1]']), vr('server:c[0]/cr', ['server:c[0]/cr/c[1]'], A)]);
           }
-          if (current === 'A' && i.controlPath.endsWith('/c[1]') && bad) { bad = false; return ok([vr('server:', []), vr('server:c[0]/cr', [], 'A'), echoed]); }
-          return ok([...(resend && bad && current !== 'A' ? [vr('server:', ['server:'])] : []), echoed]);
+          if (current === A && i.controlPath.endsWith('/c[1]') && bad) { bad = false; return ok([vr('server:', []), vr('server:c[0]/cr', [], A), echoed]); }
+          return ok([...(resend && bad && current !== A ? [vr('server:', ['server:'])] : []), echoed]);
         }),
       };
       const op = new WriteDataOperation(new DataService(s as never, repo, logger), repo);
@@ -626,6 +626,13 @@ describe('line cells: the row is kept current and blocks only itself', () => {
       expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
       expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
       expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
+    });
+
+    it('holds for a new row BC has not inserted yet', async () => {
+      const { write } = bc(false, 'DraftRecord1');
+      expect(await write({ Price: 'abc' }, 'DraftRecord1')).toBe('VALIDATION_ERROR');
+      expect(await write({ Qty: '7' }, 'DraftRecord1')).toEqual(['notSaved']);
+      expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
     });
 
     it('a Refresh that clears the form clears the row too', async () => {

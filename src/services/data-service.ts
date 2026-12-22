@@ -236,6 +236,19 @@ const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet',
  * would take that away. `row` is the bookmark of the list row written, when it is one.
  */
 function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?: string): boolean {
+  if (!savesByItself(formRoot, ctx)) return false;
+  // A record BC has not inserted yet is saved when you leave it, as before. Whether BC would hold
+  // back a prompt save there depends on the page (AutoInsertPattern, DelayedInsert); where it does
+  // not, the first value written would insert a half-filled record, e.g. one with a blank code.
+  // A list form's own bookmark is its current row, so for a row of the page's own list only that row
+  // counts; a row of a part counts with the page's record above it (the lines of a new document).
+  const root = ctx.forms.get(ctx.rootFormId)?.root;
+  return !(row !== undefined ? isDraft(row) || (formRoot !== root && isDraft(root?.properties.bookmark))
+    : isDraft(root?.properties.bookmark) || isDraft(formRoot?.properties.bookmark));
+}
+
+/** BC saves this form's record without an OK: at once, or when you leave it. Not while it holds a rejected value. */
+function savesByItself(formRoot: FormNode | undefined, ctx: PageContext): boolean {
   if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;
@@ -243,20 +256,13 @@ function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?:
   // ordinary part on a real table, and saving its values would outlive the dialog's Cancel.
   const root = ctx.forms.get(ctx.rootFormId)?.root;
   if (!root || !isLogicalFormNode(root) || root.modal || !PROMPT_SAVE_PAGE_TYPES.has(root.pageType)) return false;
-  // A record BC has not inserted yet is saved when you leave it, as before. Whether BC would hold
-  // back a prompt save there depends on the page (AutoInsertPattern, DelayedInsert); where it does
-  // not, the first value written would insert a half-filled record, e.g. one with a blank code.
-  // A list form's own bookmark is its current row, so for a row of the page's own list only that row
-  // counts; a row of a part counts with the page's record above it (the lines of a new document).
-  if (row !== undefined ? isDraft(row) || (formRoot !== root && isDraft(root.properties.bookmark))
-    : isDraft(root.properties.bookmark) || isDraft(formRoot.properties.bookmark)) return false;
   return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
 }
 
 /** BC's placeholder bookmark for a record it has not inserted yet (`DraftRecordN`). */
 const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith('DraftRecord') === true;
 
-const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
+const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
 function heldCell(cell: unknown): HeldValue | undefined {
@@ -487,7 +493,7 @@ export class DataService {
       fieldName,
       controlPath: fieldNode.controlPath,
       ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
-      ...(promptly ? { saves: { formId: form.formId } } : {}),
+      ...(options?.promptSave !== false && savesByItself(form.root, ctx) ? { saves: { formId: form.formId } } : {}),
       events,
     });
   }
@@ -674,7 +680,7 @@ export class DataService {
     this.trackRowErrors(formId, repeater.controlPath, rowNow, saveResult.value);
     // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome
     // (the write may be the one that corrects them). Nor are those of other rows.
-    const allEvents = [...selectResult.value.filter(e => !hasErrorResults(e)), ...saveResult.value.filter(e => !this.onlyOtherRowsErrors(formId, rowNow, e))];
+    const allEvents = [...selectResult.value.filter(e => !hasErrorResults(e)), ...saveResult.value.map(e => this.withoutOtherRowsErrors(formId, rowNow, e))];
     this.repo.setRowValues(pageContextId, formId, repeater.controlPath, rowNow, currentRowValues(saveResult.value, formId, rootFormId, repeater));
     // The cell has no node of its own: its echo is read from the events (it comes under the
     // page's root formId with the subpage-relative `cr` path), the previous value from the row.
@@ -683,7 +689,7 @@ export class DataService {
       fieldName,
       controlPath: cellPath,
       ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
-      ...(promptly ? { saves: { formId, row: rowNow } } : {}),
+      ...(options.promptSave !== false && pageCtx !== undefined && savesByItself(pageCtx.forms.get(formId)?.root, pageCtx) ? { saves: { formId, row: rowNow } } : {}),
       events: allEvents,
     });
   }
@@ -718,13 +724,15 @@ export class DataService {
 
   /**
    * BC re-sends the pending error of another row in the answer to a write (live: writing a new line
-   * while line 1 held a rejected Quantity). It is not this write's outcome.
+   * while line 1 held a rejected Quantity). It is not this write's outcome. The event stays, without
+   * results: it can also say that an error of this row is gone (`withoutClearedErrors`).
    */
-  private onlyOtherRowsErrors(formId: string, bookmark: string, event: BCEvent): boolean {
+  private withoutOtherRowsErrors(formId: string, bookmark: string, event: BCEvent): BCEvent {
     const rows = this.rowsWithErrors.get(formId);
     const said = errorTexts(event);
-    if (!rows || rows.has(bookmark) || said.length === 0) return false;
-    return said.every(text => [...rows.values()].some(texts => texts.has(text)));
+    if (!rows || rows.has(bookmark) || said.length === 0 || event.type !== 'PropertyChanged') return event;
+    if (!said.every(text => [...rows.values()].some(texts => texts.has(text)))) return event;
+    return { ...event, changes: { ...event.changes, ValidationResults: [] } };
   }
 }
 
