@@ -104,7 +104,7 @@ describe('ReadDataOperation — filter application (uncovered)', () => {
       filters: [{ column: 'Name', value: 'Contoso' }],
     });
 
-    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined);
+    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined, []);
   });
 
   it('propagates filterService error', async () => {
@@ -521,7 +521,7 @@ describe('ReadDataOperation — clearFilters wiring', () => {
 
     expect(result.ok).toBe(true);
     expect(filterService.clearFilters).toHaveBeenCalledOnce();
-    expect(filterService.clearFilters).toHaveBeenCalledWith('pc:1', undefined);
+    expect(filterService.clearFilters).toHaveBeenCalledWith('pc:1', undefined, []);
   });
 
   it('passes the section to filterService.clearFilters', async () => {
@@ -537,7 +537,7 @@ describe('ReadDataOperation — clearFilters wiring', () => {
       section: 'lines',
     });
 
-    expect(filterService.clearFilters).toHaveBeenCalledWith('pc:1', 'lines');
+    expect(filterService.clearFilters).toHaveBeenCalledWith('pc:1', 'lines', []);
   });
 
   it('calls clearFilters BEFORE applyFilters when both are present', async () => {
@@ -625,7 +625,7 @@ describe('ReadDataOperation — sort wiring', () => {
       sort: { column: 'Name', direction: 'asc' },
     });
 
-    expect(sortService.applySort).toHaveBeenCalledWith('pc:1', 'Name', 'asc', undefined, undefined);
+    expect(sortService.applySort).toHaveBeenCalledWith('pc:1', 'Name', 'asc', undefined, undefined, []);
   });
 
   it('passes the section to sortService.applySort', async () => {
@@ -640,7 +640,7 @@ describe('ReadDataOperation — sort wiring', () => {
       section: 'lines',
     });
 
-    expect(sortService.applySort).toHaveBeenCalledWith('pc:1', 'Name', 'desc', 'lines', undefined);
+    expect(sortService.applySort).toHaveBeenCalledWith('pc:1', 'Name', 'desc', 'lines', undefined, []);
   });
 
   it('does NOT call sortService.applySort when sort is omitted', async () => {

@@ -295,7 +295,7 @@ export class DataService {
    * BC uses ContinuousScrolling: delta > 0 loads next rows, delta < 0 loads previous.
    * Returns all rows after scrolling (including newly loaded ones).
    */
-  async scrollRepeater(pageContextId: string, delta: number, sectionId?: string): Promise<Result<RepeaterRow[], ProtocolError>> {
+  async scrollRepeater(pageContextId: string, delta: number, sectionId?: string, answers: BCEvent[] = []): Promise<Result<RepeaterRow[], ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId);
@@ -316,6 +316,7 @@ export class DataService {
 
     if (isErr(result)) return result;
     this.repo.applyToPage(pageContextId, result.value);
+    answers.push(...result.value);
 
     // Return all rows after scroll (newly loaded rows merged by form-state)
     return this.readRows(pageContextId, sectionId);

@@ -10,6 +10,25 @@ const MESSAGE_TYPES: readonly MessageToShowEvent['messageType'][] =
   ['None', 'Warning', 'Info', 'Error', 'Fatal', 'Confirm', 'Permission'];
 
 /**
+ * Give two dialogs the MappingHint of their kind, so every reader (error classifier, dialog DTO,
+ * modal reconcile) treats them alike:
+ * - A message dialog (`lmd`) with DialogType Error (3) or Fatal (4) is an error dialog. BC sets
+ *   MappingHint ErrorDialog only in MessageForm.BuildErrorLogicalDialog, not for an actionable
+ *   ErrorInfo (BuildActionableErrorLogicalDialog) or a plain message form (BuildLogicalDialog,
+ *   used by MessageHelper's errors). All come from CreateMessageDialogCore. Live cronus28: an
+ *   ErrorInfo with a button read as ok, and the next call reset the session.
+ * - A processing-only report's request page has the hint ReportProcessingOnly. It is the same
+ *   NavRequestPage: closing it is Cancel (live cronus28).
+ */
+function withDialogHint(tree: Record<string, unknown>): Record<string, unknown> {
+  if (tree.MappingHint === 'ReportProcessingOnly') return { ...tree, MappingHint: 'RequestPage' };
+  if (tree.t === 'lmd' && !tree.MappingHint && (tree.DialogType === 3 || tree.DialogType === 4)) {
+    return { ...tree, MappingHint: 'ErrorDialog' };
+  }
+  return tree;
+}
+
+/**
  * Normalize BC's MessageToShow `Type` to the canonical messageType union,
  * tolerating casing variants (e.g. "error" → "Error"). An unrecognized or
  * numeric-ordinal value falls back to 'None' instead of leaking a non-union
@@ -196,7 +215,7 @@ export class EventDecoder {
         break;
       case SESSION_EVENTS.DialogToShow: {
         const dialogFormId = (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string;
-        events.push({ type: 'DialogOpened', formId: dialogFormId, ownerFormId: (eventData.OwnerForm ?? eventData.ownerForm) as string | undefined, controlTree: eventData } satisfies DialogOpenedEvent);
+        events.push({ type: 'DialogOpened', formId: dialogFormId, ownerFormId: (eventData.OwnerForm ?? eventData.ownerForm) as string | undefined, controlTree: withDialogHint(eventData) } satisfies DialogOpenedEvent);
         events.push(...inlineRows(dialogFormId, eventData));
         break;
       }

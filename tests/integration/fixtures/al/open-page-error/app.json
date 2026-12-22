@@ -1,0 +1,13 @@
+{
+  "id": "2f0c6f0e-6f0b-4c57-9d3e-7a1d5b0c1105",
+  "name": "BC MCP Open Page Error",
+  "publisher": "bc-mcp",
+  "version": "1.2.0.0",
+  "brief": "Integration fixtures: pages that raise an error or show a Message while opening (#105), on drill-down, lookup, row selection, record load, in a part or in a wizard step. They write nothing.",
+  "platform": "28.0.0.0",
+  "application": "28.0.0.0",
+  "runtime": "16.0",
+  "target": "OnPrem",
+  "idRanges": [{ "from": 50975, "to": 50989 }],
+  "features": ["NoImplicitWith"]
+}
