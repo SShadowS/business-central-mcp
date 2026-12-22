@@ -92,7 +92,7 @@ describe('a new record is not saved half-filled (DESTRUCTIVE, creates and delete
 
       const first = unwrap(await write.execute({ pageContextId, bookmark: draft!.bookmark, fields: { Description: TEXT } }));
       expect(first.results[0]).toMatchObject({ status: 'confirmed', newValue: TEXT });
-      expect((await savedRows('4')).filter(r => r.code === ''), 'a record with a blank code was inserted').toEqual([]);
+      expect((await savedRows('4')).filter(r => r.code === ''), 'a record with a blank code was inserted (or reading it from a second page saved the first: check from another session)').toEqual([]);
 
       const row = unwrap(data.readRows(pageContextId)).find(r => r.cells['Description'] === TEXT);
       expect(unwrap(await write.execute({ pageContextId, bookmark: row!.bookmark, fields: { Code: CODE } })).allSucceeded).toBe(true);
@@ -115,7 +115,7 @@ describe('a new record is not saved half-filled (DESTRUCTIVE, creates and delete
 
       const first = unwrap(await write.execute({ pageContextId: card!, fields: { Name: TEXT } }));
       expect(first.results[0]).toMatchObject({ status: 'confirmed', newValue: TEXT });
-      expect((await savedRows('14')).filter(r => r.code === ''), 'a record with a blank code was inserted').toEqual([]);
+      expect((await savedRows('14')).filter(r => r.code === ''), 'a record with a blank code was inserted (or reading it from a second page saved the first: check from another session)').toEqual([]);
 
       expect(unwrap(await write.execute({ pageContextId: card!, fields: { Code: CODE } })).allSucceeded).toBe(true);
       unwrap(await pages.closePage(card!));

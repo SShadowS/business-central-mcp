@@ -266,6 +266,10 @@ const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith(
 
 const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
+/** The row's bookmark after an answer: BC replaces it when it inserts or renames the record. */
+const bookmarkAfter = (bookmark: string, events: readonly BCEvent[]): string =>
+  events.reduce((b, e) => e.type === 'BookmarkChanged' && e.previousBookmark === b ? e.bookmark : b, bookmark);
+
 const PART_BLOCKS_SAVE = 'The page holds the value, but BC has not saved the record: a part of the page (e.g. its lines) holds a value BC rejected, and BC saves the parts first. Correct that value, then write this field again or close the page.';
 
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
@@ -586,7 +590,7 @@ export class DataService {
       }
     }
     // Every field of a call goes to one record; inserting it can have replaced its bookmark.
-    const row = results.map(r => r.saves?.row).filter(b => b !== undefined).at(-1);
+    let row = results.map(r => r.saves?.row).filter(b => b !== undefined).at(-1);
     const blocked = (saves: SavedRecord | undefined) => saves !== undefined && (row !== undefined
       ? this.rowHoldsRejectedValue(saves.formId, row)
       : recordHoldsRejectedValue(this.session, saves.formId));
@@ -595,6 +599,7 @@ export class DataService {
       const saved = await this.saveRecord(pageContextId, options, row);
       if (isErr(saved)) return saved;
       partBlocks = saved.value === undefined;
+      if (row !== undefined) row = bookmarkAfter(row, saved.value ?? []);
       allEvents.push(...saved.value ?? []);
       // The save raised a dialog (a rename confirm): what BC took waits for its answer.
       if (awaitsAnswer(saved.value ?? [])) {
@@ -639,9 +644,11 @@ export class DataService {
     this.repo.applyToPage(pageContextId, result.value);
     const { repeater } = resolved;
     if (!repeater || row === undefined) return ok(result.value);
-    this.trackRowErrors(formId, repeater.controlPath, row, result.value);
-    this.repo.setRowValues(pageContextId, formId, repeater.controlPath, row, currentRowValues(result.value, formId, ctx.rootFormId, repeater));
-    return ok(result.value.map(e => this.withoutOtherRowsErrors(formId, row, e)));
+    // Saving a changed key renames the record, and with it the row.
+    const rowNow = bookmarkAfter(row, result.value);
+    this.trackRowErrors(formId, repeater.controlPath, rowNow, result.value);
+    this.repo.setRowValues(pageContextId, formId, repeater.controlPath, rowNow, currentRowValues(result.value, formId, ctx.rootFormId, repeater));
+    return ok(result.value.map(e => this.withoutOtherRowsErrors(formId, rowNow, e)));
   }
 
   /** The write of `name` would reach BC as things stand: the name resolves and nothing says read-only. */
@@ -738,7 +745,7 @@ export class DataService {
 
     const rootFormId = this.repo.get(pageContextId)?.rootFormId ?? formId;
     // Inserting a draft row gives it its real bookmark.
-    const rowNow = saveResult.value.reduce((b, e) => e.type === 'BookmarkChanged' && e.previousBookmark === b ? e.bookmark : b, bookmark);
+    const rowNow = bookmarkAfter(bookmark, saveResult.value);
     this.trackRowErrors(formId, repeater.controlPath, rowNow, saveResult.value);
     // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome
     // (the write may be the one that corrects them). Nor are those of other rows.
