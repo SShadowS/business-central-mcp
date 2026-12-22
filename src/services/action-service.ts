@@ -477,7 +477,7 @@ export class ActionService {
       ));
     }
     if (actionNode.properties.enabled === false) {
-      return err(new ProtocolError(`Wizard action '${nav}' is disabled at this step`));
+      return err(new ActionDisabledError(nav, `Wizard action '${nav}' is disabled at this step`));
     }
 
     // BC sends the step change itself (PropertyChanged Visible on the step groups

@@ -348,7 +348,7 @@ describe('Edge Case & Stress Tests', () => {
         return;
       }
       const { targetPageContext } = unwrap(drillResult);
-      const targetPageState = derivePageState(targetPageContext);
+      const targetPageState = derivePageState(targetPageContext!);
       orderCtx = targetPageState.pageContextId;
       openedPages.push(orderCtx);
 
@@ -421,7 +421,7 @@ describe('Edge Case & Stress Tests', () => {
         return;
       }
       const { targetPageContext } = unwrap(drillResult);
-      const targetPageState = derivePageState(targetPageContext);
+      const targetPageState = derivePageState(targetPageContext!);
       cardCtx = targetPageState.pageContextId;
       openedPages.push(cardCtx);
 

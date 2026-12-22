@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { UploadService } from '../../src/services/upload-service.js';
-import { isOk, isErr, ok } from '../../src/core/result.js';
+import { isOk, isErr, ok, err } from '../../src/core/result.js';
+import { ProtocolError } from '../../src/core/errors.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;
@@ -47,6 +48,13 @@ describe('UploadService.upload (verified imperative path: POST + CloseForm)', ()
       expect(r.value.formId).toBe('720');
       expect(r.value.events).toEqual(events);
     }
+  });
+
+  it('fails when the dialog cannot be closed: AL never read the file', async () => {
+    const { svc, session } = harness({ rootFormId: 'root', dialogs: [UPLOAD_DIALOG], forms: new Map() });
+    session.invoke.mockResolvedValueOnce(err(new ProtocolError('close failed')) as never);
+    const r = await svc.upload('pc1', FILE);
+    expect(isErr(r) && r.error.message).toBe('close failed');
   });
 
   it('accepts an explicit formId only when it is a tracked FileUploadForm dialog', async () => {

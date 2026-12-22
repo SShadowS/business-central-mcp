@@ -8,11 +8,12 @@
 // (decompiled Microsoft.Dynamics.Framework.UI / BC28).
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError } from '../core/errors.js';
+import { InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
+import { raisedError } from '../protocol/error-classifier.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
-import type { SortColumnInteraction } from '../protocol/types.js';
+import type { BCEvent, SortColumnInteraction } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import { pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
 import type { Logger } from '../core/logger.js';
@@ -45,13 +46,14 @@ export class SortService {
     direction: SortDirection,
     sectionId?: string,
     keyBy?: KeyBy,
-  ): Promise<Result<PageContext, ProtocolError>> {
+    answers: BCEvent[] = [],
+  ): Promise<Result<PageContext, BCError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
     const resolved = resolveSection(ctx, sectionId);
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
-    if (!resolved.repeater) return err(new ProtocolError('Page has no repeater -- cannot sort'));
+    if (!resolved.repeater) return err(new InputValidationError([{ path: 'sort', message: 'the section has no rows to sort. Nothing was sent.' }]));
 
     // Resolve the rcc column node by caption (case-insensitive), same as FilterService.
     const picked = pickColumn(resolved.repeater.columns, columnName, keyBy, 'Sort column not found');
@@ -77,6 +79,9 @@ export class SortService {
     );
     if (isErr(result)) return result;
     this.repo.applyToPage(pageContextId, result.value);
+    answers.push(...result.value);
+    const raised = raisedError(result.value);
+    if (raised) return err(raised);
 
     const updatedCtx = this.repo.get(pageContextId);
     if (!updatedCtx) return err(new ProtocolError('State lost after sort'));

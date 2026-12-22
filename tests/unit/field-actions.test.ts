@@ -236,7 +236,7 @@ describe('ActionService.executeFieldAction', () => {
   it('positions the row before a list cell action', async () => {
     const { repo, svc, sent } = setup();
     const lines = [...repo.get('pc:1')!.sections.values()].find(s => s.kind === 'lines')!;
-    const selectRow = vi.fn(async () => ok({}));
+    const selectRow = vi.fn(async () => ok({ events: [] }));
     const op = new ExecuteActionOperation(svc, repo, { selectRow } as any, { capture: async () => ({ downloads: [], externalUris: [] }) } as any, 100);
     const r = await op.execute({ pageContextId: 'pc:1', section: lines.sectionId, bookmark: 'BM1', field: 'Quantity Shipped', fieldAction: 'drillDown' });
     expect(r.ok).toBe(true);
@@ -262,7 +262,7 @@ describe('ActionService.executeFieldAction', () => {
     const selectRow = vi.fn(async () => {
       repo.applyEvents([{ type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[0]/cr/c[1]',
         changes: { DrillDownAction: { t: 'ofact', SystemAction: 120, Enabled: false } } } as BCEvent]);
-      return ok({});
+      return ok({ events: [] });
     });
     const op = new ExecuteActionOperation(svc, repo, { selectRow } as any, { capture: async () => ({ downloads: [], externalUris: [] }) } as any, 100);
     const r = await op.execute({ pageContextId: 'pc:1', section: lines.sectionId, bookmark: 'BM2', field: 'Quantity Shipped', fieldAction: 'drillDown' });

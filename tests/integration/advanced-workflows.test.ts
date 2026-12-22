@@ -383,7 +383,7 @@ describe('Advanced Workflow Tests (v2)', () => {
       const drillResult = await navigationService.drillDown(listState.pageContextId, bookmark);
       if (isOk(drillResult)) {
         const { targetPageContext } = unwrap(drillResult);
-        const targetPageState = derivePageState(targetPageContext);
+        const targetPageState = derivePageState(targetPageContext!);
         openedPages.push(targetPageState.pageContextId);
         console.error(`[A7] Drilled to card: ${targetPageState.pageContextId}, ${targetPageState.controlTree.length} fields`);
 
