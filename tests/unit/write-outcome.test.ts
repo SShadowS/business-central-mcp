@@ -8,7 +8,8 @@ import { DataService } from '../../src/services/data-service.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { InteractionEncoder, type EncodeContext } from '../../src/protocol/interaction-encoder.js';
-import { ok } from '../../src/core/result.js';
+import { ok, err } from '../../src/core/result.js';
+import { ProtocolError } from '../../src/core/errors.js';
 import type { BCEvent, SaveValueInteraction } from '../../src/protocol/types.js';
 
 const text = { type: 'sc' };
@@ -423,6 +424,8 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     const line = () => open(LINES, { path: 'server:c[0]', rows: [{ bookmark: 'B1', cells: { type: { stringValue: 'Item' }, qty: { stringValue: '1' } } }] });
     const typed = (i: SaveValueInteraction) => i.controlPath === 'server:c[0]/cr/c[0]' ? [echo(i.controlPath, { StringValue: i.newValue })] : [];
     const field = (Caption: string) => ({ t: 'sc', Caption, Editable: true, StringValue: '' });
+    const first = (onSave: BCEvent[]) => (i: SaveValueInteraction) => i.controlPath === 'server:' ? onSave
+      : i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue }), echo('server:c[1]', { Editable: false })] : [];
     const run = async (repo: PageContextRepository, s: ReturnType<typeof session>, input: { fields: Record<string, string>; bookmark?: string }) => {
       const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', ...input });
       const sent = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue')
@@ -434,14 +437,14 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
       const locked = { type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false, rows: [{ DataRowUpdated: [0, { bookmark: 'B1', cells: { type: { stringValue: 'Comment' }, qty: { stringValue: '', editable: false } } }] }] } as BCEvent;
       const { res, sent } = await run(line(), session(i => [...typed(i), ...(i.newValue === 'Comment' ? [locked] : [])]), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
       expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'notSent']);
-      expect(sent).toEqual([['server:c[0]/cr/c[0]', 'Comment', undefined], ['server:c[0]/cr', '', undefined]]);
+      expect(sent).toEqual([['server:c[0]/cr/c[0]', 'Comment', undefined], ['server:', '', undefined]]);
       expect(res.ok && res.value.results[0]).not.toHaveProperty('commit');
     });
 
     it('a line whose last cell BC ignored without an echo', async () => {
       const { res, sent } = await run(line(), session(typed), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
       expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'unconfirmed']);
-      expect(sent.at(-1)).toEqual(['server:c[0]/cr', '', undefined]);
+      expect(sent.at(-1)).toEqual(['server:', '', undefined]);
     });
 
     it.each([
@@ -461,8 +464,31 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
       expect((await run(draft, session(i => i.controlPath === 'server:c[0]' ? all(i) : []), { fields: { A: '1', B: '2' } })).sent).toHaveLength(2);
     });
 
-    const first = (onSave: BCEvent[]) => (i: SaveValueInteraction) => i.controlPath === 'server:' ? onSave
-      : i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue }), echo('server:c[1]', { Editable: false })] : [];
+    it('also when the last field already held its value, since no echo tells whether BC took the write', async () => {
+      const { res, sent } = await run(open({ Children: [field('A'), { ...field('B'), StringValue: 'same' }] }), session(i => i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue })] : []), { fields: { A: '1', B: 'same' } });
+      expect(res.ok && res.value.results.map(r => r.status)).toEqual(['confirmed', 'unchanged']);
+      expect(sent.map(i => i[0])).toEqual(['server:c[0]', 'server:c[1]', 'server:']);
+    });
+
+    it('not while the record itself holds a rejected value: BC would save nothing', async () => {
+      const { res, sent } = await run(open({ Children: [field('A'), field('B')] }), session(i => i.controlPath === 'server:c[0]' ? [echo('server:c[0]', { StringValue: i.newValue })] : [], () => true), { fields: { A: '1', B: '2' } });
+      expect(res.ok && res.value.results[0]!.status).toBe('notSaved');
+      expect(sent).toHaveLength(2);
+    });
+
+    it('keeps what the save changed on the line, so the next write compares with it', async () => {
+      const repo = line();
+      await run(repo, session(i => i.controlPath === 'server:' ? [echo('server:c[0]/cr/c[1]', { StringValue: '9' })] : typed(i)), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
+      const next = await run(repo, session(), { bookmark: 'B1', fields: { Quantity: '9' } });
+      expect(next.res.ok && next.res.value.results[0]).toMatchObject({ status: 'unchanged', previousValue: '9' });
+    });
+
+    it('a save that fails to reach BC fails the call', async () => {
+      const s = session(first([]));
+      const answer = s.invoke.getMockImplementation()!;
+      s.invoke.mockImplementation(async i => (i as SaveValueInteraction).controlPath === 'server:' ? err(new ProtocolError('timeout')) as never : answer(i));
+      expect((await run(open({ Children: [field('A'), field('B')] }), s, { fields: { A: '1', B: '2' } })).res.ok).toBe(false);
+    });
 
     it('an error of that save fails the call', async () => {
       const error = echo('server:', { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'OnModify refused' }] });

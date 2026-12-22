@@ -331,7 +331,8 @@ export function unlessUnsaved<T extends { status: WriteStatus; success: boolean;
 /**
  * BC took a value of the call that it was not asked to save: no write that asked came with or after
  * the last value BC echoed. A write without an echo proves nothing, since BC ignores one on a
- * control that takes no value, its request to save included.
+ * control that takes no value, its request to save included. That holds for `unchanged` too; where
+ * BC did save, asking again saves nothing more (`NavTransactionManager.Save`: not dirty since).
  */
 function saveStillOwed(results: readonly FieldWriteResult[]): boolean {
   return results.filter(r => r.echoed && r.commit !== undefined).at(-1)?.commit === 'left';
@@ -598,7 +599,7 @@ export class DataService {
       // The save raised a dialog (a rename confirm): what BC took waits for its answer.
       if (awaitsAnswer(saved.value ?? [])) {
         for (const [i, r] of results.entries()) {
-          if (r.echoed && r.commit) results[i] = { ...r, status: 'awaitingDialog', success: false, warning: 'Saving the record opened a dialog (see dialogsOpened), so the value is not saved yet. Answer it with bc_respond_dialog, then read the field back.' };
+          if (r.commit && r.status === 'confirmed') results[i] = { ...r, status: 'awaitingDialog', success: false, warning: 'Saving the record opened a dialog (see dialogsOpened), so the value is not saved yet. Answer it with bc_respond_dialog, then read the field back.' };
         }
       }
     }
@@ -617,13 +618,13 @@ export class DataService {
    * Ask BC to save the record itself, without writing a field: the field that was to ask did not
    * reach BC (an earlier field of the call made it read-only or hidden, so it was refused here, or
    * BC ignored it: `SaveValueInteraction.InvokeCore` returns before `CommitChanges` on a control
-   * that takes no value). A SaveValue on a row (`{repeater}/cr`) or on the form (`server:`) sets no
-   * value but runs `TransactionManager.Save` (decompiled BC 28.0; the web client sends the row one
-   * from its row editor, `RepeaterRowControl.save`). Writing an accepted field again would also
+   * that takes no value). A SaveValue on the form (`server:`) sets no value but saves its current
+   * record, the row just written on a list (decompiled BC 28.0, `LogicalForm.Save`). Not on the row
+   * (`{repeater}/cr`), as the web client's row editor does: BC ignores that one too once the whole
+   * list is read-only. Writing an accepted field again would also
    * save, but BC validates an equal value too (`NstDataAccess.ValidateField`), and running
-   * OnValidate twice can undo what the other fields set. On the form BC saves its parts first and
-   * stops when one fails (`LogicalForm.Save`), so with a rejected value in a part nothing is sent
-   * and the result is undefined.
+   * OnValidate twice can undo what the other fields set. BC saves the form's parts first and stops
+   * when one fails, so with a rejected value in a part nothing is sent and the result is undefined.
    */
   private async saveRecord(pageContextId: string, options: WriteFieldsOptions | undefined, row: string | undefined): Promise<Result<BCEvent[] | undefined, BCError>> {
     const ctx = this.repo.get(pageContextId);
@@ -631,14 +632,15 @@ export class DataService {
     const resolved = resolveSection(ctx, options?.sectionId, 'header');
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
     const { formId } = resolved.form;
-    const repeater = row !== undefined ? resolved.repeater : undefined;
-    if (!repeater && formId === ctx.rootFormId && [...ctx.forms.keys()].some(id => id !== formId && this.session.validationErrorsOn(id).length > 0)) return ok(undefined);
-    const interaction: SaveValueInteraction = { type: 'SaveValue', formId, controlPath: repeater ? `${repeater.controlPath}/cr` : 'server:', newValue: '' };
+    if (formId === ctx.rootFormId && [...ctx.forms.keys()].some(id => id !== formId && this.session.validationErrorsOn(id).length > 0)) return ok(undefined);
+    const interaction: SaveValueInteraction = { type: 'SaveValue', formId, controlPath: 'server:', newValue: '' };
     const result = await this.session.invoke(interaction, (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged');
     if (isErr(result)) return invokeFailed(result.error);
     this.repo.applyToPage(pageContextId, result.value);
+    const { repeater } = resolved;
     if (!repeater || row === undefined) return ok(result.value);
     this.trackRowErrors(formId, repeater.controlPath, row, result.value);
+    this.repo.setRowValues(pageContextId, formId, repeater.controlPath, row, currentRowValues(result.value, formId, ctx.rootFormId, repeater));
     return ok(result.value.map(e => this.withoutOtherRowsErrors(formId, row, e)));
   }
 
