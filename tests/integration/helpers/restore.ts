@@ -29,3 +29,12 @@ export async function restoreField(
   if (isErr(r)) throw new Error(`restore of "${fieldName}" to "${original}" failed: ${r.error.message}`);
   expectRestored(r.value, original);
 }
+
+/**
+ * BC took the write: it echoed a value that is not the old one put back. That includes a value BC
+ * completed or rounded (`adjusted`, where `success` is false) and one whose dialog is still open
+ * (`awaitingDialog`), which the caller answers next. A silent no-op or a revert is false.
+ */
+export function valueLanded(r: Pick<FieldWriteResult, 'status' | 'echoed'>): boolean {
+  return r.echoed === true && r.status !== 'reverted';
+}

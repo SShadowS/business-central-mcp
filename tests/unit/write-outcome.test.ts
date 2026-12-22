@@ -56,8 +56,9 @@ describe('classifyWrite', () => {
     expect(o).toMatchObject({ status: 'awaitingDialog', newValue: 'A' });
     expect(o.message).toContain('bc_respond_dialog');
     expect(isSuccessfulWrite(o.status)).toBe(false);
-    // An echo still decides: the value landed before the dialog.
-    expect(classifyWrite('X', { stringValue: 'A' }, { stringValue: 'X' }, text, { dialogOpened: true }).status).toBe('confirmed');
+    // A dialog the save raised (a rename confirm) comes with the echo: nothing is saved until the answer.
+    expect(classifyWrite('X', { stringValue: 'A' }, { stringValue: 'X' }, text, { dialogOpened: true }))
+      .toMatchObject({ status: 'awaitingDialog', newValue: 'X', previousValue: 'A' });
   });
 
   it('an unknown previous value is never unchanged, even for an empty write', () => {
@@ -103,6 +104,7 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['integer with thousands, typed value', '130450', { stringValue: '130,450', objectValue: 130450 }, { type: 'i32c' }],
     ['emptied number holds 0', '', { stringValue: '0.00', objectValue: 0 }, { type: 'dc' }],
     ['ambiguous display settled by a /Date(ms)/ value (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
+    ['a plain number that is one reading of an ambiguous display', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
     ['ambiguous text equal to the display', '1,000', { stringValue: '1,000' }, { type: 'dc' }],
     ['blank zero', '0', { stringValue: '', objectValue: 0 }, { type: 'dc' }],
     ['negative trailing sign', '-5', { stringValue: '5-' }, { type: 'dc' }],
@@ -144,7 +146,7 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['"1,000" read two ways, BC (en) took 1000', '1,000', { stringValue: '1,000.00', objectValue: 1000 }, { type: 'dc' }],
     ['an ambiguous display without a typed value', '2026-02-01', { stringValue: '02-01-2026' }, { type: 'dtc' }],
     ['an ambiguous request', '01/02/2026', { stringValue: '01-02-2026', objectValue: '2026-02-01T00:00:00Z' }, { type: 'dtc' }],
-    ['an ambiguous display without a typed value (integer)', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
+    ['a number that is no reading of the display', '13045', { stringValue: '130,450' }, { type: 'i32c' }],
     ['an unknown control type compares text only', '5', { stringValue: '5.00' }, {}],
   ] as const)('not the same: %s', (_label, requested, held, control) => {
     expect(sameValue(requested, held, control)).toBe(false);
@@ -227,7 +229,7 @@ const echo = (controlPath: string, changes: Record<string, unknown>): BCEvent =>
 
 /** A session whose SaveValue answer is `answer(interaction)`; SetCurrentRow answers nothing. */
 function session(answer: (i: SaveValueInteraction) => BCEvent[] = () => [], hasErrors = () => false) {
-  return { hasValidationErrors: vi.fn((_formId: string) => hasErrors()), invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? answer(i as SaveValueInteraction) : [])) };
+  return { validationErrorsOn: vi.fn((_formId: string) => (hasErrors() ? [{ controlPath: 'server:c[9]' }] : [])), invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? answer(i as SaveValueInteraction) : [])) };
 }
 
 const EMPLOYEE_CARD = {
@@ -287,9 +289,9 @@ describe('bc_write_data reports what BC did with each field', () => {
     const r1 = await new DataService(confirmed as never, repo, logger).writeField('pc', 'Quantity', '5', { bookmark: 'B1' });
     expect(r1.ok && r1.value).toMatchObject({ status: 'confirmed', newValue: '5.00', previousValue: '2' });
 
-    const reverted = session(() => [echo('server:c[0]/cr/c[0]', { StringValue: '2', ObjectValue: 2 })]);
+    const reverted = session(() => [echo('server:c[0]/cr/c[0]', { StringValue: '5.00', ObjectValue: 5 })]);
     const r2 = await new DataService(reverted as never, repo, logger).writeField('pc', 'Quantity', '7', { bookmark: 'B1' });
-    expect(r2.ok && r2.value).toMatchObject({ status: 'reverted', success: false, newValue: '2' });
+    expect(r2.ok && r2.value).toMatchObject({ status: 'reverted', success: false, newValue: '5.00' });
   });
 
   // Live BC Online 29.x: the type and Items of a row cell are only on its template,
@@ -392,6 +394,47 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
   });
 
+  it.each([
+    ['a wizard', 9], ['a StandardDialog', 10],
+  ])('not on a part of a table inside %s: its Cancel must still discard', async (_label, pageType) => {
+    const repo = open({ PageType: pageType, Children: [] });
+    repo.registerDiscoveredChildForm('pc', {
+      serverId: 'PART', caption: 'Lines', isSubForm: true, isPart: false,
+      controlTree: { t: 'lf', ServerId: 'PART', PageType: 4, IsSubForm: true, Children: [{ t: 'sc', Caption: 'X', Editable: true }] },
+    });
+    const sectionId = [...repo.get('pc')!.sections.values()].find(s => s.formId === 'PART')!.sectionId;
+    const s = session();
+    expect((await new DataService(s as never, repo, logger).writeField('pc', 'X', 'v', { sectionId })).ok).toBe(true);
+    expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+  });
+
+  it('not on a record BC has not inserted: a new card, or a draft row until BC gives it its bookmark', async () => {
+    const card = open({ Children: [{ t: 'sc', Caption: 'Name', Editable: true }] });
+    card.applyToPage('pc', [echo('server:', { Bookmark: 'DraftRecord1' })]);
+    const cs = session();
+    const cardData = new DataService(cs as never, card, logger);
+    await cardData.writeField('pc', 'Name', 'x');
+    card.applyToPage('pc', [echo('server:', { Bookmark: '15_REAL' })]);
+    await cardData.writeField('pc', 'Name', 'y');
+    expect(cs.invoke.mock.calls.map(c => (c[0] as SaveValueInteraction).alwaysCommitChange)).toEqual([undefined, true]);
+
+    const list = open({ PageType: 1, Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'Code', ColumnBinder: { Name: 'c' } }, { t: 'rcc', Caption: 'Description', ColumnBinder: { Name: 'd' } }] }] },
+      { path: 'server:c[0]', rows: [{ bookmark: 'DraftRecord7', cells: {} }] });
+    const ls = session(i => i.newValue === 'NEW'
+      ? [{ type: 'BookmarkChanged', formId: 'F1', controlPath: 'server:c[0]', previousBookmark: 'DraftRecord7', bookmark: 'REAL' } as BCEvent] : []);
+    await new DataService(ls as never, list, logger).writeFields('pc', { Description: 'text', Code: 'NEW' }, { bookmark: 'DraftRecord7' });
+    await new DataService(ls as never, list, logger).writeField('pc', 'Description', 'more', { bookmark: 'REAL' });
+    const saves = ls.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue');
+    expect(saves.map(i => i.alwaysCommitChange)).toEqual([undefined, undefined, true]);
+  });
+
+  it('not when the caller turns it off (bc_run_tests)', async () => {
+    const repo = open({ Children: [{ t: 'sc', Caption: 'X', Editable: true }] });
+    const s = session();
+    await new DataService(s as never, repo, logger).writeField('pc', 'X', 'v', { promptSave: false });
+    expect((s.invoke.mock.calls[0]![0] as SaveValueInteraction).alwaysCommitChange).toBeUndefined();
+  });
+
   it('not on a form BC runs modally (IsModal on the lf), even in a non-modal page context', async () => {
     const repo = open({ IsModal: true, Children: [{ t: 'sc', Caption: 'X', Editable: true }] });
     const s = session();
@@ -434,5 +477,99 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     };
     expect(params({ type: 'SaveValue', formId: 'F', controlPath: 'server:c[0]', newValue: 'v', alwaysCommitChange: true })).toEqual({ newValue: 'v', AlwaysCommitChange: true });
     expect(params({ type: 'SaveValue', formId: 'F', controlPath: 'server:c[0]', newValue: 'v' })).toEqual({ newValue: 'v' });
+  });
+});
+
+describe('line cells: the row is kept current and blocks only itself', () => {
+  const LINES = {
+    PageType: 1,
+    Children: [
+      { t: 'rc', Columns: ['Qty', 'Price'].map(c => ({ t: 'rcc', Caption: c, ColumnBinder: { Name: c } })),
+        CurrentRow: { t: 'rrc', Children: ['Qty', 'Price'].map(c => ({ t: 'dc', Caption: c, ColumnBinder: { Name: c } })) } },
+      { t: 'sc', Caption: 'Note', Editable: true, StringValue: '' },
+    ],
+  };
+  const cells = (q: string) => ({ Qty: { stringValue: q, objectValue: Number(q) }, Price: { stringValue: '1', objectValue: 1 } });
+  const openLines = () => open(LINES, { path: 'server:c[0]', rows: [{ bookmark: 'A', cells: cells('2') }, { bookmark: 'B', cells: cells('3') }] });
+  const cell = (n: number, StringValue: string) => echo(`server:c[0]/cr/c[${n}]`, { StringValue, ObjectValue: Number(StringValue) });
+
+  it('writing the same value twice is confirmed, then unchanged, and the row reads the new values', async () => {
+    const repo = openLines();
+    let first = true;
+    // The second column is a value BC recalculated in the same answer.
+    const s = session(() => { const r = first ? [cell(0, '5'), cell(1, '9')] : []; first = false; return r; });
+    const data = new DataService(s as never, repo, logger);
+    const statuses = [];
+    for (let i = 0; i < 2; i++) {
+      const r = await data.writeField('pc', 'Qty', '5', { bookmark: 'A' });
+      statuses.push(r.ok && r.value.status);
+    }
+    expect(statuses).toEqual(['confirmed', 'unchanged']);
+    const rows = data.readRows('pc');
+    expect(rows.ok && rows.value.map(r => r.cells)).toEqual([{ Qty: '5', Price: '9' }, { Qty: '3', Price: '1' }]);
+  });
+
+  it('a row BC re-sent after the echo wins over the echo', async () => {
+    const repo = openLines();
+    const s = session(() => [cell(0, '5'), { type: 'RowDelta', formId: 'F1', controlPath: 'server:c[0]', op: 'update', bookmark: 'A', cells: cells('6') } as BCEvent]);
+    const data = new DataService(s as never, repo, logger);
+    await data.writeField('pc', 'Qty', '5', { bookmark: 'A' });
+    const rows = data.readRows('pc');
+    expect(rows.ok && rows.value[0]!.cells['Qty']).toBe('6');
+  });
+
+  it('a rejected cell makes later writes to that row notSaved, not those to other rows or to the header', async () => {
+    const repo = openLines();
+    const PRICE = 'server:c[0]/cr/c[1]';
+    let errors: Array<{ controlPath: string }> = [];
+    const results = (items: unknown[]) => echo('server:', { ValidationResults: items });
+    const s = {
+      validationErrorsOn: () => errors,
+      invoke: vi.fn(async (i: { type: string; controlPath: string; newValue?: string }) => {
+        if (i.type !== 'SaveValue') return ok([]);
+        if (i.newValue === 'abc') {
+          errors = [{ controlPath: PRICE }];
+          return ok([results([{ Id: 1, Severity: 'Error', Description: 'Not a number', OriginatingControl: { formId: 'F1', controlPath: PRICE } }])]);
+        }
+        if (i.controlPath === PRICE) { errors = []; return ok([results([]), cell(1, i.newValue!)]); }
+        return ok([echo(i.controlPath, { StringValue: i.newValue })]);
+      }),
+    };
+    const op = new WriteDataOperation(new DataService(s as never, repo, logger), repo);
+    const write = async (fields: Record<string, string>, bookmark?: string) => {
+      const r = await op.execute({ pageContextId: 'pc', fields, bookmark });
+      return r.ok ? r.value.results.map(x => x.status) : r.error.code;
+    };
+    expect(await write({ Price: 'abc' }, 'A')).toBe('VALIDATION_ERROR');
+    expect(await write({ Qty: '7' }, 'A')).toEqual(['notSaved']);
+    expect(await write({ Qty: '8' }, 'B')).toEqual(['confirmed']);
+    expect(await write({ Price: '4' }, 'A')).toEqual(['confirmed']);
+    expect(await write({ Qty: '9' }, 'A')).toEqual(['confirmed']);
+  });
+
+  it('selecting the row: a dialog stops the write, an error fails the call, a re-sent error does neither', async () => {
+    const dialog = (MappingHint: string) => ({ type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint, Message: 'text from BC' } }) as BCEvent;
+    const run = async (onSelect: BCEvent[]) => {
+      const repo = openLines();
+      const s = { validationErrorsOn: () => [], invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'SetCurrentRow' ? onSelect : [cell(0, '5')])) };
+      const r = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', fields: { Qty: '5', Price: '2' }, bookmark: 'A' });
+      return { r, sent: s.invoke.mock.calls.length };
+    };
+    const asked = await run([dialog('ConfirmDialog')]);
+    expect(asked.sent).toBe(1);
+    expect(asked.r.ok && [asked.r.value.results.map(x => x.status), asked.r.value.dialogsOpened.length]).toEqual([['notSent', 'notSent'], 1]);
+    const failed = await run([dialog('ErrorDialog')]);
+    expect(failed.sent).toBe(1);
+    expect(!failed.r.ok && failed.r.error.message).toContain('text from BC');
+    const resent = await run([echo('server:', { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'old' }] })]);
+    expect(resent.r.ok).toBe(true);
+  });
+
+  it('after an error BC raised for one field, the rest is not sent and the call fails', async () => {
+    const repo = open({ Children: [{ t: 'sc', Caption: 'A', Editable: true }, { t: 'sc', Caption: 'B', Editable: true }] });
+    const s = session(() => [{ type: 'DialogOpened', formId: 'D1', controlTree: { MappingHint: 'ErrorDialog', Message: 'Save failed' } } as BCEvent]);
+    const r = await new WriteDataOperation(new DataService(s as never, repo, logger), repo).execute({ pageContextId: 'pc', fields: { A: '1', B: '2' } });
+    expect(!r.ok && r.error.code).toBe('BUSINESS_ERROR');
+    expect(s.invoke).toHaveBeenCalledTimes(1);
   });
 });

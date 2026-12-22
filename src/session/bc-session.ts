@@ -3,7 +3,7 @@ import { ok, err, isOk, isErr, type Result } from '../core/result.js';
 import { ProtocolError, TimeoutError, ModalReconcileError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import type { BCWebSocket } from '../connection/bc-websocket.js';
-import { SystemAction, type BCEvent, type BCInteraction, type EventPredicate, type PropertyChangedEvent } from '../protocol/types.js';
+import { SystemAction, type BCEvent, type BCInteraction, type EventPredicate, type PropertyChangedEvent, type ValidationResultItem } from '../protocol/types.js';
 import { EventDecoder } from '../protocol/event-decoder.js';
 import { InteractionEncoder, type EncodeContext } from '../protocol/interaction-encoder.js';
 import { decompressPayload } from '../protocol/decompression.js';
@@ -82,6 +82,8 @@ export class BCSession {
   private readonly modalStack = new ModalStack();
   /** Open forms whose own ValidationResults hold an error (`formHasErrors`). */
   private readonly formsWithErrors = new Set<string>();
+  /** Per form (a hosted part under its own id), the controls whose Error results it last reported. */
+  private readonly errorOrigins = new Map<string, Array<{ formId: string; controlPath?: string }>>();
   private dead = false;
   /**
    * Receives every event that belongs to no call's result (#91): what BC pushes between calls or
@@ -306,6 +308,7 @@ export class BCSession {
     this._openFormIds.clear();
     this.modalStack.clear();
     this.formsWithErrors.clear();
+    this.errorOrigins.clear();
     return ok(this.updateFormTracking(openResult.value));
   }
 
@@ -627,6 +630,7 @@ export class BCSession {
         const hasErrors = formHasErrors(event);
         if (hasErrors === true) this.formsWithErrors.add(event.formId);
         else if (hasErrors === false) this.formsWithErrors.delete(event.formId);
+        this.trackErrorOrigins(event);
       }
       if (isFormClosedChange(event) && this._openFormIds.has(event.formId)) {
         this.removeOpenForm(event.formId);
@@ -644,11 +648,27 @@ export class BCSession {
     this._openFormIds.delete(formId);
     this.modalStack.remove(formId);
     this.formsWithErrors.delete(formId);
+    this.errorOrigins.delete(formId);
   }
 
-  /** The form, or a part it hosts, has a field holding a value BC rejected (BC saves nothing meanwhile). */
-  hasValidationErrors(formId: string): boolean {
-    return this.formsWithErrors.has(formId);
+  /** Keep what a form's `server:` ValidationResults say about which controls hold a rejected value. */
+  private trackErrorOrigins(event: PropertyChangedEvent): void {
+    const results = event.changes['ValidationResults'];
+    if (event.controlPath !== 'server:' || results === undefined) return;
+    const holder = event.refFormId ?? event.formId;
+    const errors = (Array.isArray(results) ? results as Array<Partial<ValidationResultItem> | null> : [])
+      .filter(r => r?.Severity === 'Error')
+      .map(r => ({ formId: r?.OriginatingControl?.formId ?? holder, controlPath: r?.OriginatingControl?.controlPath }));
+    if (errors.length > 0) this.errorOrigins.set(holder, errors);
+    else this.errorOrigins.delete(holder);
+  }
+
+  /**
+   * The controls of this form that hold a value BC rejected, by the `OriginatingControl` BC names.
+   * A root form's results include its parts', so each error counts only for the form it came from.
+   */
+  validationErrorsOn(formId: string): ReadonlyArray<{ controlPath?: string }> {
+    return [...this.errorOrigins.values()].flat().filter(o => o.formId === formId);
   }
 
   /** Test seam: snapshot of the current modal stack (top-most last). */

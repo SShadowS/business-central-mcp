@@ -23,7 +23,7 @@ function open(pcId: string, formId: string, lf: Record<string, unknown>) {
 
 function service(repo: PageContextRepository, events: BCEvent[] = []) {
   const invoke = vi.fn(async (_interaction: { type: string }) => ok(events));
-  return { data: new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger), invoke };
+  return { data: new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), invoke };
 }
 
 const echo = (formId: string, controlPath: string, value: string): BCEvent =>
@@ -125,7 +125,7 @@ describe('dialogs and request pages', () => {
     const invoke = vi.fn(async (i: { type: string; controlPath?: string }) => ok(i.controlPath === 'server:c[0]/c[0]'
       ? [echo('RP1', 'server:c[0]/c[0]', '5')]
       : [echo('RP1', 'server:c[0]/c[1]', '01-01-2025')]));
-    const data = new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
     const op = new WriteDataOperation(data, repo);
     const res = await op.execute({ pageContextId: 'pc:rp', fields: { 'Maximum rows': '5', 'Starting date': '010125' } });
     expect(res.ok).toBe(true);
@@ -223,7 +223,7 @@ describe('DataService line cell writes', () => {
     const repo = lines();
     const invoke = vi.fn(async (interaction: { type: string }) =>
       ok(interaction.type === 'SaveValue' ? [echo('F1', 'server:c[0]/cr/c[0]', 'BIN1')] : []));
-    const data = new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
     const res = await data.writeField('pc:lines', 'Bin Code', 'BIN1', { bookmark: 'B1' });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -370,7 +370,7 @@ describe('a draft row re-keyed by BC mid-write', () => {
               ],
             } as BCEvent, echo('F1', interaction.controlPath, interaction.newValue!)]
           : [echo('F1', interaction.controlPath!, interaction.newValue!)]));
-    const op = new WriteDataOperation(new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger), repo);
+    const op = new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo);
     const res = await op.execute({ pageContextId: 'pc:inv', bookmark: 'DraftRecord1', fields: { Type: 'Item', 'No.': '1896-S', Quantity: '1' } });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.value.results.every(r => r.success)).toBe(true);

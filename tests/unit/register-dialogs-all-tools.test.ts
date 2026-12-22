@@ -106,7 +106,7 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
     const invoke = vi.fn(async () => ok([
       { type: 'PropertyChanged', formId: 'E3A', controlPath: 'server:c[0]/c[0]', changes: { StringValue: 'Office' } }, done,
     ] as BCEvent[]));
-    const write = await new WriteDataOperation(new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger), repo)
+    const write = await new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo)
       .execute({ pageContextId: dlg.pageContextId, fields: { 'Account Name': 'Office' } });
     expect(write.ok && write.value.allSucceeded).toBe(true);
     expect((invoke.mock.calls[0] as unknown[])[0]).toMatchObject({ type: 'SaveValue', formId: 'E3A' });
@@ -116,7 +116,7 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
     const repo = new PageContextRepository();
     makePage(repo, 'pc:card', 'CARD');
     const invoke = vi.fn(async () => ok([opened('C1', 'CARD', confirmTree), done]));
-    const result = await new WriteDataOperation(new DataService({ invoke, hasValidationErrors: () => false } as never, repo, logger), repo)
+    const result = await new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo)
       .execute({ pageContextId: 'pc:card', fields: { Name: 'x' } });
     expect(result.ok).toBe(true);
     if (!result.ok) return;

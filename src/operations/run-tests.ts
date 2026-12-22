@@ -166,11 +166,13 @@ export class RunTestsOperation {
       ];
       for (const [field, value] of writes) {
         if (value === undefined) continue;
-        const w = await this.data.writeField(pcId, field, String(value));
+        const w = await this.data.writeField(pcId, field, String(value), { promptSave: false });
         if (isErr(w)) return w;
-        // Abort when the value did not take; an adjusted one (BC normalised a filter) is BC's
-        // reading of it and the run goes on.
-        if (w.value.status !== 'adjusted' && !w.value.success) {
+        // Abort when the value did not take. An adjusted one (BC normalised a filter) is BC's reading
+        // of it. One BC answered with nothing is no failure when we never knew the field's value:
+        // writing '' to an empty field looks the same.
+        const unknownBefore = w.value.status === 'unconfirmed' && w.value.previousValue === undefined;
+        if (!w.value.success && w.value.status !== 'adjusted' && !unknownBefore) {
           return err(new ProtocolError(`Setting "${field}" to "${value}" failed (${w.value.status}): ${w.value.error ?? w.value.warning ?? 'BC rejected the value'}`));
         }
       }
