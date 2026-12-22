@@ -2,7 +2,7 @@ import { isOk, isErr, ok, err, type Result } from '../core/result.js';
 import { StaleContextError, type BCError } from '../core/errors.js';
 import type { DataService, FieldWriteResult } from '../services/data-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { detectChangedSections, registerDialogs, extractValidationErrors, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, extractValidationErrors, withoutClearedErrors, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
 import { classifyBusinessError, fieldMessages } from '../protocol/error-classifier.js';
 import { writeDataReplaySafe } from '../protocol/replay-safety.js';
 import { resolveSectionId } from '../protocol/section-resolver.js';
@@ -77,7 +77,9 @@ export class WriteDataOperation {
     });
     if (!isOk(result)) return result;
 
-    const { results, events } = result.value;
+    const { results } = result.value;
+    // A later field of the call can correct what an earlier one broke; only what still stands counts.
+    const events = withoutClearedErrors(result.value.events);
 
     // Classify business errors before building the ok output.
     const bizErr = classifyBusinessError(events, this.repo, input.keyBy);

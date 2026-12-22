@@ -135,7 +135,8 @@ function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): Operati
  * requires, from what it recorded: `success: false` was a field refused before sending, no echo means
  * BC never confirmed the value, and an echoed value is compared with the one asked for (kept in
  * `target.args.fields`). `newValue` was then only the request when BC had echoed nothing, so it is
- * dropped there. Only the report changes; the entry stays completed and is never re-run.
+ * dropped there. `replaySafe` follows today's rule too: only when every field is confirmed. Only the
+ * report changes; the entry stays completed and is never re-run.
  */
 function withWriteStatus(entry: OperationEntry): OperationEntry {
   const out = entry.result as { results?: unknown } | null | undefined;
@@ -149,7 +150,8 @@ function withWriteStatus(entry: OperationEntry): OperationEntry {
         : typeof request === 'string' && sameValue(request, { stringValue: newValue }, {}) ? 'confirmed' : 'adjusted';
     return { ...r, status, success: isSuccessfulWrite(status), ...(status === 'confirmed' || status === 'adjusted' ? { newValue } : {}) };
   });
-  return { ...entry, result: { ...out, results, allSucceeded: results.every(r => (r as { success?: unknown }).success === true) } };
+  const replaySafe = entry.replaySafe === true && results.every(r => (r as { status?: unknown }).status === 'confirmed');
+  return { ...entry, replaySafe, result: { ...out, results, allSucceeded: results.every(r => (r as { success?: unknown }).success === true), replaySafe } };
 }
 
 export class OperationLedger {

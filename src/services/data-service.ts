@@ -32,7 +32,7 @@ export interface FieldWriteResult {
   error?: string;
   /** Why the write is not a plain confirmation (adjusted, reverted, unconfirmed). */
   warning?: string;
-  /** Internal: the record a write asked BC to save at once, so `writeFields` checks whether it could. */
+  /** Internal: the record BC is asked to save with this call, so `writeFields` checks whether it could. */
   saves?: SavedRecord;
   events?: BCEvent[];
 }
@@ -49,6 +49,8 @@ export interface WriteFieldsOptions {
   keyBy?: KeyBy;
   /** false: never ask BC to save at once, for a page whose fields are only inputs (bc_run_tests). */
   promptSave?: boolean;
+  /** Internal: another field of the same call follows, and its write asks BC to save the record. */
+  moreFollow?: boolean;
 }
 
 export interface WriteFieldsResult {
@@ -203,6 +205,23 @@ function rowTargetError(
   return undefined;
 }
 
+/** The loaded row a call targets: a position in BC's rows, a bookmark, or a rowIndex into the rows bc_read_data shows. */
+function targetRow(rows: readonly RepeaterRow[], o: { bookmark?: string; rowIndex?: number; rawRowIndex?: number }): RepeaterRow | undefined {
+  if (o.bookmark) return rows.find(r => r.bookmark === o.bookmark);
+  if (o.rawRowIndex !== undefined) return rows[o.rawRowIndex];
+  return o.rowIndex !== undefined ? visibleRows(rows)[o.rowIndex] : undefined;
+}
+
+/**
+ * Why one row's cell takes no write: cells carry their own editable/enabled (DataLoaded, written
+ * only when false: LogicalControlSerializer.WriteDataValues), e.g. one locked line.
+ */
+function unwritableCellReasons(row: RepeaterRow, col: RepeaterColumnNode): string[] {
+  const cell = row.cells[col.columnBinder?.name ?? ''] as { editable?: unknown; enabled?: unknown } | undefined;
+  if (!cell || typeof cell !== 'object') return [];
+  return unwritableReasons({ editable: cell.editable === false ? false : undefined, enabled: cell.enabled === false ? false : undefined });
+}
+
 /** Page types whose record is saved on close anyway: no OK/Cancel whose meaning prompt saving would change. */
 const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet', 'ListPlus', 'CardPart', 'ListPart']);
 
@@ -214,9 +233,9 @@ const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet',
  * Not on a form that opts out (`IgnoreSaveValueToDatabasePromptly`, the Notes and Links cards),
  * an unbound or temporary-table form (nothing to save), or a dialog (modal page, request page,
  * wizard, confirmation): there Cancel discards what was written, and saving each value at once
- * would take that away.
+ * would take that away. `row` is the bookmark of the list row written, when it is one.
  */
-function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): boolean {
+function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?: string): boolean {
   if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;
@@ -227,14 +246,17 @@ function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext): bool
   // A record BC has not inserted yet is saved when you leave it, as before. Whether BC would hold
   // back a prompt save there depends on the page (AutoInsertPattern, DelayedInsert); where it does
   // not, the first value written would insert a half-filled record, e.g. one with a blank code.
-  if (isDraft(root.properties.bookmark) || isDraft(formRoot.properties.bookmark)) return false;
+  // A list form's own bookmark is its current row, so for a row of the page's own list only that row
+  // counts; a row of a part counts with the page's record above it (the lines of a new document).
+  if (row !== undefined ? isDraft(row) || (formRoot !== root && isDraft(root.properties.bookmark))
+    : isDraft(root.properties.bookmark) || isDraft(formRoot.properties.bookmark)) return false;
   return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
 }
 
 /** BC's placeholder bookmark for a record it has not inserted yet (`DraftRecordN`). */
 const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith('DraftRecord') === true;
 
-const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too.';
+const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
 function heldCell(cell: unknown): HeldValue | undefined {
@@ -285,8 +307,8 @@ export function recordHoldsRejectedValue(session: BCSession, formId: string): bo
  * BC does not save a record while one of its fields holds a rejected value: a later write is
  * echoed like any other, but asking to save it at once does not save it until that value is
  * corrected (live BC Online 29.x, card 5200). The block is the record's own
- * (`NavTransactionManager.Save(navRowEntry)` checks the row), so `blocked` is judged for the form
- * or row written, not for the page.
+ * (`NavTransactionManager.Save(navRowEntry)` -> `NavRowEntry.CanUpdate` -> `HasErrors`), so
+ * `blocked` is judged for the form or row written, not for the page.
  */
 export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, blocked: boolean): T {
   if (!blocked) return result;
@@ -439,12 +461,13 @@ export class DataService {
     const { stringValue, objectValue, hideValue } = fieldNode.properties;
     const previous: HeldValue | undefined = stringValue === undefined && objectValue === undefined ? undefined
       : { ...(stringValue !== undefined ? { stringValue } : {}), ...(objectValue !== undefined ? { objectValue } : {}), ...(hideValue ? { hideValue } : {}) };
+    const promptly = options?.promptSave !== false && commitsPromptly(form.root, ctx);
     const interaction: SaveValueInteraction = {
       type: 'SaveValue',
       formId: form.formId,
       controlPath: fieldNode.controlPath,
       newValue: optionWriteValue(fieldNode.type === 'bc' ? undefined : fieldNode.properties.options, value),
-      ...(options?.promptSave !== false && commitsPromptly(form.root, ctx) ? { alwaysCommitChange: true } : {}),
+      ...(promptly && !options?.moreFollow ? { alwaysCommitChange: true } : {}),
     };
 
     this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
@@ -463,7 +486,7 @@ export class DataService {
       fieldName,
       controlPath: fieldNode.controlPath,
       ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
-      ...(interaction.alwaysCommitChange ? { saves: { formId: form.formId } } : {}),
+      ...(promptly ? { saves: { formId: form.formId } } : {}),
       events,
     });
   }
@@ -509,14 +532,20 @@ export class DataService {
       if (index >= 0) options = { ...options, bookmark: undefined, rawRowIndex: index };
     }
     let dialogOpenedBy: string | undefined;
-    for (const [name, value] of Object.entries(fields)) {
+    const names = Object.keys(fields);
+    for (const [i, [name, value]] of Object.entries(fields).entries()) {
       // A field's write opened a dialog: the next SaveValue would hit the modal and recovery
       // would close it as No, so the remaining fields wait for the answer.
       if (dialogOpenedBy !== undefined) {
         results.push({ fieldName: name, controlPath: '', status: 'notSent', success: false, error: `Not written: writing '${dialogOpenedBy}' opened a dialog (see dialogsOpened). Answer it with bc_respond_dialog, then write this field again.` });
         continue;
       }
-      const result = await this.writeField(pageContextId, name, value, options);
+      // Only the last field that BC takes asks it to save: OnModify then sees the whole call, as
+      // when a user fills in the fields and leaves the record. A save between two fields that
+      // OnModify checks together would fail, and after a failed save BC refuses every further value
+      // of the record (`NavRowEntry.CreateSaveFailures` -> `ValidationBlocked`).
+      const moreFollow = names.slice(i + 1).some(n => this.wouldSend(pageContextId, n, options));
+      const result = await this.writeField(pageContextId, name, value, { ...options, moreFollow });
       if (isErr(result)) {
         // The value may have reached BC: fail the call (the replay ledger records it as
         // unknown) instead of a definite per-field failure, and send nothing more.
@@ -546,6 +575,23 @@ export class DataService {
     });
   }
 
+  /** The write of `name` would reach BC as things stand: the name resolves and nothing says read-only. */
+  private wouldSend(pageContextId: string, name: string, options: WriteFieldsOptions | undefined): boolean {
+    const ctx = this.repo.get(pageContextId);
+    const resolved = ctx && resolveSection(ctx, options?.sectionId, 'header');
+    if (!ctx || !resolved || 'error' in resolved) return false;
+    if (resolved.repeater && options && targetsRow(options)) {
+      const col = pickWriteColumn(resolved.repeater, name, options.keyBy);
+      if (isErr(col) || unwritableReasons(col.value.properties).length > 0) return false;
+      const row = targetRow(resolved.rows, options);
+      return row !== undefined && unwritableCellReasons(row, col.value).length === 0;
+    }
+    const field = pickWriteField(ctx, resolved, name, options?.keyBy);
+    if (isErr(field)) return false;
+    const root = resolved.form.root;
+    return unwritableReasons(field.value.properties, isEffectivelyVisible(root, field.value.controlPath, treeGroupVisibility(root))).length === 0;
+  }
+
   private async writeLineCell(
     pageContextId: string,
     formId: string,
@@ -555,16 +601,8 @@ export class DataService {
     value: string,
     options: WriteFieldsOptions,
   ): Promise<Result<FieldWriteResult, BCError>> {
-    let bookmark = options.bookmark;
-    if (!bookmark && options.rawRowIndex !== undefined) {
-      bookmark = rows[options.rawRowIndex]?.bookmark;
-    }
-    if (!bookmark && options.rowIndex !== undefined) {
-      // rowIndex counts the rows bc_read_data shows (empty draft rows left out).
-      const shown = visibleRows(rows);
-      // In range: writeField checked the target (rowTargetError) before calling here.
-      bookmark = shown[options.rowIndex]?.bookmark;
-    }
+    // In range: writeField checked the target (rowTargetError) before calling here.
+    const bookmark = options.bookmark || targetRow(rows, options)?.bookmark;
     if (!bookmark) return err(new ProtocolError('No bookmark or rowIndex provided for line cell write'));
 
     const picked = pickWriteColumn(repeater, fieldName, options.keyBy);
@@ -572,18 +610,13 @@ export class DataService {
     const col = picked.value;
     const reasons = unwritableReasons(col.properties);
     if (reasons.length > 0) return err(notWritableError('Column', fieldName, reasons, { pageContextId, controlPath: col.controlPath }));
-    // A row's cells carry their own editable/enabled (DataLoaded, written only when
-    // false: LogicalControlSerializer.WriteDataValues), e.g. one locked line.
     const row = rows.find(r => r.bookmark === bookmark);
     // BC answers SetCurrentRow on a bookmark it has not loaded with InvalidBookmarkException
     // and ends the session (#48), so refuse locally: rows mirror BC's loaded rows.
     if (!row) {
       return err(new InvalidBookmarkError(bookmark, { pageContextId }, false));
     }
-    const cell = row.cells[col.columnBinder?.name ?? ''] as { editable?: unknown; enabled?: unknown } | undefined;
-    const cellReasons = cell && typeof cell === 'object'
-      ? unwritableReasons({ editable: cell.editable === false ? false : undefined, enabled: cell.enabled === false ? false : undefined })
-      : [];
+    const cellReasons = unwritableCellReasons(row, col);
     if (cellReasons.length > 0) {
       return err(notWritableError('Column', fieldName, cellReasons.map(r => `${r} on this row`), { pageContextId, controlPath: col.controlPath, bookmark }));
     }
@@ -591,8 +624,6 @@ export class DataService {
     // missing cell is empty; any other missing cell is unknown.
     const previous = heldCell(row.cells[col.columnBinder?.name ?? ''])
       ?? (row.bookmark.startsWith('DraftRecord') ? { stringValue: '' } : undefined);
-    const pageCtx = this.repo.get(pageContextId);
-    const formRoot = pageCtx?.forms.get(formId)?.root;
 
     // Step 1: select the row
     const selectInteraction: SetCurrentRowInteraction = {
@@ -620,9 +651,13 @@ export class DataService {
     const colIndex = parseInt(match[1]!, 10);
     const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
     const cellControl = columnCell(repeater, col);
+    // Read after the selection, which can have moved the page off a draft row.
+    const pageCtx = this.repo.get(pageContextId);
+    const promptly = options.promptSave !== false && pageCtx !== undefined
+      && commitsPromptly(pageCtx.forms.get(formId)?.root, pageCtx, bookmark);
     const saveInteraction: SaveValueInteraction = {
       type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellControl.type === 'bc' ? undefined : cellControl.options, value),
-      ...(options.promptSave !== false && pageCtx && !isDraft(bookmark) && commitsPromptly(formRoot, pageCtx) ? { alwaysCommitChange: true } : {}),
+      ...(promptly && !options.moreFollow ? { alwaysCommitChange: true } : {}),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
@@ -647,7 +682,7 @@ export class DataService {
       fieldName,
       controlPath: cellPath,
       ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
-      ...(saveInteraction.alwaysCommitChange ? { saves: { formId, row: rowNow } } : {}),
+      ...(promptly ? { saves: { formId, row: rowNow } } : {}),
       events: allEvents,
     });
   }

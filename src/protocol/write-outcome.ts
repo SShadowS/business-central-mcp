@@ -215,7 +215,7 @@ function sameText(requested: string, shown: string): boolean {
  * - decimal/integer/progress: the number, read with '.' or ',' as the decimal separator;
  * - date/time: the date (day-month-year, month-day-year, or year-month-day with a 4-digit year
  *   first; 2- or 4-digit years; compact digits) and time of day.
- * A number or date that can be read two ways ("1,000" is 1000 or 1; "01-02-2026" is 1 Feb or
+ * A number or date that can be read two ways ("1,000" is 1000 or 1, "1.125" is 1.125 or 1125; "01-02-2026" is 1 Feb or
  * 2 Jan) matches only when the text equals BC's: BC reads it by its own locale, which may not be
  * what was meant. A date BC holds must be unambiguous too (its typed ObjectValue settles a display
  * that is not); a plain number may match either reading of BC's display ("1000" shown as "1,000").
@@ -280,7 +280,8 @@ function sameNumber(requested: string, held: HeldValue, shown: string): boolean 
 /**
  * The numbers a typed amount can mean: '.' or ',' as the decimal separator, the other one (or a
  * space, apostrophe or no-break space) as a thousands separator that must group by three.
- * "1,000" -> [1000, 1]; "1.5" -> [1.5]; "1.234,56" -> [1234.56]. Empty or non-numeric -> [].
+ * "1,000" -> [1000, 1]; "1.5" -> [1.5]; "0.125" -> [0.125] (no group starts with 0);
+ * "1.234,56" -> [1234.56]. Empty or non-numeric -> [].
  */
 export function numberCandidates(text: string): number[] {
   let t = text.replace(/[\s\u00a0\u202f']/g, '');
@@ -296,7 +297,7 @@ export function numberCandidates(text: string): number[] {
     const [intPart = '', frac = ''] = parts;
     if (frac.includes(group)) continue;
     const groups = intPart.split(group);
-    if (groups.length > 1 && (!/^\d{1,3}$/.test(groups[0]!) || groups.slice(1).some(g => !/^\d{3}$/.test(g)))) continue;
+    if (groups.length > 1 && (!/^[1-9]\d{0,2}$/.test(groups[0]!) || groups.slice(1).some(g => !/^\d{3}$/.test(g)))) continue;
     const digits = groups.join('');
     if (!/^\d*$/.test(digits) || !/^\d*$/.test(frac) || (digits === '' && frac === '')) continue;
     const n = Number(`${sign}${digits || '0'}${frac ? `.${frac}` : ''}`);

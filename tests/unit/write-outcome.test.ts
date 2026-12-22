@@ -105,6 +105,8 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['emptied number holds 0', '', { stringValue: '0.00', objectValue: 0 }, { type: 'dc' }],
     ['ambiguous display settled by a /Date(ms)/ value (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
     ['a plain number that is one reading of an ambiguous display', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
+    ['a fraction below one, comma display', '0.125', { stringValue: '0,125', objectValue: 0.125 }, { type: 'dc' }],
+    ['a fraction below one, rounded display', '0.125', { stringValue: '0.13', objectValue: 0.125 }, { type: 'dc' }],
     ['ambiguous text equal to the display', '1,000', { stringValue: '1,000' }, { type: 'dc' }],
     ['blank zero', '0', { stringValue: '', objectValue: 0 }, { type: 'dc' }],
     ['negative trailing sign', '-5', { stringValue: '5-' }, { type: 'dc' }],
@@ -347,6 +349,20 @@ describe('bc_write_data reports what BC did with each field', () => {
       expect(res.ok && res.value.results[0]).not.toHaveProperty('committed');
     });
 
+    it.each([
+      ['cleared by a later field of the call', [], true],
+      ['still there', [{ Id: 1, Severity: 'Error', Description: 'must have a value' }], false],
+    ])('a validation error %s decides the call', async (_label, last, passes) => {
+      const repo = open(saved);
+      const error = { Id: 1, Severity: 'Error', Description: 'must have a value' };
+      const s = session(i => [echo(i.controlPath, { StringValue: i.newValue }),
+        echo('server:', { ValidationResults: i.controlPath === 'server:c[1]' ? last : [error] })]);
+      const res = await new WriteDataOperation(new DataService(s as never, repo, logger), repo)
+        .execute({ pageContextId: 'pc', fields: { Employee: 'E002', 'Report Group': 'GRP1' } });
+      expect(res.ok).toBe(passes);
+      if (!res.ok) expect(res.error.code).toBe('VALIDATION_ERROR');
+    });
+
     it('an adjusted value stays adjusted and says that it is not saved', async () => {
       const repo = open(saved);
       const s = session(() => [echo('server:c[0]', { StringValue: 'OTHER' })], () => true);
@@ -376,6 +392,46 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     await data.writeField('pc', 'Qty', '1', { bookmark: 'B1' });
     const saves = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue');
     expect(saves.map(i => i.alwaysCommitChange)).toEqual([true, true]);
+  });
+
+  it('only with the last field of a call that BC takes, so OnModify sees the fields together', async () => {
+    const field = (Caption: string, more = {}) => ({ t: 'sc', Caption, Editable: true, StringValue: '', ...more });
+    const repo = open({ Children: [field('A'), field('B'), field('C', { Editable: false })] });
+    const s = session();
+    const r = await new DataService(s as never, repo, logger).writeFields('pc', { A: '1', B: '2', C: '3', Unknown: '4' });
+    const saves = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction);
+    expect(saves.map(i => [i.newValue, i.alwaysCommitChange])).toEqual([['1', undefined], ['2', true]]);
+    expect(r.ok && r.value.results.map(x => x.status)).toEqual(['unconfirmed', 'unconfirmed', 'notSent', 'notSent']);
+  });
+
+  it('on an existing list row although the list still stood on a new row', async () => {
+    const repo = open({ PageType: 1, Children: [{ t: 'rc', Columns: [{ t: 'rcc', Caption: 'Code', ColumnBinder: { Name: 'c' } }] }] },
+      { path: 'server:c[0]', rows: [{ bookmark: 'DraftRecord7', cells: {} }, { bookmark: 'REAL', cells: {} }] });
+    repo.applyToPage('pc', [echo('server:', { Bookmark: 'DraftRecord7' })]);
+    const s = session();
+    const data = new DataService(s as never, repo, logger);
+    await data.writeField('pc', 'Code', 'x', { bookmark: 'REAL' });
+    await data.writeField('pc', 'Code', 'y', { bookmark: 'DraftRecord7' });
+    const saves = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).filter(i => i.type === 'SaveValue');
+    expect(saves.map(i => i.alwaysCommitChange)).toEqual([true, undefined]);
+  });
+
+  it('not on a part whose own record is a draft (its Bookmark comes under the host form id)', async () => {
+    const repo = open({ Children: [] });
+    repo.registerDiscoveredChildForm('pc', {
+      serverId: 'PART', caption: 'Details', isSubForm: true, isPart: false,
+      controlTree: { t: 'lf', ServerId: 'PART', PageType: 3, IsSubForm: true, Children: [{ t: 'sc', Caption: 'X', Editable: true }] },
+    });
+    const sectionId = [...repo.get('pc')!.sections.values()].find(x => x.formId === 'PART')!.sectionId;
+    const s = session();
+    const data = new DataService(s as never, repo, logger);
+    const bookmark = (Bookmark: string) => repo.applyToPage('pc', [{ ...echo('server:', { Bookmark }), refFormId: 'PART' } as BCEvent]);
+    bookmark('DraftRecord1');
+    await data.writeField('pc', 'X', 'v', { sectionId });
+    bookmark('15_REAL');
+    await data.writeField('pc', 'X', 'w', { sectionId });
+    expect(s.invoke.mock.calls.map(c => (c[0] as SaveValueInteraction).alwaysCommitChange)).toEqual([undefined, true]);
+    expect(repo.get('pc')!.forms.get('F1')!.root.properties.bookmark).toBeUndefined();
   });
 
   it.each([
