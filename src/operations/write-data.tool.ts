@@ -14,12 +14,12 @@ Each result has a status, and success is true only for confirmed and unchanged:
 - unconfirmed: BC raised no error but reported no new value, so as far as BC told us the field still holds previousValue. The write most likely did not take; read the field back before relying on it.
 - awaitingDialog: the write, or saving it, opened a dialog (dialogsOpened, e.g. a confirm), so BC has not finished it. Answer it with bc_respond_dialog, then read the field. The fields after it in the same call are not sent (notSent); write them again after answering.
 - notSaved: the page holds the value, but BC saved nothing because another field of the same record (the card, or that line) still holds a value BC rejected earlier. Write a valid value to that field; this one is then saved with it. The warning says when a part of the page is what holds it.
-- notSent: refused before anything was sent (error says why: unknown name, or a field BC publishes as hidden, disabled or not editable, which BC would silently ignore). Other fields in the same call are still written.
+- notSent: the value was not sent (error says why: unknown name, or a field BC publishes as hidden, disabled or not editable, which BC would silently ignore). Other fields in the same call are still written.
 newValue is the value BC last reported for the field when it was written, never just the value you asked for; a later field of the call, or the table's code when the record is saved, can still change it, which a read shows. allSucceeded is true only when every field succeeded.
 
 When BC saves the record: on an existing record of a regular page (card, list, document, worksheet, and their parts) once, at the end of the call, so confirmed values are in the database when it returns and the table's OnModify code sees all of them together. Three exceptions, where confirmed means only that the page holds the value:
-- A new record BC has not inserted yet (a new card, or a newRowBookmark row) is never saved early, so no half-filled record appears. BC inserts it by its own rules, at the latest when you leave it.
-- Lines of a page that inserts them when you leave them (DelayedInsert, e.g. sales order lines), existing ones included, are normally saved when you leave the line: write to another line, or close the page.
+- A new record BC has not inserted yet (a new card, or a newRowBookmark row) is not saved with the call, so writing to it does not insert it half-filled. BC inserts it by its own rules, at the latest when you leave it.
+- Some pages save a row only when you leave it (DelayedInsert pages, by BC's own rule). On sales order lines this has differed between BC servers: an existing line was saved at once on one and only on leaving it on another. To be sure a line is saved, write to another line or close the page.
 - A call that stops early because a dialog opened saves the values already written with the next write, or when you leave the record.
 What you write on a dialog (modal page, request page, wizard) is saved by its OK/Finish and discarded by its Cancel.
 

@@ -262,10 +262,25 @@ describe('DataService line cell writes', () => {
     } as BCEvent]);
     const { data, invoke } = service(repo);
     const locked = await data.writeField('pc:lines', 'Bin Code', 'X', { bookmark: 'B1' });
-    expect(locked.ok).toBe(false);
-    if (!locked.ok) expect(locked.error.message).toContain('not editable (Editable=false) on this row');
-    expect(invoke).not.toHaveBeenCalled();
+    expect(locked.ok && locked.value).toMatchObject({ status: 'notSent', success: false, error: expect.stringContaining('not editable (Editable=false) on this row') });
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow']);
     expect((await data.writeField('pc:lines', 'Bin Code', 'X', { rowIndex: 1 })).ok).toBe(true);
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow', 'SetCurrentRow', 'SaveValue']);
+  });
+
+  it.each(['B1', 'DraftRecord1'])('a cell that reads not editable only until its row is current is written (%s)', async (bookmark) => {
+    // Live bc29, Sales Order 42: "Type" on every line but the current one, new rows included.
+    const row = (cell: Record<string, unknown>, change: string) => ({
+      type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+      rows: [{ [change]: [0, { bookmark, cells: { bin: { stringValue: 'A', ...cell } } }] }],
+    }) as BCEvent;
+    const repo = lines();
+    repo.applyToPage('pc:lines', [row({ editable: false }, 'DataRowInserted')]);
+    const invoke = vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? [echo('F1', 'server:c[0]/cr/c[0]', 'X')] : [row({}, 'DataRowUpdated')]));
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
+    const res = await data.writeField('pc:lines', 'Bin Code', 'X', { bookmark });
+    expect(res.ok && res.value).toMatchObject({ status: 'confirmed', previousValue: 'A' });
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow', 'SaveValue']);
   });
 });
 
