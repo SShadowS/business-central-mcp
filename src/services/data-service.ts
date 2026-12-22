@@ -51,7 +51,7 @@ export interface WriteFieldsOptions {
   keyBy?: KeyBy;
   /** false: never ask BC to save at once, for a page whose fields are only inputs (bc_run_tests). */
   promptSave?: boolean;
-  /** Internal: another field of the same call follows, and its write asks BC to save the record. */
+  /** Internal: another field of the same call follows, so saving the record is left to it (or to `saveRecord`). */
   moreFollow?: boolean;
 }
 
@@ -128,11 +128,11 @@ export function optionWriteValue(
 }
 
 
+const notWritable = (kind: 'Field' | 'Column', name: string, reasons: string[], sent: string): string =>
+  `${kind} '${name}' is ${reasons.join(' and ')}, so it cannot be written. BC ignores a write to such a control without an error; ${sent}.`;
+
 function notWritableError(kind: 'Field' | 'Column', name: string, reasons: string[], context: Record<string, unknown>): ProtocolError {
-  return new ProtocolError(
-    `${kind} '${name}' is ${reasons.join(' and ')}, so it cannot be written. BC ignores a write to such a control without an error; nothing was sent.`,
-    { ...context, reasons },
-  );
+  return new ProtocolError(notWritable(kind, name, reasons, 'nothing was sent'), { ...context, reasons });
 }
 
 /** Why a rowIndex names no row: the rows that are loaded, and how to reach a new line. */
@@ -216,7 +216,10 @@ function targetRow(rows: readonly RepeaterRow[], o: { bookmark?: string; rowInde
 
 /**
  * Why one row's cell takes no write: cells carry their own editable/enabled (DataLoaded, written
- * only when false: LogicalControlSerializer.WriteDataValues), e.g. one locked line.
+ * only when false: LogicalControlSerializer.WriteDataValues), e.g. one locked line. Only the
+ * current row's flags count: BC can send a row that is not current with `editable: false` on a cell
+ * it takes once the row is selected, and re-sends the row then (live bc29, "Type" on the lines of
+ * page 42).
  */
 function unwritableCellReasons(row: RepeaterRow, col: RepeaterColumnNode): string[] {
   const cell = row.cells[col.columnBinder?.name ?? ''] as { editable?: unknown; enabled?: unknown } | undefined;
@@ -333,13 +336,16 @@ export function unlessUnsaved<T extends { status: WriteStatus; success: boolean;
 }
 
 /**
- * BC took a value of the call that it was not asked to save: no write that asked came with or after
- * the last value BC echoed. A write without an echo proves nothing, since BC ignores one on a
+ * BC was not asked to save the call: no write asked at all (the last field stayed locked), or none
+ * that came with or after the last value BC echoed. A write without an echo proves nothing, since BC ignores one on a
  * control that takes no value, its request to save included. That holds for `unchanged` too; where
  * BC did save, asking again saves nothing more (`NavTransactionManager.Save`: not dirty since).
  */
 function saveStillOwed(results: readonly FieldWriteResult[]): boolean {
-  return results.filter(r => r.echoed && r.commit !== undefined).at(-1)?.commit === 'left';
+  const left = results.filter(r => r.commit !== undefined);
+  // Without an echo too: an earlier call that a dialog stopped can have left the record unsaved.
+  if (left.length > 0 && left.every(r => r.commit === 'left')) return true;
+  return left.filter(r => r.echoed).at(-1)?.commit === 'left';
 }
 
 const errorTexts = (e: BCEvent): string[] => extractValidationErrors([e]).filter(r => r.Severity === 'Error').map(r => r.Description ?? '');
@@ -566,11 +572,13 @@ export class DataService {
         results.push({ fieldName: name, controlPath: '', status: 'notSent', success: false, error: `Not written: writing '${dialogOpenedBy}' opened a dialog (see dialogsOpened). Answer it with bc_respond_dialog, then write this field again.` });
         continue;
       }
-      // Only the last field that BC takes asks it to save: OnModify then sees the whole call, as
+      // Only the last field of the call asks BC to save: OnModify then sees the whole call, as
       // when a user fills in the fields and leaves the record. A save between two fields that
       // OnModify checks together would fail, and after a failed save BC refuses every further value
-      // of the record (`NavRowEntry.CreateSaveFailures` -> `ValidationBlocked`).
-      const moreFollow = names.slice(i + 1).some(n => this.wouldSend(pageContextId, n, options));
+      // of the record (`NavRowEntry.CreateSaveFailures` -> `ValidationBlocked`). A later field counts
+      // even while it is read-only, since this write can unlock it (live bc29, page 30: Reordering
+      // Policy, then Reorder Quantity); when it stays locked, `saveRecord` below does the asking.
+      const moreFollow = names.slice(i + 1).some(n => this.namesField(pageContextId, n, options));
       const result = await this.writeField(pageContextId, name, value, { ...options, moreFollow });
       if (isErr(result)) {
         // The value may have reached BC: fail the call (the replay ledger records it as
@@ -621,7 +629,7 @@ export class DataService {
 
   /**
    * Ask BC to save the record itself, without writing a field: the field that was to ask did not
-   * reach BC (an earlier field of the call made it read-only or hidden, so it was refused here, or
+   * reach BC (it is read-only or hidden, perhaps through an earlier field of the call, so it was refused here, or
    * BC ignored it: `SaveValueInteraction.InvokeCore` returns before `CommitChanges` on a control
    * that takes no value). A SaveValue on the form (`server:`) sets no value but saves its current
    * record, the row just written on a list (decompiled BC 28.0, `LogicalForm.Save`). Not on the row
@@ -651,21 +659,15 @@ export class DataService {
     return ok(result.value.map(e => this.withoutOtherRowsErrors(formId, rowNow, e)));
   }
 
-  /** The write of `name` would reach BC as things stand: the name resolves and nothing says read-only. */
-  private wouldSend(pageContextId: string, name: string, options: WriteFieldsOptions | undefined): boolean {
+  /** `name` is a field or column of the call's section, whatever it takes right now. */
+  private namesField(pageContextId: string, name: string, options: WriteFieldsOptions | undefined): boolean {
     const ctx = this.repo.get(pageContextId);
     const resolved = ctx && resolveSection(ctx, options?.sectionId, 'header');
     if (!ctx || !resolved || 'error' in resolved) return false;
-    if (resolved.repeater && options && targetsRow(options)) {
-      const col = pickWriteColumn(resolved.repeater, name, options.keyBy);
-      if (isErr(col) || unwritableReasons(col.value.properties).length > 0) return false;
-      const row = targetRow(resolved.rows, options);
-      return row !== undefined && unwritableCellReasons(row, col.value).length === 0;
-    }
-    const field = pickWriteField(ctx, resolved, name, options?.keyBy);
-    if (isErr(field)) return false;
-    const root = resolved.form.root;
-    return unwritableReasons(field.value.properties, isEffectivelyVisible(root, field.value.controlPath, treeGroupVisibility(root))).length === 0;
+    const picked: Result<unknown, ProtocolError> = resolved.repeater && targetsRow(options)
+      ? pickWriteColumn(resolved.repeater, name, options?.keyBy)
+      : pickWriteField(ctx, resolved, name, options?.keyBy);
+    return !isErr(picked);
   }
 
   private async writeLineCell(
@@ -692,15 +694,6 @@ export class DataService {
     if (!row) {
       return err(new InvalidBookmarkError(bookmark, { pageContextId }, false));
     }
-    const cellReasons = unwritableCellReasons(row, col);
-    if (cellReasons.length > 0) {
-      return err(notWritableError('Column', fieldName, cellReasons.map(r => `${r} on this row`), { pageContextId, controlPath: col.controlPath, bookmark }));
-    }
-    // The cell's value before the write, from the row BC loaded. A new (DraftRecord) row's
-    // missing cell is empty; any other missing cell is unknown.
-    const previous = heldCell(row.cells[col.columnBinder?.name ?? ''])
-      ?? (row.bookmark.startsWith('DraftRecord') ? { stringValue: '' } : undefined);
-
     // Step 1: select the row
     const selectInteraction: SetCurrentRowInteraction = {
       type: 'SetCurrentRow', formId, controlPath: repeater.controlPath, key: bookmark,
@@ -720,6 +713,20 @@ export class DataService {
         error: 'Not written: selecting the row opened a dialog (see dialogsOpened). Answer it with bc_respond_dialog, then write this field again.',
       });
     }
+    // BC re-sends the row when it becomes the current one: that is the row the write goes to.
+    const current = this.repo.get(pageContextId)?.forms.get(formId)?.rows.get(repeater.controlPath)?.find(r => r.bookmark === bookmark) ?? row;
+    const cellReasons = unwritableCellReasons(current, col);
+    if (cellReasons.length > 0) {
+      return ok({
+        // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome.
+        fieldName, controlPath: col.controlPath, status: 'notSent', success: false, events: selectResult.value.filter(e => !hasErrorResults(e)),
+        error: notWritable('Column', fieldName, cellReasons.map(r => `${r} on this row`), 'the row was selected, but the value was not sent'),
+      });
+    }
+    // The cell's value before the write. A new (DraftRecord) row's missing cell is empty; any other
+    // missing cell is unknown.
+    const previous = heldCell(current.cells[col.columnBinder?.name ?? ''])
+      ?? (isDraft(bookmark) ? { stringValue: '' } : undefined);
 
     // Step 2: address the column's cell in the current row
     const match = col.controlPath.match(/co\[(\d+)\]/);

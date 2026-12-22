@@ -403,14 +403,33 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
     expect(saves.map(i => i.alwaysCommitChange)).toEqual([true, true]);
   });
 
-  it('only with the last field of a call that BC takes, so OnModify sees the fields together', async () => {
+  it('only with the last field of a call, so OnModify sees the fields together', async () => {
     const field = (Caption: string, more = {}) => ({ t: 'sc', Caption, Editable: true, StringValue: '', ...more });
     const repo = open({ Children: [field('A'), field('B'), field('C', { Editable: false })] });
     const s = session();
     const r = await new DataService(s as never, repo, logger).writeFields('pc', { A: '1', B: '2', C: '3', Unknown: '4' });
     const saves = s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction);
-    expect(saves.map(i => [i.newValue, i.alwaysCommitChange])).toEqual([['1', undefined], ['2', true]]);
+    // C is read-only now, but B could have unlocked it, so neither asked. BC is asked in the end even
+    // without an echo: an earlier call that a dialog stopped can have left the record unsaved.
+    expect(saves.map(i => [i.controlPath, i.newValue, i.alwaysCommitChange])).toEqual([['server:c[0]', '1', undefined], ['server:c[1]', '2', undefined], ['server:', '', undefined]]);
     expect(r.ok && r.value.results.map(x => x.status)).toEqual(['unconfirmed', 'unconfirmed', 'notSent', 'notSent']);
+  });
+
+  it('saves once when the first field unlocks the last one', async () => {
+    // Live bc29, Item Card 30: Reordering Policy enables Reorder Quantity.
+    const repo = open({ Children: [{ t: 'sc', Caption: 'Policy', StringValue: '' }, { t: 'sc', Caption: 'Quantity', Editable: false, StringValue: '' }] });
+    const s = session(i => [echo(i.controlPath, { StringValue: i.newValue }), ...(i.controlPath === 'server:c[0]' ? [echo('server:c[1]', { Editable: true })] : [])]);
+    const r = await new DataService(s as never, repo, logger).writeFields('pc', { Policy: 'Fixed', Quantity: '5' });
+    expect(r.ok && r.value.results.map(x => x.status)).toEqual(['confirmed', 'confirmed']);
+    expect(s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).map(i => [i.controlPath, i.alwaysCommitChange])).toEqual([['server:c[0]', undefined], ['server:c[1]', true]]);
+  });
+
+  it('saves through the form when the last field is read-only all along', async () => {
+    const repo = open({ Children: [{ t: 'sc', Caption: 'A', StringValue: '' }, { t: 'sc', Caption: 'B', Editable: false, StringValue: '' }] });
+    const s = session(i => i.controlPath === 'server:' ? [] : [echo(i.controlPath, { StringValue: i.newValue })]);
+    const r = await new DataService(s as never, repo, logger).writeFields('pc', { A: '1', B: '2' });
+    expect(r.ok && r.value.results.map(x => x.status)).toEqual(['confirmed', 'notSent']);
+    expect(s.invoke.mock.calls.map(c => c[0] as SaveValueInteraction).map(i => [i.controlPath, i.alwaysCommitChange])).toEqual([['server:c[0]', undefined], ['server:', undefined]]);
   });
 
   describe('when an earlier field keeps the last one from asking, BC is asked to save the record itself', () => {

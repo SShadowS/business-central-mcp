@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an error), `unconfirmed` (no error and no new value: the field still holds the previous one),
   `awaitingDialog` (the write, or saving it, opened a dialog; whether the value is kept depends on
   the answer, and the call's later fields are not sent), `notSaved` (the page holds the value, but BC saves nothing while
-  another field of the same record holds a rejected value) or `notSent` (refused before sending). `success` and `allSucceeded` are true only for `confirmed`
+  another field of the same record holds a rejected value) or `notSent` (the value was not sent). `success` and `allSucceeded` are true only for `confirmed`
   and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
   answer with an error was `success: true`, a write BC answered with the previous value was
   `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,
@@ -38,12 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could read two ways ("1,000", "1.125", "01-02-2026") is only confirmed when it equals BC's display.
 - On regular pages (card, list, document, worksheet and their parts) BC now saves the record with
   the last field of a `bc_write_data` call (`AlwaysCommitChange`, as the web client sends when "save
-  values promptly" is on), so the table's OnModify sees all fields of the call. When an
-  earlier field makes that last one read-only or hidden, BC is asked to save the record itself. Before, a card kept the written values until it closed, so a second
+  values promptly" is on), so the table's OnModify sees all fields of the call. When that
+  last one is or becomes read-only or hidden, BC is asked to save the record itself. Before, a card kept the written values until it closed, so a second
   page on the same record showed the old values, and a session that ended first lost them. A save
-  error now answers the write itself. DelayedInsert pages (every row, e.g. sales order lines), new records not yet
+  error now answers the write itself. Pages that save a row only when you leave it (DelayedInsert), new records not yet
   inserted, the Notes and Links cards, unbound and temporary-table forms, and dialogs (modal
   pages, request pages, wizards, whose Cancel still discards) keep BC's save-on-leave behaviour.
+- `bc_write_data` refused a cell as "not editable on this row" when only the row not being selected
+  made it so, e.g. "Type" on every sales line but the current one, new lines included. The row is
+  now selected before the cell is judged.
 
 ### Fixed
 
