@@ -18,8 +18,8 @@ Each result has a status, and success is true only for confirmed and unchanged:
 newValue is the value BC last reported for the field when it was written, never just the value you asked for; a later field of the call, or the table's code when the record is saved, can still change it, which a read shows. allSucceeded is true only when every field succeeded.
 
 When BC saves the record: on an existing record of a regular page (card, list, document, worksheet, and their parts) once, at the end of the call, so confirmed values are in the database when it returns and the table's OnModify code sees all of them together. Three exceptions, where confirmed means only that the page holds the value:
-- A new record BC has not inserted yet (a new card, or a newRowBookmark row) is not saved with the call, so writing to it does not insert it half-filled. BC inserts it by its own rules, at the latest when you leave it.
-- Some pages save a row only when you leave it (DelayedInsert pages, by BC's own rule). On sales order lines this has differed between BC servers: an existing line was saved at once on one and only on leaving it on another. To be sure a line is saved, write to another line or close the page.
+- A new record BC has not inserted yet (a new card, or a newRowBookmark row) is not saved with the call, so writing to it does not insert it half-filled. BC inserts it by its own rules, at the latest when you leave it; writing a header field can also insert a line you have started.
+- Some pages save a row only when you leave it (DelayedInsert pages, by BC's own rule). On sales order lines it depends on the column: seen live, Quantity saved the line at once, Qty. to Ship only when the page closed. To be sure a line is saved, write to another line or close the page.
 - A call that stops early because a dialog opened saves the values already written with the next write, or when you leave the record.
 What you write on a dialog (modal page, request page, wizard) is saved by its OK/Finish and discarded by its Cancel.
 
