@@ -207,10 +207,17 @@ describe('LookupService.select', () => {
   });
 
   it('a reused lookup whose rows we do not have is an error, never an empty list', async () => {
-    const { s } = session([], { stub: [] });
-    await s.invoke({ type: 'InvokeAction', systemAction: 110 } as never, () => true);
-    const r = await new LookupService(s, page(''), createNullLogger()).lookup('pc', 'Report Group');
-    expect(!r.ok && r.error.message).toContain('no longer has the rows');
+    // The advice follows from whether BC closed it on our cancel: then the next Lookup is a full form.
+    for (const [cancel, advice] of [[[lookupClosed], 'repeat the call, which opens it anew'], [[], 'bc_close_page']] as const) {
+      const { s, sent } = session([], { stub: [], cancel: [...cancel] });
+      await s.invoke({ type: 'InvokeAction', systemAction: 110 } as never, () => true);
+      const repo = page('');
+      const r = await new LookupService(s, repo, createNullLogger()).lookup('pc', 'Report Group');
+      expect(!r.ok && r.error.message).toContain('no longer has the rows');
+      expect(!r.ok && r.error.message).toContain(advice);
+      expect(sent.filter(i => i.systemAction === 340)).toHaveLength(1);
+      expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
+    }
   });
 
   // Live BC Online 29: `State` 0, all controls, no rows.

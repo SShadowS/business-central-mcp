@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
+- `bc_lookup` answers `FIELD_NOT_FOUND` for an unknown field (its names are in
+  `availableFields`, were in `lookupableFields`), and `INPUT_VALIDATION_ERROR` for a field without a
+  lookup or with an AL OnLookup trigger. They were `PROTOCOL_ERROR`, though nothing had been sent.
 - `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
   a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
   already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded

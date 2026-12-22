@@ -38,6 +38,7 @@ import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
 import { commitsPromptly, recordHoldsRejectedValue, savesByItself, unlessUnsaved } from './data-service.js';
 import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
+import { formClosed } from '../protocol/replay-safety.js';
 import { formHidden, isReusedLookup, lookupContextId, lookupDismissed, openedClosed } from '../protocol/lookup-context.js';
 import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
 
@@ -467,9 +468,15 @@ export class LookupService {
       // with the changes this answer brings.
       const kept = this.repo.getByFormId(lookupFormId);
       if (kept?.pageContextId !== lookup.lookupPcId) {
-        await this.cancelLookup(lookup);
+        // LookupCancel closes it and drops it from BC's cache (`LookupCachePattern.LookupForm_FormClosing`),
+        // so the next Lookup brings a full form. A context of its own first: cancelLookup skips a
+        // lookup without one as closed already.
+        this.repo.create(lookup.lookupPcId, lookupFormId, { ownerPageContextId: pageContextId });
+        const closed = formClosed(await this.cancelLookup(lookup), lookupFormId);
         return err(new ProtocolError(
-          `BC reopened a lookup of "${fieldCaption}" that this server no longer has the rows of, so its rows are unknown. Close the page with bc_close_page, open it again and repeat the call.`,
+          `BC reopened a lookup of "${fieldCaption}" that this server no longer has the rows of, so its rows are unknown. Nothing was chosen. ` + (closed
+            ? 'The lookup was closed: repeat the call, which opens it anew. The page can stay open.'
+            : 'BC did not close it: close the page with bc_close_page, open it again and repeat the call.'),
         ));
       }
       this.repo.setHidden(lookup.lookupPcId, false);
