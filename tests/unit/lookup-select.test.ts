@@ -234,6 +234,16 @@ describe('LookupService.select', () => {
     }
   });
 
+  it('a lookup its search closes is an error, and no cancel goes to the closed form', async () => {
+    const closed = { type: 'FormClosed', formId: LOOKUP_FORM } as BCEvent;
+    for (const call of [(s: LookupService) => s.lookup('pc', 'Report Group', { search: 'x' }), (s: LookupService) => s.select('pc', 'Report Group', 'bm-jr', { search: 'x' })]) {
+      const { s, sent } = session([], { search: [closed] });
+      const r = await call(new LookupService(s, page(''), createNullLogger()));
+      expect(!r.ok && r.error.message).toContain('closed before its rows could be read');
+      expect(sent.some(i => i.systemAction === 340)).toBe(false);
+    }
+  });
+
   it('a row taken only by the cancel is reported: the echo reaches the page', async () => {
     const repo = page('AJ');
     const { s } = session([], { cancel: [lookupClosed, fieldEcho('JR')] });

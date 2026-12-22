@@ -36,7 +36,7 @@ import { fields as treeFields, groupVisibility as treeGroupVisibility, repeaters
 import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
-import { commitsPromptly, recordHoldsRejectedValue, unlessUnsaved } from './data-service.js';
+import { commitsPromptly, recordHoldsRejectedValue, savesByItself, unlessUnsaved } from './data-service.js';
 import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
 import { formHidden, isReusedLookup, lookupContextId, lookupDismissed, openedClosed } from '../protocol/lookup-context.js';
 import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
@@ -183,8 +183,9 @@ export class LookupService {
       }
 
       const lookupForm = this.repo.get(lookupPcId)?.forms.get(lookupFormId);
-      const repeater = lookupForm ? treeRepeaters(lookupForm.root).values().next().value : undefined;
-      if (!lookupForm || !repeater) {
+      if (!lookupForm) return err(lookupGone(fieldCaption));
+      const repeater = treeRepeaters(lookupForm.root).values().next().value;
+      if (!repeater) {
         return err(new InputValidationError([{ path: 'field', message: `The lookup of "${fieldCaption}" has no list of rows to choose from. Nothing was chosen.` }]));
       }
       // Backstop for the editable check: a preview lookup's rows open the related card.
@@ -267,7 +268,7 @@ export class LookupService {
           ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
           echoed: echo !== undefined,
           ...(outcome.message ? { warning: outcome.message } : {}),
-        }, alwaysCommit && recordHoldsRejectedValue(this.session, rootFormId)),
+        }, ctx !== undefined && savesByItself(ctx.forms.get(rootFormId)?.root, ctx) && recordHoldsRejectedValue(this.session, rootFormId)),
         selected,
         ...(dialogOpened && !lookupDismissed(events, lookupFormId) ? { lookupOpen: { pageContextId: lookupPcId, formId: lookupFormId } } : {}),
         messages,
@@ -284,6 +285,12 @@ export class LookupService {
    */
   private async cancelLookup(lookup: OpenLookup): Promise<BCEvent[]> {
     let events: BCEvent[] = [];
+    // BC closed it already (its FormClosed dropped the context): a request for a form BC no longer
+    // has can leave the session opening every later lookup closed.
+    if (!this.repo.get(lookup.lookupPcId)) {
+      this.session.removeOpenForm(lookup.lookupFormId);
+      return events;
+    }
     try {
       const cancelled = await this.session.invoke(
         { type: 'InvokeAction', formId: lookup.lookupFormId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
