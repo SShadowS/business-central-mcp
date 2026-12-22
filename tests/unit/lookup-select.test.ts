@@ -213,6 +213,27 @@ describe('LookupService.select', () => {
     expect(!r.ok && r.error.message).toContain('no longer has the rows');
   });
 
+  // Live BC Online 29: `State` 0, all controls, no rows.
+  it('a lookup BC sends already closed is an error, never an empty list, and nothing more is sent', async () => {
+    const run = async (call: (svc: LookupService) => Promise<{ ok: boolean; error?: unknown }>, State: number, more: BCEvent[]) => {
+      const repo = page('AJ');
+      const { s, sent, removeOpenForm } = session([]);
+      (s.invoke as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (i: Sent) => {
+        sent.push(i);
+        return ok([{ type: 'FormCreated', formId: LOOKUP_FORM, isReload: false, controlTree: { ...lookupLf([]), State } }, ...more, completed] as BCEvent[]);
+      });
+      const r = await call(new LookupService(s, repo, createNullLogger()));
+      expect((r.error as Error | undefined)?.message).toContain('closed the lookup of "Report Group" as it opened it');
+      expect(sent.map(i => i.systemAction)).toEqual([110]);
+      expect(removeOpenForm).toHaveBeenCalledWith(LOOKUP_FORM);
+      expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
+    };
+    for (const [State, more] of [[0, []], [2, [lookupClosed]]] as Array<[number, BCEvent[]]>) {
+      await run(svc => svc.lookup('pc', 'Report Group'), State, more);
+      await run(svc => svc.select('pc', 'Report Group', 'bm-jr'), State, more);
+    }
+  });
+
   it('a row taken only by the cancel is reported: the echo reaches the page', async () => {
     const repo = page('AJ');
     const { s } = session([], { cancel: [lookupClosed, fieldEcho('JR')] });

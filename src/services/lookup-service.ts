@@ -38,7 +38,7 @@ import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
 import { commitsPromptly, recordHoldsRejectedValue, unlessUnsaved } from './data-service.js';
 import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
-import { formHidden, isReusedLookup, lookupContextId, lookupDismissed } from '../protocol/lookup-context.js';
+import { formHidden, isReusedLookup, lookupContextId, lookupDismissed, openedClosed } from '../protocol/lookup-context.js';
 import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
 
 /** Same row shape as a page section's rows. */
@@ -436,6 +436,19 @@ export class LookupService {
       ));
     }
     const lookupFormId = lookupFormCreated.formId;
+    // The form BC sent is closed already, so there is nothing to read, choose or cancel. Its missing
+    // rows say nothing about the table: an error, never an empty list.
+    if (openedClosed(lookupFormCreated.controlTree, lookupResult.value, lookupFormId)) {
+      this.session.removeOpenForm(lookupFormId);
+      this.repo.remove(lookupContextId(lookupFormId));
+      const refused = await this.refusal(pageContextId, fieldCaption, lookupResult.value);
+      if (refused) return err(refused);
+      const said = collectMessages(events).map(m => m.text).join(' ');
+      return err(new ProtocolError(
+        `BC closed the lookup of "${fieldCaption}" as it opened it, so its rows are unknown. Nothing was chosen. If other lookups fail the same way, this BC session no longer opens them and has to be restarted.${said ? ` BC said: ${said}` : ''}`,
+        { pageContextId, field: fieldCaption },
+      ));
+    }
 
     // 8. Register the lookup form as a page context of its own
     const lookup: OpenLookup = {
@@ -508,10 +521,10 @@ export class LookupService {
 
     // 12. Collect rows
     const lookupCtx = this.repo.get(lookupPcId);
-    if (!lookupCtx) return ok({ rows: [], returned: 0, truncated: false });
+    if (!lookupCtx) return err(lookupGone(fieldCaption));
 
     const lookupForm = lookupCtx.forms.get(lookupFormId);
-    if (!lookupForm) return ok({ rows: [], returned: 0, truncated: false });
+    if (!lookupForm) return err(lookupGone(fieldCaption));
 
     const repeatersMap = treeRepeaters(lookupForm.root);
     const repeaterEntry = repeatersMap.values().next();
@@ -584,6 +597,9 @@ export class LookupService {
     });
   }
 }
+
+/** The lookup closed while it was read (a search, say): its rows are unknown, not none. */
+const lookupGone = (field: string): ProtocolError => new ProtocolError(`The lookup of "${field}" closed before its rows could be read, so they are unknown. Repeat the call.`);
 
 /** Like `refusal`, with the lookup form open: cancelling the lookup closes a dialog too, so there is nothing left to answer. */
 function refusedWhileOpen(field: string, events: BCEvent[]): BCError | null {

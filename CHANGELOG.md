@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
 - `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
-  the session on the next call. A failed `search` returned unfiltered rows; it is now an error.
+  the session on the next call. A failed `search` returned unfiltered rows, and a
+  lookup BC closed as it opened it an empty list; both are now errors.
 - `bc_close_page` said `closed: true` when the page's `OnQueryClosePage` refused with an error. It
   now says `closed: false`, with the error in `messages`, and the page stays usable.
 - `bc_run_report` and `bc_upload_file` returned success when the report or the upload raised an

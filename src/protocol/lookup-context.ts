@@ -26,7 +26,15 @@ export function formHidden(events: readonly BCEvent[], formId: string): boolean 
 export const lookupDismissed = (events: readonly BCEvent[], formId: string): boolean => formClosed(events, formId) || formHidden(events, formId);
 
 /**
- * A `LookupFormReady` for a lookup BC reuses: `{ t, ServerId, State }` without the controls, since
+ * BC answered Lookup with a form that is already closed again: `State` 0 in the `LookupFormReady`,
+ * with the controls but no rows (live BC Online 29), or in a change of the same answer.
+ */
+export function openedClosed(controlTree: unknown, events: readonly BCEvent[], formId: string): boolean {
+  return (typeof controlTree === 'object' && controlTree !== null && (controlTree as { State?: unknown }).State === 0) || formClosed(events, formId);
+}
+
+/**
+ * A `LookupFormReady` for a lookup BC reuses: `{ t, ServerId, Query, PageType }` (live) without the controls, since
  * the client is expected to still have the form.
  */
 export function isReusedLookup(controlTree: unknown): boolean {
