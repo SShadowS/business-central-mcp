@@ -689,7 +689,8 @@ export class DataService {
       fieldName,
       controlPath: cellPath,
       ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
-      ...(options.promptSave !== false && pageCtx !== undefined && savesByItself(pageCtx.forms.get(formId)?.root, pageCtx) ? { saves: { formId, row: rowNow } } : {}),
+      // Not a new row: BC inserts it when you leave it, without the rejected value (live, page 42).
+      ...(options.promptSave !== false && !isDraft(rowNow) && pageCtx !== undefined && savesByItself(pageCtx.forms.get(formId)?.root, pageCtx) ? { saves: { formId, row: rowNow } } : {}),
       events: allEvents,
     });
   }
