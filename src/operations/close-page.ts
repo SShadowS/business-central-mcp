@@ -3,7 +3,7 @@ import { InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { registerDialogs, type OpenedDialog } from '../protocol/mutation-result.js';
+import { allMessages, registerDialogs, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
 
 export interface ClosePageInput {
   pageContextId: string;
@@ -12,12 +12,15 @@ export interface ClosePageInput {
 export interface ClosePageOutput {
   /**
    * True when the page is closed. False when a dialog (e.g. "discard these changes?" after a
-   * rejected value) blocked the close: the page stays open until that dialog is answered.
+   * rejected value) blocked the close, or the page's AL refused it (`messages` has the error):
+   * the page stays open.
    */
   closed: boolean;
   /** A save/discard dialog blocking the close, with its own pageContextId for bc_respond_dialog. */
   dialogsOpened: OpenedDialog[];
   requiresDialogResponse: boolean;
+  /** What the page's close triggers said: AL `Message()` texts and errors. */
+  messages: ShownMessage[];
   /**
    * True when no dialog blocked the close: CloseForm on an already-closed form
    * is a server-side no-op (verified live, cronus29). False while a
@@ -59,11 +62,13 @@ export class ClosePageOperation {
     const dialogsOpened = this.repo.get(input.pageContextId)
       ? await registerDialogs(this.repo, input.pageContextId, result.value.events)
       : [];
+    const closed = this.repo.get(input.pageContextId) === undefined;
     return ok({
-      closed: this.repo.get(input.pageContextId) === undefined,
+      closed,
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
-      replaySafe: dialogsOpened.length === 0,
+      messages: allMessages(result.value.events),
+      replaySafe: closed && dialogsOpened.length === 0,
     });
   }
 }

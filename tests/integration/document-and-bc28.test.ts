@@ -149,7 +149,7 @@ describe('Document Page Workflows (BC27)', () => {
           const drillResult = await navigationService.drillDown(state.pageContextId, bookmark);
           if (isOk(drillResult)) {
             const { targetPageContext } = unwrap(drillResult);
-            const targetPageState = derivePageState(targetPageContext);
+            const targetPageState = derivePageState(targetPageContext!);
             openedPages.push(targetPageState.pageContextId);
             console.error(`[D1] Drill down SUCCESS! target pageContextId=${targetPageState.pageContextId}`);
             console.error(`[D1] target pageType=${targetPageState.pageType}, formId=${targetPageState.formId}`);
@@ -304,7 +304,7 @@ describe('Document Page Workflows (BC27)', () => {
             const drillResult = await navigationService.drillDown(state.pageContextId, bookmark);
             if (isOk(drillResult)) {
               const { targetPageContext } = unwrap(drillResult);
-              const targetPageState = derivePageState(targetPageContext);
+              const targetPageState = derivePageState(targetPageContext!);
               openedPages.push(targetPageState.pageContextId);
               console.error(`[D3] Drill down SUCCESS! pageType=${targetPageState.pageType}`);
 
@@ -481,7 +481,7 @@ describe('BC28 Cross-Version Tests', () => {
       const drillResult = await navigationService.drillDown(listState.pageContextId, bookmark);
       if (isOk(drillResult)) {
         const { targetPageContext } = unwrap(drillResult);
-        const targetPageState = derivePageState(targetPageContext);
+        const targetPageState = derivePageState(targetPageContext!);
         openedPages.push(targetPageState.pageContextId);
         console.error(`[B1] Drill down SUCCESS! pageType=${targetPageState.pageType}`);
         console.error(`[B1] target fields: ${targetPageState.controlTree.length}`);
