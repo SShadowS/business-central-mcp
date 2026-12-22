@@ -483,6 +483,14 @@ describe('prompt save: SaveValue asks BC to save the record (AlwaysCommitChange)
       expect(next.res.ok && next.res.value.results[0]).toMatchObject({ status: 'unchanged', previousValue: '9' });
     });
 
+    it('the same when the save renames the row', async () => {
+      const repo = line();
+      const renamed = { type: 'BookmarkChanged', formId: 'F1', controlPath: 'server:c[0]', previousBookmark: 'B1', bookmark: 'B2' } as BCEvent;
+      await run(repo, session(i => i.controlPath === 'server:' ? [renamed, echo('server:c[0]/cr/c[1]', { StringValue: '9' })] : typed(i)), { bookmark: 'B1', fields: { Type: 'Comment', Quantity: '5' } });
+      const next = await run(repo, session(), { bookmark: 'B2', fields: { Quantity: '9' } });
+      expect(next.res.ok && next.res.value.results[0]).toMatchObject({ status: 'unchanged' });
+    });
+
     it('a save that fails to reach BC fails the call', async () => {
       const s = session(first([]));
       const answer = s.invoke.getMockImplementation()!;
