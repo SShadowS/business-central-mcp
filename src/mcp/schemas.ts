@@ -535,13 +535,14 @@ export const LookupOutputSchema = z.object({
 
 export const LookupSelectOutputSchema = z.object({
   field: z.string(),
-  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'awaitingDialog', 'notSaved']),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unconfirmed', 'awaitingDialog', 'notSaved']),
   success: z.boolean(),
   newValue: z.string().optional(),
   previousValue: z.string().optional(),
   echoed: z.boolean(),
   warning: z.string().optional(),
   selected: SectionRow,
+  lookupOpen: z.object({ pageContextId: z.string(), formId: z.string() }).optional(),
   changedSections: z.array(z.string()),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),

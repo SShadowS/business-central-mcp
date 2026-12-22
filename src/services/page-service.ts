@@ -179,6 +179,8 @@ export class PageService {
       // On a throw, closeRefused stays false so a context dangling on a dead
       // form is still cleaned up (avoids stale-context errors on later calls).
       if (!closeRefused) {
+        // BC closes the lookups it kept hidden for the page's fields with the page.
+        for (const formId of this.repo.lookupFormsOf(pageContextId)) this.session.removeOpenForm(formId);
         this.repo.remove(pageContextId);
         this.logger.info(`Page closed: ${pageContextId}`);
       } else {

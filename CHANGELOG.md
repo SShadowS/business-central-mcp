@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the field from that record. Use it when typing the code with `bc_write_data` does not take.
   The result reports the field like `bc_write_data` (`status`, `newValue`, `previousValue`) plus
   the chosen row; a bookmark the lookup has not loaded is refused with `INVALID_BOOKMARK` before
-  any row is chosen. `bc_lookup` itself still never changes the field.
+  any row is chosen. A lookup a dialog keeps open is returned as `lookupOpen` and can be cancelled
+  with `bc_respond_dialog`. `bc_lookup` itself still never changes the field.
 - `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
   while opening, as `bc_execute_action` does (#105). They were dropped.
 - `messages` also on `bc_navigate`, `bc_close_page`, `bc_run_report`, `bc_wizard_navigate` and

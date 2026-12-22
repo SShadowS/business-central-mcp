@@ -6,7 +6,8 @@
  * and saved it (a second card on the same customer shows it while the first is open). Restores
  * the original value in finally and asserts the restore landed.
  *
- * Protocol under test (decompiled BC 28.0, not yet run live): SetCurrentRow on the lookup
+ * Protocol under test (decompiled BC 28.0; the selection ran live on BC Online 29.x, this file has
+ * not run yet): SetCurrentRow on the lookup
  * repeater, then InvokeAction SystemAction 0 on `{repeater}/cr` with Data { AlwaysCommit: true }
  * (CloseLookupAction -> NavLookupForm.CloseLookup -> NavLinkBinder.UpdateLinkFromRecord).
  *
@@ -71,7 +72,7 @@ describe('bc_lookup_select (DESTRUCTIVE, sets a customer\'s Salesperson Code)', 
     return treeFields(ctx.forms.get(ctx.rootFormId)!.root).find(f => f.properties.caption === FIELD)?.properties.stringValue ?? '';
   };
 
-  it('chooses a lookup row: BC sets the field from it and saves the record', async () => {
+  it('chooses a lookup row: BC sets the field from it and saves the record', async (t) => {
     const list = unwrap(await openPageOp.execute({ pageId: '22' }));
     openedPages.push(list.pageContextId);
     const bookmark = unwrap(dataService.readRows(list.pageContextId))[0]!.bookmark;
@@ -86,19 +87,22 @@ describe('bc_lookup_select (DESTRUCTIVE, sets a customer\'s Salesperson Code)', 
     const original = valueOf(card);
     const rows = unwrap(await lookupService.lookup(card, FIELD)).rows;
     const target = rows.find(r => !Object.values(r.cells).includes(original));
-    if (!target) { console.error(`Skip: the ${FIELD} lookup has no row other than '${original}'`); return; }
+    if (!target) return t.skip(`the ${FIELD} lookup has no row other than '${original}'`);
     const code = Object.values(target.cells).find((c): c is string => typeof c === 'string' && c !== '')!;
 
-    const openForms = session.openFormIds.size;
     try {
       const chosen = unwrap(await selectOp.execute({ pageContextId: card, field: FIELD, bookmark: target.bookmark }));
       expect(chosen).toMatchObject({ status: 'confirmed', success: true, echoed: true, previousValue: original, selected: { bookmark: target.bookmark } });
       expect(Object.values(target.cells)).toContain(chosen.newValue);
       expect(valueOf(card)).toBe(chosen.newValue);
-      // The lookup form is no longer tracked as open.
-      expect(session.openFormIds.size).toBe(openForms);
-      // A cached lookup is reused on the next Lookup: it must still list rows.
-      expect(unwrap(await lookupService.lookup(card, FIELD)).rows.length).toBeGreaterThan(0);
+      // The next Lookup lists the same rows, whether BC closed the lookup or hid it for reuse.
+      console.error(`Lookup after the choice: ${repo.lookupFormsOf(card).length > 0 ? 'hidden, kept for reuse' : 'closed'}`);
+      const again = unwrap(await lookupService.lookup(card, FIELD)).rows;
+      expect(again.map(r => r.bookmark)).toEqual(rows.map(r => r.bookmark));
+      // And after a search: the filter must not stick to a reused lookup.
+      const found = unwrap(await lookupService.lookup(card, FIELD, { search: code })).rows;
+      expect(found.map(r => r.bookmark)).toContain(target.bookmark);
+      expect(unwrap(await lookupService.lookup(card, FIELD)).rows.map(r => r.bookmark)).toEqual(rows.map(r => r.bookmark));
 
       // Saved at once (AlwaysCommit): a second card on the customer shows it.
       const reader = await openCard(false);

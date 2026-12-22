@@ -324,7 +324,7 @@ export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open.
 
 export class InvalidBookmarkError extends BCError {
   public readonly bookmark: string;
-  /** False when the bookmark was refused locally and nothing reached BC: the session and its pages are intact. */
+  /** False when we refused the bookmark and it never reached BC: the session and its pages are intact. */
   public readonly sent: boolean;
   /** The next step for a local refusal, when LOCAL_BOOKMARK_HINT (a page section's rows) does not fit. */
   public readonly hint?: string;

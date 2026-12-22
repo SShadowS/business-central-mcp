@@ -10,10 +10,12 @@ import { LookupSelectOperation } from '../../src/operations/lookup-select.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { createNullLogger } from '../../src/core/logger.js';
-import { ok } from '../../src/core/result.js';
-import { InvalidBookmarkError } from '../../src/core/errors.js';
+import { ok, err } from '../../src/core/result.js';
+import { InvalidBookmarkError, ProtocolError } from '../../src/core/errors.js';
 import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
 import { classifyChoice } from '../../src/protocol/write-outcome.js';
+import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
+import { fields as treeFields } from '../../src/protocol/form-views.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
 const LOOKUP_FORM = 'lookup-form-99';
@@ -56,15 +58,27 @@ function page(value = '', extra: Record<string, unknown> = {}): PageContextRepos
 
 const completed: BCEvent = { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] };
 const lookupClosed: BCEvent = { type: 'PropertyChanged', formId: LOOKUP_FORM, controlPath: 'server:', changes: { State: 0 } } as BCEvent;
+const hidden: BCEvent = { type: 'PropertyChanged', formId: LOOKUP_FORM, controlPath: 'server:', changes: { State: 3 } } as BCEvent;
+const confirm: BCEvent = { type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent;
 const fieldEcho = (value: string): BCEvent => ({ type: 'PropertyChanged', formId: CARD_FORM, controlPath: FIELD_PATH, changes: { StringValue: value } }) as BCEvent;
 
 interface Sent { type: string; formId?: string; controlPath?: string; systemAction?: number; key?: string; newValue?: string; namedParameters?: Record<string, unknown> }
 
 /** A session: Lookup=110 opens the lookup form; the row's default action answers `chosen`. */
-function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unknown[]; rejected?: boolean } = {}) {
+function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unknown[]; rejected?: boolean; cancel?: BCEvent[]; edit?: BCEvent[]; lookup?: BCEvent[]; search?: BCEvent[] | 'fails'; stub?: BCEvent[] } = {}) {
   const sent: Sent[] = [];
+  let lookups = 0;
   const invoke = vi.fn(async (i: Sent) => {
     sent.push(i);
+    if (i.type === 'InvokeAction' && i.systemAction === 40) return ok([...(opts.edit ?? []), completed]);
+    if (i.type === 'InvokeAction' && i.systemAction === 340) return ok([...(opts.cancel ?? []), completed]);
+    if (i.type === 'SaveValue' && opts.search) return opts.search === 'fails' ? err(new ProtocolError('BC refused the search')) : ok([...opts.search, completed]);
+    if (i.type === 'InvokeAction' && i.systemAction === 110 && opts.stub && lookups++ > 0) {
+      return ok([{ type: 'FormCreated', formId: LOOKUP_FORM, isReload: false, controlTree: { t: 'lf', ServerId: LOOKUP_FORM, State: 1, IsReused: true } }, ...opts.stub, completed] as BCEvent[]);
+    }
+    if (i.type === 'InvokeAction' && i.systemAction === 110 && opts.lookup) {
+      return ok([{ type: 'FormCreated', formId: LOOKUP_FORM, isReload: false, controlTree: lookupLf([row('bm-jr', 'JR', 'John Roberts')]) }, ...opts.lookup, completed] as BCEvent[]);
+    }
     if (i.type === 'InvokeAction' && i.systemAction === 110) {
       return ok([{ type: 'FormCreated', formId: LOOKUP_FORM, isReload: false, controlTree: lookupLf(opts.rows ?? [row('bm-aj', 'AJ', 'Anika Jensen'), row('bm-jr', 'JR', 'John Roberts')]) }, completed] as BCEvent[]);
     }
@@ -142,15 +156,82 @@ describe('LookupService.select', () => {
     expect(sent.find(i => i.type === 'SaveValue')).toMatchObject({ formId: LOOKUP_FORM, newValue: 'Zara' });
   });
 
-  it('a lookup BC caches is hidden (State 3), not closed: the row is taken and nothing is cancelled', async () => {
+  it('a lookup BC caches is hidden (State 3), not closed: the row is taken, nothing is cancelled and the form is kept', async () => {
     const repo = page('');
-    const hidden: BCEvent = { type: 'PropertyChanged', formId: LOOKUP_FORM, controlPath: 'server:', changes: { State: 3 } } as BCEvent;
     const { s, sent, removeOpenForm } = session([hidden, fieldEcho('JR')]);
     const r = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
     expect(r.ok && r.value).toMatchObject({ status: 'confirmed', newValue: 'JR' });
     expect(sent.some(i => i.systemAction === 340)).toBe(false);
-    expect(removeOpenForm).toHaveBeenCalledWith(LOOKUP_FORM);
+    expect(removeOpenForm).not.toHaveBeenCalled();
+    expect(repo.getByFormId(LOOKUP_FORM)).toBeDefined();
+    // Our bookkeeping, not a page the caller opened, and gone with the page.
+    expect(repo.listPageContextIds()).toEqual(['pc']);
+    repo.remove('pc');
     expect(repo.getByFormId(LOOKUP_FORM)).toBeUndefined();
+  });
+
+  it('a reused lookup sent without controls keeps the rows, the changes in the answer included', async () => {
+    const repo = page('');
+    const reloaded = { type: 'DataLoaded', formId: LOOKUP_FORM, controlPath: 'server:c[0]', currentRowOnly: false, rows: [{ DataRowInserted: [0, row('bm-zz', 'ZZ', 'Zara Zane')] }] } as unknown as BCEvent;
+    for (const [stub, codes] of [[[], ['AJ', 'JR']], [[reloaded], ['ZZ']]] as const) {
+      const svc = new LookupService(session([hidden, fieldEcho('JR')], { stub: [...stub], cancel: [hidden] }).s, repo, createNullLogger());
+      expect((await svc.select('pc', 'Report Group', 'bm-jr')).ok).toBe(true);
+      const again = await svc.lookup('pc', 'Report Group');
+      expect(again.ok && again.value.rows.map(r => r.cells.Code)).toEqual(codes);
+    }
+  });
+
+  it('a reused lookup whose rows we do not have is an error, never an empty list', async () => {
+    const { s } = session([], { stub: [] });
+    await s.invoke({ type: 'InvokeAction', systemAction: 110 } as never, () => true);
+    const r = await new LookupService(s, page(''), createNullLogger()).lookup('pc', 'Report Group');
+    expect(!r.ok && r.error.message).toContain('no longer has the rows');
+  });
+
+  it('a row taken only by the cancel is reported: the echo reaches the page', async () => {
+    const repo = page('AJ');
+    const { s } = session([], { cancel: [lookupClosed, fieldEcho('JR')] });
+    const r = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    expect(r.ok && r.value).toMatchObject({ status: 'confirmed', newValue: 'JR', previousValue: 'AJ' });
+    expect(treeFields(repo.get('pc')!.forms.get(CARD_FORM)!.root)[0]!.properties.stringValue).toBe('JR');
+  });
+
+  it('an error while the lookup stays open is BC\'s own text, and the lookup is cancelled', async () => {
+    const dialog = { type: 'DialogOpened', formId: 'E1', controlTree: { t: 'lmd', ServerId: 'E1', MappingHint: 'ErrorDialog', Message: 'The group is blocked.' } } as BCEvent;
+    for (const [chosen, cancel] of [[[dialog], []], [[], [dialog]]] as const) {
+      const { s, sent } = session([...chosen], { cancel: [...cancel] });
+      const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+      expect(!r.ok && r.error.code).toBe('BUSINESS_ERROR');
+      expect(!r.ok && r.error.message).toContain('The group is blocked.');
+      expect(sent.filter(i => i.systemAction === 340)).toHaveLength(1);
+    }
+  });
+
+  it('a pending error of another field does not fail the choice', async () => {
+    const other: BCEvent = { type: 'PropertyChanged', formId: CARD_FORM, controlPath: 'server:', changes: { ValidationResults: [{ Id: 1, Severity: 'Error', Description: 'Bad e-mail.', OriginatingControl: { formId: CARD_FORM, controlPath: 'server:c[0]/c[9]' } }] } } as BCEvent;
+    const { s } = session([lookupClosed, other, fieldEcho('JR')], { rejected: true });
+    const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    expect(r.ok && r.value).toMatchObject({ status: 'notSaved', newValue: 'JR' });
+  });
+
+  it('a failed search is an error: no row is chosen', async () => {
+    const { s, sent } = session([lookupClosed, fieldEcho('JR')], { search: 'fails' });
+    const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr', { search: 'John' });
+    expect(!r.ok && r.error.message).toContain('BC refused the search');
+    expect(sent.some(i => i.systemAction === 0)).toBe(false);
+  });
+
+  it('stops when BC raises an error or a dialog at Lookup or search, and returns the messages of every step', async () => {
+    const said = (text: string, messageType = 'Information') => ({ type: 'MessageToShow', formId: '', text, messageType }) as unknown as BCEvent;
+    for (const opts of [{ lookup: [said('No.', 'Error')] }, { search: [said('No.', 'Error')] }, { lookup: [confirm] }, { search: [confirm] }]) {
+      const { s, sent } = session([lookupClosed, fieldEcho('JR')], opts);
+      const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr', { search: 'John' });
+      expect(!r.ok && r.error.code).toBe('BUSINESS_ERROR');
+      expect(sent.some(i => i.systemAction === 0)).toBe(false);
+    }
+    const { s } = session([lookupClosed, fieldEcho('JR'), said('chosen')], { lookup: [said('opened')], search: [said('searched')] });
+    const r = await new LookupService(s, page(''), createNullLogger()).select('pc', 'Report Group', 'bm-jr', { search: 'John' });
+    expect(r.ok && r.value.messages.map(m => m.text)).toEqual(['opened', 'searched', 'chosen']);
   });
 
   it('a lookup BC leaves open is an error, and it is cancelled', async () => {
@@ -172,7 +253,8 @@ describe('LookupService.select', () => {
     expect(silent.ok && silent.value.warning).toContain('not confirmed');
 
     const again = await new LookupService(session([lookupClosed]).s, page('JR'), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
-    expect(again.ok && again.value).toMatchObject({ status: 'unchanged', success: true });
+    // BC echoes every choice it applies: silence means it did not run, whatever the field held.
+    expect(again.ok && again.value).toMatchObject({ status: 'unconfirmed', success: false, newValue: 'JR' });
   });
 
   it('sends AlwaysCommit false on a modal page, as bc_write_data does not save dialogs at once', async () => {
@@ -194,9 +276,30 @@ describe('LookupService.select', () => {
     const dialog = { type: 'DialogOpened', formId: 'D1', controlTree: { t: 'lf', ServerId: 'D1', MappingHint: 'ConfirmDialog' } } as BCEvent;
     const { s, sent, removeOpenForm } = session([dialog]);
     const r = await new LookupService(s, page('AJ'), createNullLogger()).select('pc', 'Report Group', 'bm-jr');
-    expect(r.ok && r.value).toMatchObject({ status: 'awaitingDialog' });
+    expect(r.ok && r.value).toMatchObject({ status: 'awaitingDialog', lookupOpen: { formId: LOOKUP_FORM } });
     expect(sent.some(i => i.systemAction === 340)).toBe(false);
     expect(removeOpenForm).not.toHaveBeenCalled();
+  });
+
+  it('a lookup left open can be cancelled once its dialog is answered, and only cancelled', async () => {
+    const repo = page('AJ');
+    const { s, sent } = session([confirm], { cancel: [lookupClosed, fieldEcho('AJ')] });
+    let stack = ['D1'];
+    Object.assign(s, { modalStackSnapshot: () => stack });
+    const chosen = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
+    const open = chosen.ok ? chosen.value.lookupOpen! : undefined!;
+    const respond = new RespondDialogOperation(s, repo, { capture: async () => ({ downloads: [], externalUris: [] }) } as never);
+    const answer = (response: 'cancel' | 'close') => respond.execute({ pageContextId: open.pageContextId, dialogFormId: open.formId, response });
+
+    const early = await answer('cancel');
+    expect(!early.ok && early.error.code).toBe('DIALOG_NOT_ON_TOP');
+    stack = [];
+    const close = await answer('close');
+    expect(!close.ok && close.error.code).toBe('INPUT_VALIDATION_ERROR');
+    expect(sent.some(i => i.systemAction === 340)).toBe(false);
+    const cancelled = await answer('cancel');
+    expect(cancelled.ok && cancelled.value.closed).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ formId: LOOKUP_FORM, controlPath: 'server:', systemAction: 340 });
   });
 
   it('refuses a field that stays read-only (BC would only preview the record), before opening the lookup', async () => {
@@ -231,10 +334,10 @@ describe('bc_lookup_select (LookupSelectOperation)', () => {
     return { repo, op: new LookupSelectOperation(new LookupService(s, repo, createNullLogger()), repo) };
   };
 
-  it('a confirmed choice is replay-safe and reports no dialogs', async () => {
+  it('a confirmed choice is not replay-safe (AL runs on every choice) and reports no dialogs', async () => {
     const { op: o } = op([lookupClosed, fieldEcho('JR')]);
     const r = await o.execute({ pageContextId: 'pc', field: 'Report Group', bookmark: 'bm-jr' });
-    expect(r.ok && r.value).toMatchObject({ status: 'confirmed', replaySafe: true, dialogsOpened: [], requiresDialogResponse: false, messages: [] });
+    expect(r.ok && r.value).toMatchObject({ status: 'confirmed', replaySafe: false, dialogsOpened: [], requiresDialogResponse: false, messages: [] });
     expect(r.ok && r.value).not.toHaveProperty('events');
     expect(r.ok && r.value).not.toHaveProperty('controlPath');
   });
@@ -262,9 +365,10 @@ describe('classifyChoice', () => {
   const text = { type: 'sc' };
   it('confirmed when BC echoed any of the row values, else by the previous value', () => {
     expect(classifyChoice(['JR', 'John Roberts'], { stringValue: '' }, { stringValue: 'JR' }, text).status).toBe('confirmed');
-    expect(classifyChoice(['JR', 'John Roberts'], { stringValue: 'John Roberts' }, undefined, text).status).toBe('unchanged');
+    expect(classifyChoice(['JR', 'John Roberts'], { stringValue: 'John Roberts' }, undefined, text).status).toBe('unconfirmed');
     expect(classifyChoice(['JR'], { stringValue: 'AJ' }, { stringValue: 'AJ' }, text).status).toBe('reverted');
     expect(classifyChoice(['JR'], { stringValue: 'AJ' }, { stringValue: 'XY' }, text)).toMatchObject({ status: 'adjusted', newValue: 'XY', previousValue: 'AJ' });
     expect(classifyChoice(['JR'], { stringValue: 'AJ' }, undefined, text)).toMatchObject({ status: 'unconfirmed', newValue: 'AJ' });
+    expect(classifyChoice(['JR'], { stringValue: 'AJ' }, { stringValue: 'JR' }, text, { dialogOpened: true })).toMatchObject({ status: 'awaitingDialog', newValue: 'JR' });
   });
 });
