@@ -4,7 +4,7 @@ import { classifyBusinessError } from '../protocol/error-classifier.js';
 import type { ActionService } from '../services/action-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import { resolveSection } from '../protocol/section-resolver.js';
-import { detectChangedSections, registerDialogs, type OpenedDialog } from '../protocol/mutation-result.js';
+import { collectMessages, detectChangedSections, registerDialogs, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, actions as treeActions, groupVisibility as treeGroupVisibility, fieldName } from '../protocol/form-views.js';
 import { classifyWizardNav, type WizardNav } from '../protocol/wizard-classify.js';
@@ -31,6 +31,8 @@ export interface WizardNavigateOutput {
   changedSections: string[];
   /** Dialogs the step opened, each with its own pageContextId for bc_write_data / bc_respond_dialog. */
   dialogsOpened: OpenedDialog[];
+  /** AL `Message()` texts the step showed. */
+  messages: ShownMessage[];
   /** Captured file downloads produced by this navigation step; empty when none. */
   downloads: Download[];
   /** Links BC would open externally (not fetched by the server); empty when none. */
@@ -98,6 +100,7 @@ export class WizardNavigateOperation {
       closed,
       changedSections,
       dialogsOpened,
+      messages: collectMessages(ar.events),
       downloads: captured.downloads,
       externalUris: captured.externalUris,
       replaySafe: actionReplaySafe(ar),

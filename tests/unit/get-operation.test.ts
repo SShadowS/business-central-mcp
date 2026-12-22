@@ -6,7 +6,8 @@ import { GetOperationOperation } from '../../src/operations/get-operation.js';
 import { createTargetDescriber } from '../../src/operations/target-descriptor.js';
 import { OperationLedger, digestInput } from '../../src/mcp/operation-ledger.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
-import { ok } from '../../src/core/result.js';
+import { err, ok } from '../../src/core/result.js';
+import { BusinessError } from '../../src/core/errors.js';
 import type { PageService } from '../../src/services/page-service.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -174,6 +175,19 @@ describe('GetOperationOperation', () => {
     const r = await op.execute({ operationId: 'ls' });
     if (!r.ok) throw r.error;
     expect(r.value.readBack?.fields).toEqual({ 'Address 2': 'JR' });
+  });
+
+  it('reports a bookmark BC cannot open as RECORD_NOT_OPENED with BC\'s text', async () => {
+    // Live cronus28: page 21 on a bookmark of another table answers with an error dialog only,
+    // which openPage returns as BusinessError (#105).
+    await recordCard('badbm', 'BMC', { 'Address 2': 'X' });
+    const { op, pageService } = opWith(cardRepo('BMC', 'X'), 'CRONUS', false, CARD);
+    const bcText = "A RecordID from table 'Sales Header' cannot be used with a record from table 'Customer'.";
+    pageService.openPage.mockResolvedValueOnce(err(new BusinessError({ bcText, severity: 'Error', source: 'dialog' })) as never);
+    const r = await op.execute({ operationId: 'badbm' });
+    expect(r.ok && r.value.readBackError?.code).toBe('RECORD_NOT_OPENED');
+    expect(r.ok && r.value.readBackError?.message).toContain(bcText);
+    expect(pageService.closePage).not.toHaveBeenCalled();
   });
 
   it('reports a deleted card record instead of reading back the record BC landed on', async () => {

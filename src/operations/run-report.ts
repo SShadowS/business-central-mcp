@@ -1,9 +1,10 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError } from '../core/errors.js';
+import { InputValidationError, type BCError } from '../core/errors.js';
+import { raisedError } from '../protocol/error-classifier.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { detectDialogs, registerDialogs, type OpenedDialog } from '../protocol/mutation-result.js';
+import { allMessages, awaitsAnswer, detectDialogs, registerDialogs, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
 import type { Download, DownloadService } from '../services/download-service.js';
 
 export interface RunReportInput {
@@ -20,6 +21,8 @@ export interface RunReportOutput {
    */
   dialogsOpened: OpenedDialog[];
   requiresDialogResponse: boolean;
+  /** AL `Message()` texts, and an error BC raised although the request page opened (type Error). */
+  messages: ShownMessage[];
   /** Captured report output(s) when format was specified; empty otherwise. */
   downloads: Download[];
   externalUris: Array<{ uri: string; style: string }>;
@@ -34,14 +37,14 @@ export class RunReportOperation {
     private readonly downloadService: DownloadService,
   ) {}
 
-  async execute(input: RunReportInput): Promise<Result<RunReportOutput, ProtocolError>> {
+  async execute(input: RunReportInput): Promise<Result<RunReportOutput, BCError>> {
     // Number() rejects trailing garbage ("12abc" -> NaN) that parseInt would
     // silently truncate; Number.isInteger rejects NaN and fractions.
     const reportId = Number(input.reportId);
     if (!Number.isInteger(reportId)) {
-      return err(new ProtocolError(
-        `Invalid reportId "${input.reportId}": must be a whole number, e.g. "6" for Trial Balance.`,
-      ));
+      return err(new InputValidationError([{
+        path: 'reportId', message: `Invalid reportId "${input.reportId}": must be a whole number, e.g. "6" for Trial Balance.`,
+      }]));
     }
 
     if (input.format) {
@@ -53,6 +56,9 @@ export class RunReportOperation {
     if (isErr(result)) return result;
 
     const events = result.value;
+    // An error in OnInitReport or OnOpenPage: no request page, the report did not run.
+    const raised = awaitsAnswer(events) ? null : raisedError(events);
+    if (raised) return err(raised);
     const [first] = detectDialogs(events);
 
     // The first dialog opened is the request page. Register it as a page context so
@@ -73,6 +79,7 @@ export class RunReportOperation {
       reportId,
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
+      messages: allMessages(events),
       downloads: [],
       externalUris: [],
       replaySafe: false,
@@ -82,7 +89,7 @@ export class RunReportOperation {
   private async executeWithDownload(
     reportId: number,
     format: 'pdf' | 'excel' | 'word',
-  ): Promise<Result<RunReportOutput, ProtocolError>> {
+  ): Promise<Result<RunReportOutput, BCError>> {
     const result = await this.session.runReportWithDownload(reportId, format);
     if (isErr(result)) return result;
 
@@ -95,6 +102,7 @@ export class RunReportOperation {
       // runReportWithDownload — don't return their stale formIds.
       dialogsOpened: [],
       requiresDialogResponse: false,
+      messages: allMessages(result.value.events),
       downloads: captured.downloads,
       externalUris: captured.externalUris,
       replaySafe: false,

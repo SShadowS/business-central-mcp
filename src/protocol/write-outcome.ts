@@ -30,10 +30,11 @@ import type { FieldType } from './form-node.js';
  * - unchanged: the field already held the value; BC had nothing to change (and echoes nothing).
  * - unconfirmed: BC raised no error and echoed nothing although the value differs from what the
  *   field held: as far as BC told us, the field still holds its previous value.
- * - awaitingDialog: no new value yet, and the write opened a dialog (e.g. an OnValidate confirm):
- *   the value lands, or not, when the dialog is answered (bc_respond_dialog).
- * - notSaved: the page holds the value, but BC saved nothing, because another field on the page
- *   still holds a rejected value (set by DataService, not by classifyWrite).
+ * - awaitingDialog: the write opened a dialog that waits for an answer: an OnValidate confirm before
+ *   the value was applied, or one the save raised after BC echoed it (a rename confirm). Whether the
+ *   value lands and is saved depends on the answer (bc_respond_dialog).
+ * - notSaved: the page holds the value, but BC saved nothing, because another field of the same
+ *   record still holds a rejected value (set by DataService, not by classifyWrite).
  * - notSent: refused before anything was sent (hidden, disabled, read-only, unknown name).
  */
 export type WriteStatus = 'confirmed' | 'adjusted' | 'reverted' | 'unchanged' | 'unconfirmed' | 'awaitingDialog' | 'notSaved' | 'notSent';
@@ -117,6 +118,16 @@ export function classifyWrite(
   opts: { dialogOpened?: boolean } = {},
 ): WriteOutcome {
   const previousValue = previous ? displayOf(previous, control) : undefined;
+  // Before the echo: a dialog the save raised arrives with it, and nothing is saved until the answer.
+  if (opts.dialogOpened) {
+    const held = echo ? displayOf(echo, control) : previousValue;
+    return {
+      status: 'awaitingDialog',
+      ...(held !== undefined ? { newValue: held } : {}),
+      ...(previousValue !== undefined ? { previousValue } : {}),
+      message: `Writing '${requested}' opened a dialog (see dialogsOpened), and BC has not finished the write. Answer it with bc_respond_dialog; whether the value is kept and saved depends on the answer. Read the field back afterwards.`,
+    };
+  }
   if (echo) {
     const newValue = displayOf(echo, control);
     if (sameValue(requested, echo, control)) return { status: 'confirmed', newValue, ...(previousValue !== undefined ? { previousValue } : {}) };
@@ -141,13 +152,6 @@ export function classifyWrite(
   // needs a known previous value: an unknown one proves nothing.
   if (previous && sameValue(requested, previous, control)) {
     return { status: 'unchanged', newValue: previousValue ?? '', previousValue: previousValue ?? '' };
-  }
-  if (opts.dialogOpened) {
-    return {
-      status: 'awaitingDialog',
-      ...(previousValue !== undefined ? { newValue: previousValue, previousValue } : {}),
-      message: `BC opened a dialog before applying '${requested}' (see dialogsOpened). Answer it with bc_respond_dialog; the value lands, or not, with the answer. Read the field back afterwards.`,
-    };
   }
   const held = previousValue === undefined ? 'its previous value' : previousValue === '' ? 'its previous value (empty)' : `'${previousValue}'`;
   return {
@@ -190,7 +194,9 @@ const fold = (s: string) => s.trim().toLowerCase();
 /**
  * Text as BC stores it: exact apart from surrounding whitespace, since a Text field keeps case
  * (an echo of "contoso" for "Contoso" is not a confirmation). A Code field upper-cases what is
- * typed, so an all-upper-case value BC holds matches the request upper-cased.
+ * typed, so an all-upper-case value BC holds matches the request upper-cased. Nothing on the wire
+ * tells Code from Text (both are an `sc` with a MaximumStringLength), so a case-only change BC
+ * ignored on a Text field that holds upper case reads as unchanged.
  */
 function sameText(requested: string, shown: string): boolean {
   const r = requested.trim();
@@ -211,8 +217,9 @@ function sameText(requested: string, shown: string): boolean {
  *   first; 2- or 4-digit years; compact digits) and time of day.
  * A number or date that can be read two ways ("1,000" is 1000 or 1; "01-02-2026" is 1 Feb or
  * 2 Jan) matches only when the text equals BC's: BC reads it by its own locale, which may not be
- * what was meant. BC's value must be unambiguous too (its typed ObjectValue settles a display
- * that is not). BC shortcuts (`t`, `w`, `1501`, date formulas) are not interpreted.
+ * what was meant. A date BC holds must be unambiguous too (its typed ObjectValue settles a display
+ * that is not); a plain number may match either reading of BC's display ("1000" shown as "1,000").
+ * BC shortcuts (`t`, `w`, `1501`, date formulas) are not interpreted.
  */
 export function sameValue(requested: string, held: HeldValue, control: WrittenControl): boolean {
   const shown = displayOf(held, control);
@@ -265,9 +272,9 @@ function sameNumber(requested: string, held: HeldValue, shown: string): boolean 
   // An emptied number field holds 0.
   const wanted = requested.trim() === '' ? [0] : numberCandidates(requested);
   const have = typeof held.objectValue === 'number' ? [held.objectValue] : numberCandidates(shown === '' ? '0' : shown);
-  if (wanted.length !== 1 || have.length !== 1) return false;
-  const [w, h] = [wanted[0]!, have[0]!];
-  return Math.abs(w - h) <= 1e-9 * Math.max(1, Math.abs(w), Math.abs(h));
+  if (wanted.length !== 1) return false;
+  const w = wanted[0]!;
+  return have.some(h => Math.abs(w - h) <= 1e-9 * Math.max(1, Math.abs(w), Math.abs(h)));
 }
 
 /**

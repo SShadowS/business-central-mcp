@@ -23,18 +23,20 @@
 //   remaps to column captions ("Code", "Name") via buildBinderToCaptionMap.
 
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, FieldNotFoundError, InvalidBookmarkError, InputValidationError, type BCError } from '../core/errors.js';
+import { BusinessError, ProtocolError, PageContextNotFoundError, FieldNotFoundError, InvalidBookmarkError, InputValidationError, type BCError } from '../core/errors.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
 import { SystemAction } from '../protocol/types.js';
 import type { BCEvent, RepeaterRow } from '../protocol/types.js';
+import { raisedError } from '../protocol/error-classifier.js';
+import { awaitsAnswer, collectMessages, detectDialogs, registerDialogs, type ShownMessage } from '../protocol/mutation-result.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility, repeaters as treeRepeaters, resolveField, unresolvedName, fieldName, type KeyBy } from '../protocol/form-views.js';
 import { mapRowCellKeys, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { buildFormTree } from '../protocol/form-tree-builder.js';
 import type { FieldNode, FormNode } from '../protocol/form-node.js';
-import { commitsPromptly, unlessUnsaved } from './data-service.js';
+import { commitsPromptly, recordHoldsRejectedValue, unlessUnsaved } from './data-service.js';
 import { walkTree, findByControlPath } from '../protocol/form-tree-walk.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { classifyChoice, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
@@ -57,6 +59,8 @@ export interface LookupResult {
    * nothing more), so use search to find a specific value.
    */
   truncated: boolean;
+  /** AL `Message()` texts shown meanwhile; absent when none. */
+  messages?: ShownMessage[];
 }
 
 const DEFAULT_MAX_ROWS = 50;
@@ -86,6 +90,8 @@ interface OpenLookup {
   lookupRoot: FormNode | null;
   fieldNode: FieldNode;
   rootFormId: string;
+  /** What BC answered to Edit, Lookup and the search so far. */
+  events: BCEvent[];
 }
 
 export class LookupService {
@@ -99,14 +105,16 @@ export class LookupService {
     pageContextId: string,
     fieldCaption: string,
     opts?: { search?: string; maxRows?: number; keyBy?: KeyBy },
-  ): Promise<Result<LookupResult, ProtocolError>> {
+  ): Promise<Result<LookupResult, BCError>> {
     const maxRows = opts?.maxRows ?? DEFAULT_MAX_ROWS;
     const opened = await this.openLookup(pageContextId, fieldCaption, opts?.keyBy);
     if (isErr(opened)) return opened;
-    const { lookupFormId, lookupPcId, lookupRoot } = opened.value;
+    const { lookupFormId, lookupPcId, lookupRoot, events } = opened.value;
     // Always cancel in finally (non-mutating cleanup)
     try {
-      return await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, opts?.search);
+      const result = await this.doLookupWork(lookupFormId, lookupPcId, lookupRoot, fieldCaption, maxRows, events, opts?.search);
+      const messages = collectMessages(events);
+      return isErr(result) || messages.length === 0 ? result : ok({ ...result.value, messages });
     } finally {
       await this.cancelLookup(opened.value);
     }
@@ -232,7 +240,7 @@ export class LookupService {
           ...(outcome.previousValue !== undefined ? { previousValue: outcome.previousValue } : {}),
           echoed: echo !== undefined,
           ...(outcome.message ? { warning: outcome.message } : {}),
-        }, alwaysCommit, this.session, rootFormId),
+        }, alwaysCommit && recordHoldsRejectedValue(this.session, rootFormId)),
         selected,
         events,
       });
@@ -311,6 +319,8 @@ export class LookupService {
         `BC will not emit a lookup form for this field — it drives a custom lookup instead.` }]));
     }
 
+    const events: BCEvent[] = [];
+
     // 5. Ensure edit mode if field is read-only
     if (fieldNode.properties.editable === false) {
       const editResult = await this.session.invoke(
@@ -323,6 +333,9 @@ export class LookupService {
         ));
       }
       this.repo.applyToPage(pageContextId, editResult.value);
+      events.push(...editResult.value);
+      const refused = await this.refusal(pageContextId, fieldCaption, editResult.value);
+      if (refused) return err(refused);
     }
 
     // 5b. Choosing a row needs a field BC lets the choice set: on a field that is not editable BC
@@ -359,12 +372,17 @@ export class LookupService {
       return err(new ProtocolError(`Lookup=110 failed on field "${fieldCaption}": ${lookupResult.error.message}`));
     }
 
+    events.push(...lookupResult.value);
+
     // 7. Find the FormCreated event (emitted by EventDecoder from LookupFormReady)
     const lookupFormCreated = lookupResult.value.find(e => e.type === 'FormCreated');
     if (!lookupFormCreated || lookupFormCreated.type !== 'FormCreated' || !lookupFormCreated.formId) {
+      const refused = await this.refusal(pageContextId, fieldCaption, lookupResult.value);
+      if (refused) return err(refused);
+      const said = collectMessages(events).map(m => m.text).join(' ');
       return err(new ProtocolError(
         `Field "${fieldCaption}" did not open a lookup form. ` +
-        `Ensure the page is open at a record (not a blank new record).`,
+        `Ensure the page is open at a record (not a blank new record).${said ? ` BC said: ${said}` : ''}`,
       ));
     }
     const lookupFormId = lookupFormCreated.formId;
@@ -394,7 +412,13 @@ export class LookupService {
       }
     }
 
-    return ok({ lookupFormId, lookupPcId, lookupRoot, fieldNode, rootFormId: ctx.rootFormId });
+    const lookup: OpenLookup = { lookupFormId, lookupPcId, lookupRoot, fieldNode, rootFormId: ctx.rootFormId, events };
+    const refused = refusedWhileOpen(fieldCaption, lookupResult.value);
+    if (refused) {
+      await this.cancelLookup(lookup);
+      return err(refused);
+    }
+    return ok(lookup);
   }
 
   private async doLookupWork(
@@ -403,15 +427,20 @@ export class LookupService {
     lookupRoot: FormNode | null,
     fieldCaption: string,
     maxRows: number,
+    events: BCEvent[],
     search?: string,
-  ): Promise<Result<LookupResult, ProtocolError>> {
+  ): Promise<Result<LookupResult, BCError>> {
     // Rows are already seeded from inline rc.Data.Rows.LoadedRows (see caller).
     // No LoadForm call is needed: BC returns only InvokeCompleted with no DataLoaded
     // for lookup forms. (Live-verified on BC28, 2026-06-20.)
 
     // 11. Optional search — filter on the already-open lookup form
     if (search) {
-      await this.applyLookupSearch(lookupFormId, lookupPcId, lookupRoot, search);
+      const searched = await this.applyLookupSearch(lookupFormId, lookupPcId, lookupRoot, search);
+      if (isErr(searched)) return searched;
+      events.push(...searched.value);
+      const refused = refusedWhileOpen(fieldCaption, searched.value);
+      if (refused) return err(refused);
     }
 
     // 12. Collect rows
@@ -444,11 +473,11 @@ export class LookupService {
     lookupPcId: string,
     lookupRoot: FormNode | null,
     search: string,
-  ): Promise<void> {
+  ): Promise<Result<BCEvent[], BCError>> {
     const lookupCtx = this.repo.get(lookupPcId);
     const lookupForm = lookupCtx?.forms.get(lookupFormId);
     const root = lookupForm?.root ?? lookupRoot;
-    if (!root) return;
+    if (!root) return ok([]);
 
     // Lookup forms use a filter value control (type "fvc") for search input.
     // Live-verified on BC28 (Salesperson/Purchaser lookup, 2026-06-20):
@@ -466,39 +495,39 @@ export class LookupService {
       }
     }
 
-    if (fvcPath) {
-      try {
-        const svResult = await this.session.invoke(
-          { type: 'SaveValue', formId: lookupFormId, controlPath: fvcPath, newValue: search },
-          (e) => e.type === 'InvokeCompleted' || e.type === 'DataLoaded',
-        );
-        if (!isErr(svResult)) {
-          this.repo.applyToPage(lookupPcId, svResult.value);
-        }
-      } catch {
-        // ignore -- return unfiltered
-      }
-      return;
-    }
-
     // Fallback: SaveValue into first visible editable sc field
-    const firstScField = treeFields(root).find(
+    const path = fvcPath ?? treeFields(root).find(
       f => f.type === 'sc' && (f.properties.editable ?? false) && (f.properties.visible ?? true),
+    )?.controlPath;
+    if (!path) return ok([]);
+    const saved = await this.session.invoke(
+      { type: 'SaveValue', formId: lookupFormId, controlPath: path, newValue: search },
+      (e) => e.type === 'InvokeCompleted' || e.type === 'DataLoaded',
     );
-    if (firstScField) {
-      try {
-        const svResult = await this.session.invoke(
-          { type: 'SaveValue', formId: lookupFormId, controlPath: firstScField.controlPath, newValue: search },
-          (e) => e.type === 'InvokeCompleted' || e.type === 'DataLoaded',
-        );
-        if (!isErr(svResult)) {
-          this.repo.applyToPage(lookupPcId, svResult.value);
-        }
-      } catch {
-        // ignore -- return unfiltered
-      }
-    }
+    // Not swallowed: the rows would be unfiltered and read as matches.
+    if (isErr(saved)) return err(new ProtocolError(`Searching the lookup for "${search}" failed: ${saved.error.message}`));
+    this.repo.applyToPage(lookupPcId, saved.value);
+    return ok(saved.value);
   }
+
+  /** The error BC raised, or the dialog it opened, instead of the lookup; null when neither. */
+  private async refusal(pageContextId: string, field: string, events: BCEvent[]): Promise<BCError | null> {
+    const raised = raisedError(events);
+    if (raised || !awaitsAnswer(events)) return raised;
+    const [dialog] = await registerDialogs(this.repo, pageContextId, events);
+    return new BusinessError({
+      bcText: `BC opened a dialog instead of the lookup for "${field}": "${dialog!.message ?? dialog!.title ?? ''}". Answer it with bc_respond_dialog (pageContextId ${dialog!.pageContextId}, dialogFormId ${dialog!.formId}).`,
+      severity: 'Error', source: 'dialog',
+    });
+  }
+}
+
+/** Like `refusal`, with the lookup form open: cancelling the lookup closes a dialog too, so there is nothing left to answer. */
+function refusedWhileOpen(field: string, events: BCEvent[]): BCError | null {
+  const raised = raisedError(events);
+  if (raised || !awaitsAnswer(events)) return raised;
+  const d = detectDialogs(events)[0]!;
+  return new BusinessError({ bcText: `BC opened a dialog during the lookup for "${field}", so it was cancelled: "${d.message ?? d.title ?? ''}".`, severity: 'Error', source: 'dialog' });
 }
 
 /**

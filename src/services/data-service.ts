@@ -1,5 +1,5 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { InvalidBookmarkError, InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError, type BCError } from '../core/errors.js';
+import { BusinessError, InvalidBookmarkError, InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
@@ -8,6 +8,8 @@ import { resolveSection, type ResolvedSection } from '../protocol/section-resolv
 import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVisibility as treeGroupVisibility, resolveField, resolveColumn, unresolvedName, columnName, findField, fieldName as nameOf, type KeyBy } from '../protocol/form-views.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { PageContext } from '../protocol/page-context.js';
+import { raisedError } from '../protocol/error-classifier.js';
+import { awaitsAnswer, extractValidationErrors } from '../protocol/mutation-result.js';
 import { SystemAction } from '../protocol/types.js';
 import { isLogicalFormNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
@@ -30,9 +32,23 @@ export interface FieldWriteResult {
   error?: string;
   /** Why the write is not a plain confirmation (adjusted, reverted, unconfirmed). */
   warning?: string;
-  /** Internal: the write asked BC to save at once, so `writeFields` checks whether it could. */
-  committed?: boolean;
+  /** Internal: the record a write asked BC to save at once, so `writeFields` checks whether it could. */
+  saves?: SavedRecord;
   events?: BCEvent[];
+}
+
+/** The record a write belongs to: the form's own, or one row of a list form. */
+export interface SavedRecord { formId: string; row?: string }
+
+export interface WriteFieldsOptions {
+  sectionId?: string;
+  bookmark?: string;
+  rowIndex?: number;
+  /** Internal (the #54 re-key): a position in BC's loaded rows. */
+  rawRowIndex?: number;
+  keyBy?: KeyBy;
+  /** false: never ask BC to save at once, for a page whose fields are only inputs (bc_run_tests). */
+  promptSave?: boolean;
 }
 
 export interface WriteFieldsResult {
@@ -204,10 +220,21 @@ export function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext
   if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;
+  // The page's own type too: a ListPart or CardPart inside a wizard or StandardDialog is an
+  // ordinary part on a real table, and saving its values would outlive the dialog's Cancel.
+  const root = ctx.forms.get(ctx.rootFormId)?.root;
+  if (!root || !isLogicalFormNode(root) || root.modal || !PROMPT_SAVE_PAGE_TYPES.has(root.pageType)) return false;
+  // A record BC has not inserted yet is saved when you leave it, as before. Whether BC would hold
+  // back a prompt save there depends on the page (AutoInsertPattern, DelayedInsert); where it does
+  // not, the first value written would insert a half-filled record, e.g. one with a blank code.
+  if (isDraft(root.properties.bookmark) || isDraft(formRoot.properties.bookmark)) return false;
   return PROMPT_SAVE_PAGE_TYPES.has(formRoot.pageType);
 }
 
-const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field on the page still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too.';
+/** BC's placeholder bookmark for a record it has not inserted yet (`DraftRecordN`). */
+const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith('DraftRecord') === true;
+
+const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; that write saves this one too.';
 
 /** A row cell as BC sent it (DataLoaded / row updates), as a held value. */
 function heldCell(cell: unknown): HeldValue | undefined {
@@ -235,7 +262,7 @@ function columnCell(repeater: RepeaterNode, col: RepeaterColumnNode): { type?: s
 
 /** The write's result fields from BC's answer: status, the value BC holds, and why when it is not the one written. */
 function writeResultOf(requested: string, previous: HeldValue | undefined, echo: HeldValue | undefined, control: { type?: string; options?: NodeProperties['options'] }, events: readonly BCEvent[]) {
-  const outcome = classifyWrite(requested, previous, echo, control, { dialogOpened: events.some(e => e.type === 'DialogOpened') });
+  const outcome = classifyWrite(requested, previous, echo, control, { dialogOpened: awaitsAnswer(events) });
   return {
     status: outcome.status,
     success: isSuccessfulWrite(outcome.status),
@@ -246,21 +273,55 @@ function writeResultOf(requested: string, previous: HeldValue | undefined, echo:
   };
 }
 
+/** A row cell's control (`{repeater}/cr/c[N]`): its errors belong to the row, not to the form's own record. */
+const isRowCell = (controlPath: string | undefined): boolean => controlPath !== undefined && /\/cr(\/|$)/.test(controlPath);
+
+/** A field of the form's own record (not of a list row) holds a value BC rejected. */
+export function recordHoldsRejectedValue(session: BCSession, formId: string): boolean {
+  return session.validationErrorsOn(formId).some(e => !isRowCell(e.controlPath));
+}
+
 /**
- * BC saves nothing on a page while one of its fields holds a rejected value: a later write is
- * echoed like any other, but asking to save it at once (`committed`) does not save the record
- * until that value is corrected (live BC Online 29.x, card 5200). The page's root form carries
- * the errors of its parts too.
+ * BC does not save a record while one of its fields holds a rejected value: a later write is
+ * echoed like any other, but asking to save it at once does not save it until that value is
+ * corrected (live BC Online 29.x, card 5200). The block is the record's own
+ * (`NavTransactionManager.Save(navRowEntry)` checks the row), so `blocked` is judged for the form
+ * or row written, not for the page.
  */
-export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, committed: boolean, session: BCSession, rootFormId: string): T {
-  if (!committed || !session.hasValidationErrors(rootFormId)) return result;
+export function unlessUnsaved<T extends { status: WriteStatus; success: boolean; warning?: string }>(result: T, blocked: boolean): T {
+  if (!blocked) return result;
   // BC stored another value than the one written, and has not saved that one either.
   if (result.status === 'adjusted') return { ...result, warning: `${result.warning ?? ''} ${NOT_SAVED}`.trim() };
   if (!result.success) return result;
   return { ...result, status: 'notSaved', success: false, warning: NOT_SAVED };
 }
 
+const hasErrorResults = (e: BCEvent): boolean => extractValidationErrors([e]).some(r => r.Severity === 'Error');
+
+/**
+ * The values BC reported for the current row's cells (`{repeater}/cr/c[N]`) in the answer to a line
+ * write, by column binder, to keep our copy of the row current: these changes have no node of
+ * their own, so the form state does not apply them. A row BC re-sent later in the same answer
+ * already holds them, so it starts the collection over.
+ */
+function currentRowValues(events: readonly BCEvent[], formId: string, rootFormId: string, repeater: RepeaterNode): Record<string, HeldValue> {
+  let out: Record<string, HeldValue> = {};
+  const ours = (e: { formId: string; refFormId?: string }) => e.refFormId !== undefined ? e.refFormId === formId : e.formId === formId || e.formId === rootFormId;
+  for (const e of events) {
+    if ((e.type === 'DataLoaded' || e.type === 'RowDelta') && e.controlPath === repeater.controlPath && ours(e)) { out = {}; continue; }
+    if (e.type !== 'PropertyChanged' || !ours(e) || !e.controlPath.startsWith(`${repeater.controlPath}/cr/c[`)) continue;
+    const n = /\/cr\/c\[(\d+)\]$/.exec(e.controlPath)?.[1];
+    const binder = repeater.columns.find(c => c.controlPath === `${repeater.controlPath}/co[${n}]`)?.columnBinder?.name;
+    const value = echoedValue([e], [e.formId], e.controlPath);
+    if (binder && value) out[binder] = value;
+  }
+  return out;
+}
+
 export class DataService {
+  /** Per list form, the rows (bookmarks) with a cell that holds a value BC rejected. */
+  private readonly rowsWithErrors = new Map<string, Set<string>>();
+
   constructor(
     private readonly session: BCSession,
     private readonly repo: PageContextRepository,
@@ -295,7 +356,7 @@ export class DataService {
    * BC uses ContinuousScrolling: delta > 0 loads next rows, delta < 0 loads previous.
    * Returns all rows after scrolling (including newly loaded ones).
    */
-  async scrollRepeater(pageContextId: string, delta: number, sectionId?: string): Promise<Result<RepeaterRow[], ProtocolError>> {
+  async scrollRepeater(pageContextId: string, delta: number, sectionId?: string, answers: BCEvent[] = []): Promise<Result<RepeaterRow[], ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId);
@@ -316,6 +377,7 @@ export class DataService {
 
     if (isErr(result)) return result;
     this.repo.applyToPage(pageContextId, result.value);
+    answers.push(...result.value);
 
     // Return all rows after scroll (newly loaded rows merged by form-state)
     return this.readRows(pageContextId, sectionId);
@@ -342,7 +404,7 @@ export class DataService {
     pageContextId: string,
     fieldName: string,
     value: string,
-    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
+    options?: WriteFieldsOptions,
   ): Promise<Result<FieldWriteResult, BCError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
@@ -382,7 +444,7 @@ export class DataService {
       formId: form.formId,
       controlPath: fieldNode.controlPath,
       newValue: optionWriteValue(fieldNode.type === 'bc' ? undefined : fieldNode.properties.options, value),
-      ...(commitsPromptly(form.root, ctx) ? { alwaysCommitChange: true } : {}),
+      ...(options?.promptSave !== false && commitsPromptly(form.root, ctx) ? { alwaysCommitChange: true } : {}),
     };
 
     this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
@@ -401,7 +463,7 @@ export class DataService {
       fieldName,
       controlPath: fieldNode.controlPath,
       ...writeResultOf(value, previous, echo, { type: fieldNode.type, options: fieldNode.properties.options }, events),
-      committed: interaction.alwaysCommitChange === true,
+      ...(interaction.alwaysCommitChange ? { saves: { formId: form.formId } } : {}),
       events,
     });
   }
@@ -409,7 +471,7 @@ export class DataService {
   async writeFields(
     pageContextId: string,
     fields: Record<string, string>,
-    options?: { sectionId?: string; bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
+    options?: WriteFieldsOptions,
   ): Promise<Result<WriteFieldsResult, BCError>> {
     const results: FieldWriteResult[] = [];
     const allEvents: BCEvent[] = [];
@@ -444,7 +506,7 @@ export class DataService {
     if (options && bookmark && options.rowIndex === undefined && resolved.repeater) {
       const index = resolved.rows.findIndex(r => r.bookmark === bookmark);
       // rawRowIndex: a position in BC's loaded rows (a draft row is not in the shown view).
-      if (index >= 0) options = { sectionId: options.sectionId, rawRowIndex: index, keyBy: options.keyBy };
+      if (index >= 0) options = { ...options, bookmark: undefined, rawRowIndex: index };
     }
     let dialogOpenedBy: string | undefined;
     for (const [name, value] of Object.entries(fields)) {
@@ -458,20 +520,28 @@ export class DataService {
       if (isErr(result)) {
         // The value may have reached BC: fail the call (the replay ledger records it as
         // unknown) instead of a definite per-field failure, and send nothing more.
-        if (result.error instanceof WriteInvokeError) return result;
+        // An error BC raised while the row was selected is the call's outcome too.
+        if (result.error instanceof WriteInvokeError || result.error instanceof BusinessError) return result;
         // A field's own refusal reads as the field's error, without InputValidationError's prefix.
         const error = result.error instanceof InputValidationError ? result.error.fieldErrors.map(f => f.message).join(' ') : result.error.message;
         results.push({ fieldName: name, controlPath: '', status: 'notSent', success: false, error });
       } else {
         results.push(result.value);
         if (result.value.events) allEvents.push(...result.value.events);
-        if (result.value.events?.some(e => e.type === 'DialogOpened')) dialogOpenedBy = name;
+        // An error BC raised fails the whole call (bc_write_data classifies these events), so
+        // nothing more is sent: the next request would close an error dialog as its first step.
+        if (raisedError(result.value.events ?? [])) break;
+        if (awaitsAnswer(result.value.events ?? [])) dialogOpenedBy = name;
       }
     }
     // Judged once the whole call is written: a later field can correct the rejected value, and that
     // write saves the ones BC had held back.
+    // Every field of a call goes to one record; inserting it can have replaced its bookmark.
+    const row = results.map(r => r.saves?.row).filter(b => b !== undefined).at(-1);
     return ok({
-      results: results.map(({ committed, ...r }) => unlessUnsaved(r, committed === true, this.session, ctx.rootFormId)),
+      results: results.map(({ saves, ...r }) => unlessUnsaved(r, saves !== undefined && (row !== undefined
+        ? this.rowsWithErrors.get(saves.formId)?.has(row) === true
+        : recordHoldsRejectedValue(this.session, saves.formId)))),
       events: allEvents,
     });
   }
@@ -483,7 +553,7 @@ export class DataService {
     rows: readonly RepeaterRow[],
     fieldName: string,
     value: string,
-    options: { bookmark?: string; rowIndex?: number; rawRowIndex?: number; keyBy?: KeyBy },
+    options: WriteFieldsOptions,
   ): Promise<Result<FieldWriteResult, BCError>> {
     let bookmark = options.bookmark;
     if (!bookmark && options.rawRowIndex !== undefined) {
@@ -534,6 +604,15 @@ export class DataService {
     );
     if (isErr(selectResult)) return invokeFailed(selectResult.error);
     this.repo.applyToPage(pageContextId, selectResult.value);
+    this.trackRowErrors(formId, bookmark, selectResult.value);
+    const selectError = raisedError(selectResult.value);
+    if (selectError) return err(selectError);
+    if (awaitsAnswer(selectResult.value)) {
+      return ok({
+        fieldName, controlPath: col.controlPath, status: 'notSent', success: false, events: selectResult.value,
+        error: 'Not written: selecting the row opened a dialog (see dialogsOpened). Answer it with bc_respond_dialog, then write this field again.',
+      });
+    }
 
     // Step 2: address the column's cell in the current row
     const match = col.controlPath.match(/co\[(\d+)\]/);
@@ -543,7 +622,7 @@ export class DataService {
     const cellControl = columnCell(repeater, col);
     const saveInteraction: SaveValueInteraction = {
       type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellControl.type === 'bc' ? undefined : cellControl.options, value),
-      ...(pageCtx && commitsPromptly(formRoot, pageCtx) ? { alwaysCommitChange: true } : {}),
+      ...(options.promptSave !== false && pageCtx && !isDraft(bookmark) && commitsPromptly(formRoot, pageCtx) ? { alwaysCommitChange: true } : {}),
     };
     this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
@@ -551,10 +630,16 @@ export class DataService {
       (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',
     );
     if (isErr(saveResult)) return invokeFailed(saveResult.error);
-    const allEvents = [...selectResult.value, ...saveResult.value];
+    // BC re-sends the errors a row still holds when it is selected; they are not this write's outcome
+    // (the write may be the one that corrects them).
+    const allEvents = [...selectResult.value.filter(e => !hasErrorResults(e)), ...saveResult.value];
     this.repo.applyToPage(pageContextId, saveResult.value);
 
     const rootFormId = this.repo.get(pageContextId)?.rootFormId ?? formId;
+    // Inserting a draft row gives it its real bookmark.
+    const rowNow = saveResult.value.reduce((b, e) => e.type === 'BookmarkChanged' && e.previousBookmark === b ? e.bookmark : b, bookmark);
+    this.trackRowErrors(formId, rowNow, saveResult.value);
+    this.repo.setRowValues(pageContextId, formId, repeater.controlPath, rowNow, currentRowValues(saveResult.value, formId, rootFormId, repeater));
     // The cell has no node of its own: its echo is read from the events (it comes under the
     // page's root formId with the subpage-relative `cr` path), the previous value from the row.
     const echo = echoedValue(saveResult.value, [formId, rootFormId], cellPath);
@@ -562,9 +647,23 @@ export class DataService {
       fieldName,
       controlPath: cellPath,
       ...writeResultOf(value, previous, echo, cellControl, saveResult.value),
-      committed: saveInteraction.alwaysCommitChange === true,
+      ...(saveInteraction.alwaysCommitChange ? { saves: { formId, row: rowNow } } : {}),
       events: allEvents,
     });
+  }
+
+  /**
+   * Which rows hold a rejected value. BC's results name the cell (`{repeater}/cr/c[N]`), not its row,
+   * so a new error is the row's that was current when it came; a row is cleared once BC reports no
+   * cell error on the form after a write to it or its selection.
+   */
+  private trackRowErrors(formId: string, bookmark: string, events: readonly BCEvent[]): void {
+    const rows = this.rowsWithErrors.get(formId) ?? new Set<string>();
+    if (!this.session.validationErrorsOn(formId).some(e => isRowCell(e.controlPath))) rows.delete(bookmark);
+    else if (extractValidationErrors([...events]).some(r => r.Severity === 'Error'
+      && r.OriginatingControl?.formId === formId && isRowCell(r.OriginatingControl.controlPath))) rows.add(bookmark);
+    if (rows.size > 0) this.rowsWithErrors.set(formId, rows);
+    else this.rowsWithErrors.delete(formId);
   }
 }
 

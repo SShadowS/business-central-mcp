@@ -249,7 +249,7 @@ describe('Workflow Smoke Tests (all 7 MCP tools)', () => {
       const drillResult = await navigationService.drillDown(listState.pageContextId, bookmark);
       if (isOk(drillResult)) {
         const { targetPageContext } = unwrap(drillResult);
-        const targetPageState = derivePageState(targetPageContext);
+        const targetPageState = derivePageState(targetPageContext!);
         openedPages.push(targetPageState.pageContextId);
         console.error(`[W3] Drill down success! target pageContextId=${targetPageState.pageContextId}`);
         console.error(`[W3] target formId=${targetPageState.formId}, pageType=${targetPageState.pageType}`);

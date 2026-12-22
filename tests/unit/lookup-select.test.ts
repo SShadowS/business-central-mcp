@@ -80,7 +80,7 @@ function session(chosen: BCEvent[], opts: { rows?: unknown[]; searchRows?: unkno
     return ok(all);
   });
   const removeOpenForm = vi.fn();
-  return { s: { invoke, invokeSequence, removeOpenForm, hasValidationErrors: () => opts.rejected === true } as unknown as BCSession, sent, removeOpenForm, invokeSequence };
+  return { s: { invoke, invokeSequence, removeOpenForm, validationErrorsOn: () => (opts.rejected ? [{ controlPath: 'server:c[0]/c[9]' }] : []) } as unknown as BCSession, sent, removeOpenForm, invokeSequence };
 }
 
 describe('LookupService.select', () => {

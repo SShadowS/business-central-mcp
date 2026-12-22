@@ -139,7 +139,7 @@ async function main() {
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),
       closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),
       searchPages: new SearchPagesOperation(searchService),
-      navigate: new NavigateOperation(navigationService),
+      navigate: new NavigateOperation(navigationService, pageContextRepo),
       respondDialog: new RespondDialogOperation(s, pageContextRepo, downloadService),
       switchCompany: new SwitchCompanyOperation(s, pageContextRepo, logger),
       listCompanies: new ListCompaniesOperation(pageService, dataService, () => s.companyName, logger),

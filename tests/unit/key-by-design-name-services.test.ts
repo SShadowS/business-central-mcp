@@ -37,7 +37,7 @@ function open(pcId: string, formId: string, lf: Record<string, unknown>, rows?: 
   if (rows) repo.seedRepeaterRows(pcId, formId, rows.path, rows.rows);
   return repo;
 }
-const stub = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn(), hasValidationErrors: () => false });
+const stub = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn(), validationErrorsOn: () => [] });
 const echo = (formId: string, controlPath: string, value: string): BCEvent =>
   ({ type: 'PropertyChanged', formId, controlPath, changes: { StringValue: value } }) as BCEvent;
 
