@@ -3,20 +3,22 @@ import { CardPartStubError, ProtocolError, type BCError } from '../core/errors.j
 import type { ReadDataOperation } from './read-data.js';
 import type { FilterService } from '../services/filter-service.js';
 import { sectionIdFor } from '../protocol/section-resolver.js';
-import { type ShownMessage } from '../protocol/mutation-result.js';
-import { errorDialogOf } from '../protocol/error-classifier.js';
-import type { BCEvent } from '../protocol/types.js';
-import type { PageService } from '../services/page-service.js';
+import type { PageContext } from '../protocol/page-context.js';
+import type { Answers, OpenedDialog, ShownMessage } from '../protocol/mutation-result.js';
+import type { OpenedPageContext, PageService } from '../services/page-service.js';
 import { buildAllSections, type Section } from '../protocol/section-dto.js';
 import { fields as treeFields, cues as treeCues, type KeyBy } from '../protocol/form-views.js';
 
-/** What the page showed while opening: Message() texts, and errors BC raised beside the page it opened. */
-function openMessages(events: BCEvent[]): ShownMessage[] {
-  return events.flatMap((e): ShownMessage[] => {
-    if (e.type === 'MessageToShow') return [{ text: e.text, type: e.messageType }];
-    const error = e.type === 'DialogOpened' ? errorDialogOf(e) : null;
-    return error ? [{ text: error.bcText, type: 'Error' }] : [];
-  });
+/** The AL page name of a form (its caption may come from the current record). */
+const pageName = (ctx: PageContext, formId: string | undefined): string | undefined =>
+  (formId ? ctx.forms.get(formId)?.root.properties.designName : undefined);
+
+/** Every section but the header, by id and kind. The id holds the caption unless the part's page is named; without a name, no id. */
+function otherSections(ctx: PageContext): NonNullable<OpenPageOutput['otherSections']> {
+  return buildAllSections(ctx)
+    .filter(s => s.sectionId !== 'header')
+    .map(({ sectionId, kind }) => (pageName(ctx, ctx.sections.get(sectionId)?.formId) || !sectionId.includes(':')
+      ? { sectionId: sectionIdFor(ctx, sectionId, 'designName'), kind } : { kind }));
 }
 
 export interface OpenPageInput {
@@ -51,8 +53,6 @@ export interface OpenPageOutput {
   otherSections?: Array<{ sectionId?: string; kind: Section['kind'] }>;
   /** Names in `columns` the header section does not have (see bc_read_data). */
   columnsNotFound?: string[];
-  /** AL Message() texts raised while the page opened (OnOpenPage); empty when none. */
-  messages: ShownMessage[];
   /**
    * Generation token for the page's current state. Increments each time an
    * event batch mutates the page (form tree or rows changed). Pass as
@@ -60,6 +60,10 @@ export interface OpenPageOutput {
    * and reject stale-state writes.
    */
   stateVersion: number;
+  /** Dialogs that opened with the page (the page itself, when modal, is not one of them). */
+  dialogsOpened: OpenedDialog[];
+  /** AL `Message()` texts shown while the page opened, and an error BC raised although it opened (type Error). */
+  messages: ShownMessage[];
 }
 
 export class OpenPageOperation {
@@ -72,12 +76,9 @@ export class OpenPageOperation {
   async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, BCError>> {
     const narrowed = input.filters !== undefined || input.columns !== undefined;
     if (narrowed && !this.narrowing) return err(new ProtocolError('filters and columns are not available here. Nothing was opened.'));
-
-    let messages: ShownMessage[] = [];
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
-      onEvents: (events) => { messages = openMessages(events); },
     });
     if (!isOk(result)) return result;
 
@@ -106,7 +107,7 @@ export class OpenPageOperation {
       }
     }
 
-    if (narrowed) return this.narrow(ctx.pageContextId, input, messages, this.narrowing!);
+    if (narrowed) return this.narrow(ctx, input, this.narrowing!);
 
     return ok({
       pageContextId: ctx.pageContextId,
@@ -114,8 +115,9 @@ export class OpenPageOperation {
       caption: ctx.caption || ctx.rootFormId,
       isModal: ctx.isModal,
       sections: buildAllSections(ctx, input.keyBy),
-      messages,
       stateVersion: ctx.generation,
+      dialogsOpened: ctx.dialogsOpened,
+      messages: ctx.messages,
     });
   }
 
@@ -130,11 +132,13 @@ export class OpenPageOperation {
    * alone, never the rows BC had loaded.
    */
   private async narrow(
-    pageContextId: string,
+    opened: OpenedPageContext,
     input: OpenPageInput,
-    messages: ShownMessage[],
     { readData, filters }: { readData: ReadDataOperation; filters: FilterService },
   ): Promise<Result<OpenPageOutput, BCError>> {
+    const { pageContextId } = opened;
+    // BC waits for an answer: filtering now would make the modal recovery close the dialog.
+    if (opened.dialogsOpened.length > 0) return ok(this.withheld(opened, opened));
     // BC opens a page with the filters this session last left on it (#57). They would narrow the
     // result unasked, and adding one of them again to an Option or Boolean column reports nothing
     // that proves it (live BC Online 29.x: a second line, no refill), so start from none.
@@ -155,8 +159,10 @@ export class OpenPageOperation {
       return isOk(read) ? err(new ProtocolError(`Page ${input.pageId} closed while it was being filtered.`)) : read;
     }
     const { section, stateVersion, columnsNotFound } = read.value;
-    const pageName = (formId: string | undefined) => (formId ? ctx.forms.get(formId)?.root.properties.designName : undefined);
-    const name = pageName(ctx.rootFormId) ?? String(ctx.pageType);
+    const answers = { dialogsOpened: read.value.dialogsOpened ?? [], messages: [...opened.messages, ...(read.value.messages ?? [])] };
+    // A dialog stopped the filters that were still to come.
+    if (answers.dialogsOpened.length > 0) return ok(this.withheld(ctx, answers));
+    const name = pageName(ctx, ctx.rootFormId) ?? String(ctx.pageType);
     const { cues: _cues, addIns: _addIns, ...header } = section;
     return ok({
       pageContextId,
@@ -164,14 +170,25 @@ export class OpenPageOperation {
       caption: name,
       isModal: ctx.isModal,
       sections: [{ ...header, caption: name }],
-      otherSections: buildAllSections(ctx)
-        .filter(s => s.sectionId !== 'header')
-        // The id holds the caption unless the part's page is named; without a name, no id.
-        .map(({ sectionId, kind }) => (pageName(ctx.sections.get(sectionId)?.formId) || !sectionId.includes(':')
-          ? { sectionId: sectionIdFor(ctx, sectionId, 'designName'), kind } : { kind })),
+      otherSections: otherSections(ctx),
       ...(columnsNotFound ? { columnsNotFound } : {}),
-      messages,
       stateVersion,
+      ...answers,
     });
+  }
+
+  /** The page without any rows or fields, when a dialog has to be answered before it can be narrowed. */
+  private withheld(ctx: PageContext, { dialogsOpened, messages }: Answers): OpenPageOutput {
+    return {
+      pageContextId: ctx.pageContextId,
+      pageType: ctx.pageType,
+      caption: pageName(ctx, ctx.rootFormId) ?? String(ctx.pageType),
+      isModal: ctx.isModal,
+      sections: [],
+      otherSections: otherSections(ctx),
+      stateVersion: ctx.generation,
+      dialogsOpened,
+      messages,
+    };
   }
 }

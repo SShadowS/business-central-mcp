@@ -1,5 +1,7 @@
 import { ok, err, isErr, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError } from '../core/errors.js';
+import { InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
+import { raisedError } from '../protocol/error-classifier.js';
+import { allMessages, awaitsAnswer } from '../protocol/mutation-result.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -158,23 +160,24 @@ export class FilterService {
     private readonly logger: Logger,
   ) {}
 
-  async applyFilter(pageContextId: string, column: string, value: string, sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, ProtocolError>> {
+  async applyFilter(pageContextId: string, column: string, value: string, sectionId?: string, keyBy?: KeyBy): Promise<Result<PageContext, BCError>> {
     return this.applyFilters(pageContextId, [{ column, value }], sectionId, keyBy);
   }
 
   /**
-   * `requireRefill`: also fail when BC shows no refill of the list, or does not report it as filtered. BC skips the filter without a
-   * word when the current row cannot be left (`OnFilterLineValueChangedCore` ->
-   * `CanExecuteFilter`), and the rows then stay unfiltered. For a caller that must not pass
-   * unfiltered rows on (bc_open_page).
+   * `answers` collects the events BC answered with (messages, warnings, dialogs).
+   * `mustNarrow`: fail unless BC shows it filtered the list. A value BC cannot use is a warning on
+   * the filter otherwise, and BC skips the filter without a word when the current row cannot be
+   * left (`OnFilterLineValueChangedCore` -> `CanExecuteFilter`), so the rows stay unfiltered. For
+   * a caller that must not pass unfiltered rows on (bc_open_page).
    */
-  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy, requireRefill = false): Promise<Result<PageContext, ProtocolError>> {
+  async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy, answers: BCEvent[] = [], mustNarrow = false): Promise<Result<PageContext, BCError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
     const resolved = resolveSection(ctx, sectionId);
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
-    if (!resolved.repeater) return err(new ProtocolError('Page has no repeater -- cannot filter'));
+    if (!resolved.repeater) return err(new InputValidationError([{ path: 'filters', message: 'the section has no rows to filter. Nothing was sent.' }]));
 
     const initialFilterPath = filterControlPath(resolved.form.root);
     if (!initialFilterPath) {
@@ -185,7 +188,7 @@ export class FilterService {
     // so an empty value adds a blank line and leaves the column's filter in place.
     const empty = filters.find(f => f.value === '');
     if (empty) {
-      return err(new ProtocolError(`Filter value for '${empty.column}' is empty: BC ignores an empty filter value, so it cannot remove a filter. Pass clearFilters: true to remove the filters, then the ones to keep. Nothing was sent.`));
+      return err(new InputValidationError([{ path: 'filters', message: `Filter value for '${empty.column}' is empty: BC ignores an empty filter value, so it cannot remove a filter. Pass clearFilters: true to remove the filters, then the ones to keep. Nothing was sent.` }]));
     }
 
     for (const filter of filters) {
@@ -225,15 +228,20 @@ export class FilterService {
       );
       if (isErr(addResult)) return addResult;
       this.repo.applyToPage(pageContextId, addResult.value);
+      answers.push(...addResult.value);
+      const raised = raisedError(addResult.value);
+      if (raised) return err(raised);
       this.filtered.add(pageContextId);
+      // The caller reports the dialog (in `answers`); nothing more can be sent before it is answered.
+      if (awaitsAnswer(addResult.value)) return ok(this.repo.get(pageContextId) ?? currentCtx);
 
       // BC 23.3 adds the line but ignores FilterValue (live: the
       // inserted line's value control comes back with StringValue '' and the rows stay
       // unfiltered), while BC28 sets it in the same AddLine. Typing the value into that
       // control (SaveValue) runs the filter on both. So when BC reports the new line with an
       // empty value, write it there; otherwise the filter would silently not apply.
-      const answers = [...addResult.value];
-      const refused = filterRefusal(addResult.value, fpath, currentResolved.form.formId);
+      const own = [...addResult.value];
+      const refused = mustNarrow && filterRefusal(addResult.value, fpath, currentResolved.form.formId);
       if (refused) return err(badValue(filter, refused));
       const line = insertedFilterLine(addResult.value, fpath, currentResolved.form.formId);
       if (line.kind === 'none') {
@@ -241,7 +249,8 @@ export class FilterService {
         // BC 23.3: a second AddLine after an empty one answers with no change at all), and
         // then applies nothing either. An earlier call that failed after its AddLine leaves
         // such a line behind.
-        return err(new ProtocolError(`BC added no filter line for '${filter.column}', so the filter was not applied (the page already has an empty filter line for that column, e.g. from an earlier call that failed). Pass clearFilters: true together with the filters.`));
+        const said = allMessages(addResult.value).map(m => m.text).join(' ');
+        return err(new ProtocolError(`BC added no filter line for '${filter.column}', so the filter was not applied (the page already has an empty filter line for that column, e.g. from an earlier call that failed). Pass clearFilters: true together with the filters.${said ? ` BC said: ${said}` : ''}`));
       }
       if (line.kind === 'dropped') {
         // The filter the column had is gone too (live: UserFilter '', IsFiltered false).
@@ -262,16 +271,19 @@ export class FilterService {
         if (isErr(saveResult)) return saveResult;
         this.repo.applyToPage(pageContextId, saveResult.value);
         answers.push(...saveResult.value);
-        const saveRefused = filterRefusal(saveResult.value, fpath, currentResolved.form.formId);
+        const saveError = raisedError(saveResult.value);
+        if (saveError) return err(saveError);
+        own.push(...saveResult.value);
+        const saveRefused = mustNarrow && filterRefusal(saveResult.value, fpath, currentResolved.form.formId);
         if (saveRefused) return err(badValue(filter, saveRefused));
         if (emptyValueAfter(saveResult.value, valuePath, currentResolved.form.formId)) {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
       }
-      if (requireRefill && line.kind !== 'unchanged' && !refilled(answers, currentResolved.repeater.controlPath, currentResolved.form.formId)) {
+      if (mustNarrow && line.kind !== 'unchanged' && !refilled(own, currentResolved.repeater.controlPath, currentResolved.form.formId)) {
         return err(notApplied(filter, 'BC did not reload the list'));
       }
-      if (requireRefill && line.kind !== 'unchanged' && !reportsFilter(answers, column.controlPath, currentResolved.form.formId)) {
+      if (mustNarrow && line.kind !== 'unchanged' && !reportsFilter(own, column.controlPath, currentResolved.form.formId)) {
         return err(notApplied(filter, 'BC reloaded the list but did not report it as filtered'));
       }
       // A column has one filter line: a filter on a filtered column replaces its value, whichever
@@ -302,13 +314,13 @@ export class FilterService {
       .map(f => ({ column: keyBy === 'designName' ? f.names.designName : f.names.caption, value: f.value }));
   }
 
-  async clearFilters(pageContextId: string, sectionId?: string): Promise<Result<PageContext, ProtocolError>> {
+  async clearFilters(pageContextId: string, sectionId?: string, answers: BCEvent[] = []): Promise<Result<PageContext, BCError>> {
     const ctx = this.repo.get(pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
 
     const resolved = resolveSection(ctx, sectionId);
     if ('error' in resolved) return err(new SectionNotFoundError(resolved.error, resolved.availableSections));
-    if (!resolved.repeater) return err(new ProtocolError('Page has no repeater -- cannot clear filters'));
+    if (!resolved.repeater) return err(new InputValidationError([{ path: 'clearFilters', message: 'the section has no rows, so no filters. Nothing was sent.' }]));
 
     const formId = resolved.form.formId;
     const fpath = filterControlPath(resolved.form.root);
@@ -339,6 +351,9 @@ export class FilterService {
       );
       if (isErr(result)) return result;
       this.repo.applyToPage(pageContextId, result.value);
+      answers.push(...result.value);
+      const raised = raisedError(result.value);
+      if (raised) return err(raised);
     }
     this.filtered.delete(pageContextId);
     this.active.delete(activeKey(pageContextId, sectionId));

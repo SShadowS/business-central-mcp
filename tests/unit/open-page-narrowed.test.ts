@@ -27,13 +27,13 @@ const list: BCEvent = {
 } as BCEvent;
 const line = (value: string): BCEvent => ({ type: 'ControlInserted', formId: 'L1', controlPath: 'server:c[1]', index: 1, control: { t: 'flc', Children: [{ t: 'sec' }, { t: 'fvc', StringValue: value }] } } as BCEvent);
 
-function setup(filterAnswer: BCEvent[], opened: BCEvent = list) {
+function setup(filterAnswer: BCEvent[], opened: BCEvent | BCEvent[] = list) {
   const sent: string[] = [];
   const session = {
     boundTenantId: 'default', removeOpenForm: vi.fn(),
     invoke: vi.fn(async (i: { type: string; filterOperation?: number }) => {
       sent.push(i.type === 'Filter' ? `Filter${i.filterOperation}` : i.type);
-      if (i.type === 'OpenForm') return ok([opened, loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
+      if (i.type === 'OpenForm') return ok([...[opened].flat(), loaded([row('AH', 'Annette'), row('EH', 'Esther')])]);
       return ok(i.type === 'Filter' && sent.filter(s => s === 'OpenForm' || s.startsWith('Filter')).length === 2 ? filterAnswer : []);
     }),
   };
@@ -137,6 +137,21 @@ describe('bc_open_page with filters and columns', () => {
     const { op, repo } = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')])]);
     expect((await op.execute({ pageId: '5201', filters: [...EH, { column: 'First Name', value: 'x' }] })).ok).toBe(false);
     expect(repo.listPageContextIds()).toEqual([]);
+  });
+
+  it('a question while opening or filtering: the dialog, and no rows until it is answered', async () => {
+    const ask = { type: 'DialogOpened', formId: 'D1', ownerFormId: 'L1', controlTree: { t: 'lmd', ServerId: 'D1', MappingHint: 'ConfirmDialog', Message: 'Continue?' } } as BCEvent;
+    const onOpen = setup([], [list, ask]);
+    const onFilter = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')]), ask]);
+    for (const [{ op, repo, sent }, filters] of [[onOpen, 0], [onFilter, 1]] as const) {
+      const r = await op.execute({ pageId: '5201', filters: EH });
+      if (!r.ok) throw r.error;
+      expect(r.value).toMatchObject({ sections: [], dialogsOpened: [{ formId: 'D1', kind: 'confirm' }] });
+      expect(JSON.stringify(r.value)).not.toMatch(/Annette|salary|phone-of/);
+      expect(OpenPageOutputSchema.safeParse(r.value).success).toBe(true);
+      expect(repo.get(r.value.pageContextId)).toBeDefined();
+      expect(sent.filter(x => x.startsWith('Filter'))).toHaveLength(filters);
+    }
   });
 
   it('an unknown filter column closes the page too', async () => {

@@ -129,7 +129,7 @@ describe('FilterService.clearFilters — interaction shape', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.message).toMatch(/repeater/i);
+      expect(result.error.code).toBe('INPUT_VALIDATION_ERROR');
     }
     expect(session.invoke).not.toHaveBeenCalled();
   });

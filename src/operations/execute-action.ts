@@ -7,10 +7,10 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Download, DownloadService } from '../services/download-service.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
 import { visibleRows } from '../protocol/row-mapping.js';
-import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
+import type { BCEvent, PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
 import { cutLongStrings } from '../protocol/section-dto.js';
 import { decodeAddInCall } from '../protocol/business-chart.js';
-import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { awaitsAnswer, collectAnswers, detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
 import type { FieldNode } from '../protocol/form-node.js';
@@ -112,6 +112,8 @@ export class ExecuteActionOperation {
   private async run(input: ExecuteActionInput): Promise<Result<ExecuteActionOutput, BCError>> {
     // The open pages before anything is sent, for closedPages.
     const before = pageRoots(this.repo);
+    // What BC answered to the row selection that precedes the action.
+    let selected: BCEvent[] = [];
     if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
@@ -193,6 +195,8 @@ export class ExecuteActionOperation {
       if (rowTargeted) {
         const positioned = await this.positionRow(input);
         if (isErr(positioned)) return positioned;
+        selected = positioned.value;
+        if (awaitsAnswer(selected)) return this.notRun(input.pageContextId, selected);
       }
       const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
       if (!isOk(result)) return result;
@@ -200,7 +204,7 @@ export class ExecuteActionOperation {
       if (bizErr !== null) return err(bizErr);
       const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
       const captured = await this.downloadService.capture(result.value.events);
-      return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+      return ok({ ...out, messages: [...collectMessages(selected), ...out.messages], downloads: captured.downloads, externalUris: captured.externalUris });
     }
     if (!input.action) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
@@ -212,6 +216,8 @@ export class ExecuteActionOperation {
     if (input.bookmark !== undefined || input.rowIndex !== undefined) {
       const positioned = await this.positionRow(input);
       if (isErr(positioned)) return positioned;
+      selected = positioned.value;
+      if (awaitsAnswer(selected)) return this.notRun(input.pageContextId, selected);
     }
 
     const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, undefined, input.keyBy);
@@ -220,7 +226,16 @@ export class ExecuteActionOperation {
     if (bizErr !== null) return err(bizErr);
     const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
     const captured = await this.downloadService.capture(result.value.events);
-    return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+    return ok({ ...out, messages: [...collectMessages(selected), ...out.messages], downloads: captured.downloads, externalUris: captured.externalUris });
+  }
+
+  /** Selecting the row opened a dialog that waits for an answer: the action was not sent. */
+  private async notRun(pageContextId: string, events: BCEvent[]): Promise<Result<ExecuteActionOutput, BCError>> {
+    const answers = await collectAnswers(this.repo, pageContextId, events);
+    return ok({
+      success: false, changedSections: [], openedPages: [], closedPages: [],
+      ...answers, requiresDialogResponse: true, downloads: [], externalUris: [], replaySafe: false,
+    });
   }
 
   /**
@@ -252,7 +267,7 @@ export class ExecuteActionOperation {
    * on the intended record. Prefers `bookmark`; resolves `rowIndex` against the
    * section's loaded repeater rows.
    */
-  private async positionRow(input: ExecuteActionInput): Promise<Result<void, BCError>> {
+  private async positionRow(input: ExecuteActionInput): Promise<Result<BCEvent[], BCError>> {
     let bookmark = input.bookmark;
     if (bookmark === undefined && input.rowIndex !== undefined) {
       const ctx = this.repo.get(input.pageContextId);
@@ -278,7 +293,7 @@ export class ExecuteActionOperation {
     }
     const selectResult = await this.navigationService.selectRow(input.pageContextId, bookmark!, input.section);
     if (isErr(selectResult)) return selectResult;
-    return ok(undefined);
+    return ok(selectResult.value.events);
   }
 
   private async buildOutput(pageContextId: string, ar: ActionResult, before: ReadonlyMap<string, string>, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {

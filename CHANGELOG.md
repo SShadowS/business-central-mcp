@@ -9,20 +9,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
+  while opening, as `bc_execute_action` does (#105). They were dropped.
+- `messages` also on `bc_navigate`, `bc_close_page`, `bc_run_report`, `bc_wizard_navigate` and
+  `bc_upload_file`, and on `bc_lookup` and `bc_read_data` when there are any. `bc_execute_action`
+  with a `bookmark` or `rowIndex` includes what selecting the row showed.
+- `bc_read_data` returns `validationWarnings` when BC rejects a filter value, e.g. "abc" on a
+  number column. The rows came back as if the filter had worked.
+- `dialogsOpened` on `bc_open_page`, and on `bc_read_data` when BC asked something.
 - `bc_open_page` takes `filters` and `columns`, so a list opens on the rows and columns you need
   instead of returning everything first. The result then holds only the header section, without
   cues, add-in data or record-based captions; the other sections are listed in `otherSections`
-  without content (a FactBox loads for the record BC had selected before the filter). If BC does not take a filter, the page is closed and only the
-  error is returned.
+  without content (a FactBox loads for the record BC had selected before the filter). If BC does not take a
+  filter, the page is closed and only the error is returned.
+
+### Changed
+
+- Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
+  without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
+  step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
 
 ### Fixed
 
-- `bc_open_page` returned an empty modal page when BC raised an error while opening it (for
-  example in `OnOpenPage`), and the error text was lost (#105). It now fails with
-  `BUSINESS_ERROR` and BC's text, and closes the error dialog. `Message()` texts, and errors
-  raised beside a page that did open, are returned in `messages`.
-- A filter value BC cannot use read as a successful, empty list in `bc_read_data`: BC answers it
-  with a warning on the filter, not an error. It now fails with BC's text.
+- An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
+  and the dialog it left open ended the session on the next call. BC sends these, and some plain
+  errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.
+- `bc_navigate` returned success for a row whose selection raised an error, and lost the text when
+  the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
+- `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
+- `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
+  the session on the next call. A failed `search` returned unfiltered rows; it is now an error.
+- `bc_close_page` said `closed: true` when the page's `OnQueryClosePage` refused with an error. It
+  now says `closed: false`, with the error in `messages`, and the page stays usable.
+- `bc_run_report` and `bc_upload_file` returned success when the report or the upload raised an
+  error. With a `format`, the error dialog was taken for the request page.
+  `bc_upload_file` also said success when the upload dialog could not be closed, so the page never
+  read the file.
+- The request page of a processing-only report, left open, ended the session on the next call that
+  opened a page.
+
+- `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
+  page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
+  call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
+  `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
 - A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
   unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
   fails and lists the accepted values.

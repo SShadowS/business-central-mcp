@@ -1,5 +1,5 @@
 import { isOk, isErr, ok, err, type Result } from '../core/result.js';
-import { ProtocolError, PageContextNotFoundError, SectionNotFoundError, TabNotFoundError } from '../core/errors.js';
+import { PageContextNotFoundError, SectionNotFoundError, TabNotFoundError, type BCError } from '../core/errors.js';
 import type { DataService } from '../services/data-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
@@ -12,6 +12,9 @@ import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mappi
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import type { AddInScriptScanner } from '../services/addin-scripts.js';
+import type { BCEvent } from '../protocol/types.js';
+import { fieldMessages, raisedError } from '../protocol/error-classifier.js';
+import { awaitsAnswer, collectAnswers, extractValidationErrors, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
 
 export interface ReadDataInput {
   pageContextId: string;
@@ -48,6 +51,15 @@ export interface ReadDataOutput {
    * sends no control or value.
    */
   columnsNotFound?: string[];
+  /** AL `Message()` texts shown while filtering, sorting or scrolling; absent when none. */
+  messages?: ShownMessage[];
+  /** What BC rejected, e.g. a filter value the column cannot hold (the rows then do not show that filter); absent when none. */
+  validationWarnings?: ReturnType<typeof fieldMessages>;
+  /**
+   * Dialogs BC opened meanwhile, each answered with bc_respond_dialog; absent when none. The
+   * filters, sort or scrolling that were still to come were not sent.
+   */
+  dialogsOpened?: OpenedDialog[];
 }
 
 export class ReadDataOperation {
@@ -59,7 +71,7 @@ export class ReadDataOperation {
     private readonly addInScripts?: AddInScriptScanner,
   ) {}
 
-  async execute(input: ReadDataInput): Promise<Result<ReadDataOutput, ProtocolError>> {
+  async execute(input: ReadDataInput): Promise<Result<ReadDataOutput, BCError>> {
     // Fast-fail for unknown pageContextId before any service calls.
     const initial = this.repo.get(input.pageContextId);
     if (!initial) {
@@ -71,7 +83,7 @@ export class ReadDataOperation {
   }
 
   /** `input.section` is the internal section id here. */
-  private async read(input: ReadDataInput, initial: PageContext): Promise<Result<ReadDataOutput, ProtocolError>> {
+  private async read(input: ReadDataInput, initial: PageContext): Promise<Result<ReadDataOutput, BCError>> {
     const sectionId = input.section ?? 'header';
 
     // Design names are refused, not guessed, and the refusal says nothing was sent: resolve
@@ -89,13 +101,16 @@ export class ReadDataOperation {
       }
     }
 
+    // What BC said to the requests below; a dialog that waits for an answer stops them.
+    const answers: BCEvent[] = [];
+
     if (input.clearFilters) {
-      const clearResult = await this.filterService.clearFilters(input.pageContextId, input.section);
+      const clearResult = await this.filterService.clearFilters(input.pageContextId, input.section, answers);
       if (isErr(clearResult)) return clearResult;
     }
 
-    if (input.filters && input.filters.length > 0) {
-      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy, input.requireFilterRefill);
+    if (input.filters && input.filters.length > 0 && !awaitsAnswer(answers)) {
+      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy, answers, input.requireFilterRefill);
       if (isErr(filterResult)) return filterResult;
     }
 
@@ -103,8 +118,8 @@ export class ReadDataOperation {
     // materialization. A sort resets the BC viewport to the top of the sorted
     // result, so any prior scroll offset is discarded (which is correct: the
     // caller's range is applied to the freshly sorted result set).
-    if (input.sort) {
-      const sortResult = await this.sortService.applySort(input.pageContextId, input.sort.column, input.sort.direction, input.section, input.keyBy);
+    if (input.sort && !awaitsAnswer(answers)) {
+      const sortResult = await this.sortService.applySort(input.pageContextId, input.sort.column, input.sort.direction, input.section, input.keyBy, answers);
       if (isErr(sortResult)) return sortResult;
     }
 
@@ -119,8 +134,11 @@ export class ReadDataOperation {
       const loaded = this.dataService.readRows(input.pageContextId, input.section);
       if (isOk(loaded)) {
         let rowsLen = loaded.value.length;
-        while (rowsLen < needed) {
-          const scrollResult = await this.dataService.scrollRepeater(input.pageContextId, 1, input.section);
+        while (rowsLen < needed && !awaitsAnswer(answers)) {
+          const from = answers.length;
+          const scrollResult = await this.dataService.scrollRepeater(input.pageContextId, 1, input.section, answers);
+          const raised = raisedError(answers.slice(from));
+          if (raised) return err(raised);
           if (!isOk(scrollResult)) break;
           if (scrollResult.value.length <= rowsLen) break;
           rowsLen = scrollResult.value.length;
@@ -266,6 +284,15 @@ export class ReadDataOperation {
       };
     }
 
-    return ok({ section: materialized, stateVersion: ctx.generation, ...(columnsNotFound ? { columnsNotFound } : {}) });
+    const { dialogsOpened, messages } = await collectAnswers(this.repo, input.pageContextId, answers);
+    const validationWarnings = fieldMessages(extractValidationErrors(answers), this.repo, input.keyBy);
+    return ok({
+      section: materialized,
+      stateVersion: ctx.generation,
+      ...(columnsNotFound ? { columnsNotFound } : {}),
+      ...(messages.length > 0 ? { messages } : {}),
+      ...(validationWarnings.length > 0 ? { validationWarnings } : {}),
+      ...(dialogsOpened.length > 0 ? { dialogsOpened } : {}),
+    });
   }
 }

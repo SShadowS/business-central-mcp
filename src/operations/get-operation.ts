@@ -90,15 +90,15 @@ export class GetOperationOperation {
     // The recorded call's name space: its fields, row cells and written names are keyed that way.
     const keyBy = keyByOf(target.args['keyBy']);
     const opened = await this.pageService.openPage(pageId, { bookmark });
-    // A bookmark BC cannot open (record deleted, wrong table) yields an ownerless error dialog
-    // instead of the page (verified live, cronus29), which openPage closes and returns.
-    if (isErr(opened) && opened.error instanceof BusinessError) {
-      return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted. BC: ${opened.error.message}` } });
+    if (isErr(opened)) {
+      // A bookmark BC cannot open (record deleted, wrong table) answers with an error dialog
+      // instead of the page (live cronus28/29), which openPage returns as BusinessError.
+      if (!(opened.error instanceof BusinessError)) return opened;
+      return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}). BC says: ${opened.error.bcText}` } });
     }
-    if (isErr(opened)) return opened;
     const ctx = opened.value;
     try {
-      // Any other dialog in place of the page.
+      // Any other modal in place of the page (e.g. a confirm from OnOpenPage).
       if (ctx.isModal) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted.` } });
       }

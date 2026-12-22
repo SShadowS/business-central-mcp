@@ -10,7 +10,7 @@ The upload targets the page's open FileUploadForm dialog automatically; optional
 
 Provide the file as either \`path\` (an absolute path to a local file) or \`base64\` (inline content, with \`fileName\`).
 
-The response reports the uploaded fileName, sizeBytes, the target formId, and any dialogsOpened the AL code raised in reaction to the file (e.g. a validation error for a bad file — respond to those with bc_respond_dialog, or re-read the page with bc_read_data to see the imported rows). This tool is for pushing a file TO BC; to retrieve files FROM BC (reports, "Open in Excel"), use bc_run_report / bc_execute_action, which return downloads[].
+The response reports the uploaded fileName, sizeBytes, the target formId, and any dialogsOpened the AL code raised in reaction to the file (respond to those with bc_respond_dialog) and its AL Message() texts in messages; re-read the page with bc_read_data to see the imported rows. If the AL code raises an error on the file, the call fails with BUSINESS_ERROR and BC's text. This tool is for pushing a file TO BC; to retrieve files FROM BC (reports, "Open in Excel"), use bc_run_report / bc_execute_action, which return downloads[].
 
 Example (local path):  { "pageContextId": "session:page:9650:ab12", "path": "C:/tmp/layout.docx" }
 Example (base64):      { "pageContextId": "session:page:9650:ab12", "base64": "UEsDBAo...", "fileName": "layout.docx" }`,

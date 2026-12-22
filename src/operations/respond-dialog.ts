@@ -1,5 +1,5 @@
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
+import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -117,7 +117,7 @@ export class RespondDialogOperation {
 
     const candidates = RESPONSE_MAP[input.response];
     if (candidates === undefined) {
-      return err(new ProtocolError(`Invalid dialog response: ${input.response}. Use: ok, cancel, yes, no, abort, close, print, preview`));
+      return err(new InputValidationError([{ path: 'response', message: `Invalid dialog response: ${input.response}. Use: ok, cancel, yes, no, abort, close, print, preview` }]));
     }
 
     // Press the dialog's own button when it has one (#55). On an ActionControl whose

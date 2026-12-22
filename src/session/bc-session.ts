@@ -1,6 +1,7 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, isErr, type Result } from '../core/result.js';
-import { ProtocolError, TimeoutError, ModalReconcileError } from '../core/errors.js';
+import { ProtocolError, TimeoutError, ModalReconcileError, type BCError } from '../core/errors.js';
+import { raisedError } from '../protocol/error-classifier.js';
 import type { BCWebSocket } from '../connection/bc-websocket.js';
 import { SystemAction, type BCEvent, type BCInteraction, type EventPredicate, type PropertyChangedEvent } from '../protocol/types.js';
 import { EventDecoder } from '../protocol/event-decoder.js';
@@ -921,7 +922,7 @@ export class BCSession {
     reportId: number,
     format: 'pdf' | 'excel' | 'word' = 'pdf',
     options?: { requestPageFormId?: string; downloadTimeoutMs?: number },
-  ): Promise<Result<{ events: BCEvent[] }, ProtocolError>> {
+  ): Promise<Result<{ events: BCEvent[] }, BCError>> {
     if (this.dead) return err(new ProtocolError('Session is dead'));
 
     const effectiveDownloadTimeout = options?.downloadTimeoutMs ?? Math.max(this.timeoutMs, 120000);
@@ -934,6 +935,8 @@ export class BCSession {
       const openResult = await this.runReport(reportId);
       if (isErr(openResult)) return openResult;
       openEvents.push(...openResult.value);
+      const raised = raisedError(openResult.value);
+      if (raised) return err(raised);
       const dlg = openResult.value.find(e => e.type === 'DialogOpened' || e.type === 'FormCreated');
       if (!dlg?.formId) {
         return err(new ProtocolError(`Report ${reportId}: no request page dialog returned`));
@@ -949,6 +952,8 @@ export class BCSession {
     );
     if (isErr(sendToResult)) return err(new ProtocolError(`SendTo (410) failed: ${sendToResult.error.message}`));
 
+    const sendToError = raisedError(sendToResult.value);
+    if (sendToError) return err(sendToError);
     const fmtDlg = sendToResult.value.find(e => e.type === 'DialogOpened' || e.type === 'FormCreated');
     if (!fmtDlg?.formId) {
       return err(new ProtocolError('SendTo (410): no format dialog opened'));
@@ -980,6 +985,8 @@ export class BCSession {
 
     const dlReady = okResult.value.find(e => e.type === 'FileDownloadReady');
     if (!dlReady || dlReady.type !== 'FileDownloadReady') {
+      const raised = raisedError(okResult.value);
+      if (raised) return err(raised);
       return err(new ProtocolError('Report rendered but no download URL received (FileDownloadReady event missing)'));
     }
     return ok({ events: allEvents });
