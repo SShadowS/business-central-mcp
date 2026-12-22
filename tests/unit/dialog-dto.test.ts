@@ -158,7 +158,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       { type: 'FormClosed', formId },
     ];
     const events = [...closedState(confirm.formId), ...closedState('CARD'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });
@@ -179,7 +179,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       { type: 'FormClosed', formId },
     ];
     const events = [...closedState(confirm.formId), ...closedState('OTHER'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });

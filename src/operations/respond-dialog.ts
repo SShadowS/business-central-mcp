@@ -1,5 +1,5 @@
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
+import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, DialogNotOpenError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -33,7 +33,7 @@ export interface RespondDialogOutput {
   downloads: Download[];
   /** Links BC would open externally (not fetched by the server); empty when none. */
   externalUris: Array<{ uri: string; style: string }>;
-  /** True when BC closed the dialog form: a re-run against that dialogFormId is rejected (FormNotFoundException). */
+  /** True when BC closed the dialog form: a re-run against that dialogFormId is refused (DIALOG_NOT_OPEN). */
   replaySafe: boolean;
 }
 
@@ -72,6 +72,11 @@ export class RespondDialogOperation {
     const top = stack[stack.length - 1];
     if (top !== undefined && top !== input.dialogFormId && stack.includes(input.dialogFormId)) {
       return err(new DialogNotOnTopError(input.dialogFormId, top));
+    }
+    // Never sent: BC answers FormNotFoundException, and from then on opens the session's lookups
+    // already closed, without rows (live BC 29.0; only a new OpenSession ends it).
+    if (!this.session.openFormIds.has(input.dialogFormId)) {
+      return err(new DialogNotOpenError(input.dialogFormId));
     }
     // closedPages: the pages this answer closed. The page behind the dialog (discard confirm
     // "yes" on a card, a posting closing its document) or any other one (a card a Delete had

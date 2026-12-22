@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_respond_dialog` on a dialog that is no longer open left the session with broken lookups: BC
+  opened them already closed, so `bc_lookup` returned no rows until a new session. The call is now
+  refused with `DIALOG_NOT_OPEN` and nothing is sent.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
   and the dialog it left open ended the session on the next call. BC sends these, and some plain
   errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.

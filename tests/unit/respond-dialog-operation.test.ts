@@ -20,6 +20,7 @@ function makeSession(overrides?: Record<string, unknown>) {
   return {
     invoke: vi.fn(async () => ok([] as BCEvent[])),
     modalStackSnapshot: () => [],
+    openFormIds: new Set(['dlg1', 'dlg-form-1', 'dlg-x', 'D1', 'R1', 'page-dlg', 'confirm-dlg', 'not-modal']),
     ...overrides,
   } as any;
 }
@@ -74,12 +75,25 @@ describe('RespondDialogOperation — dialog not on top', () => {
     expect(session.invoke).not.toHaveBeenCalled();
   });
 
-  it('answers the topmost dialog, and a form the stack does not track', async () => {
+  it('answers the topmost dialog, and an open form the stack does not track', async () => {
     const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
     await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'confirm-dlg', response: 'yes' });
-    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'untracked', response: 'ok' });
+    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'not-modal', response: 'ok' });
     expect(session.invoke).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('RespondDialogOperation — dialog no longer open', () => {
+  // Live BC 29.0: sending the answer broke every later lookup of the session.
+  it.each(['cancel', 'close'] as const)('refuses "%s", sending nothing', async (response) => {
+    const session = makeSession({ openFormIds: new Set(['root-form-1']) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response });
+    expect(session.invoke).not.toHaveBeenCalled();
+    if (result.ok) throw new Error('answered a closed dialog');
+    const { error } = toBcErrorBody('bc_respond_dialog', result.error);
+    expect(error).toMatchObject({ code: 'DIALOG_NOT_OPEN', category: 'state', retryable: false, details: { dialogFormId: 'dlg1' } });
   });
 });
 

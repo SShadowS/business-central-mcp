@@ -128,7 +128,7 @@ describe('dialogs opened outside bc_execute_action get a pageContextId (#52)', (
     makePage(repo, 'pc:host', 'HOST');
     repo.create('pc:dlg1', 'D1', { isModal: true, ownerPageContextId: 'pc:host' });
     repo.applyToPage('pc:dlg1', [opened('D1', 'HOST', confirmTree)]);
-    const session = { modalStackSnapshot: () => [], invoke: vi.fn(async () => ok([
+    const session = { modalStackSnapshot: () => [], openFormIds: new Set(['D1']), invoke: vi.fn(async () => ok([
       { type: 'PropertyChanged', formId: 'D1', controlPath: 'server:', changes: { State: 0 } },
       { type: 'FormClosed', formId: 'D1' },
       opened('D2', 'HOST', confirmTree), done,
