@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_respond_dialog` on a dialog that is no longer open left the session with broken lookups: BC
+  opened them already closed, so `bc_lookup` returned no rows until a new session. The call is now
+  refused with `DIALOG_NOT_OPEN` and nothing is sent, except for `close`, which is harmless.
+- A page close that failed no longer drops the page, or the confirm it raised, from the open forms
+  sent with every request.
 - The indented column of a list ("Description" on the lines of Sales Order 42, "Name" in the Chart
   of Accounts 16) could not be written: `bc_write_data` returned success with `echoed: false` and
   BC stored nothing. It could not be filtered either, and rows named it by an internal id such as

@@ -195,6 +195,21 @@ export class DialogNotOnTopError extends ProtocolError {
   }
 }
 
+/**
+ * The dialog to answer is not open: it was answered already, BC closed it with its page, or the
+ * id is wrong. Refused here because BC does not just reject it: after InvokeAction on a form it
+ * no longer has, it opens later lookups of the session already closed (live BC 29.0). `close` is
+ * not refused: BC ignores a CloseForm on such a form.
+ */
+export class DialogNotOpenError extends ProtocolError {
+  constructor(public readonly dialogFormId: string) {
+    super(
+      `Dialog ${dialogFormId} is not open: it was already answered or closed, or the id is wrong. Nothing was sent.`,
+      undefined, 'DIALOG_NOT_OPEN',
+    );
+  }
+}
+
 export class SectionNotFoundError extends ProtocolError {
   constructor(message: string, public readonly availableSections: string[]) {
     super(message, undefined, 'SECTION_NOT_FOUND');
@@ -444,6 +459,7 @@ const ERROR_HINTS: Record<string, string> = {
   ACTION_NOT_FOUND: 'Use one of availableActions (or availableCues), or pass the section named in foundInSection.',
   ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record or row. The same call will be refused again; change that first (bc_read_data shows the page), then call it once more.',
   DIALOG_NOT_ON_TOP: 'Answer the dialog named in topDialogFormId first (bc_respond_dialog with its formId), then retry this one.',
+  DIALOG_NOT_OPEN: 'Do not retry. Use the formId of an open dialog from the dialogsOpened of your last call; if there was none, carry on, and read the page to see what the earlier answer did.',
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',
