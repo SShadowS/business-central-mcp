@@ -60,6 +60,10 @@ describe('targetHint', () => {
     expect(targetHint(onPrem, { active: null, odataDefault: null })).toBe('on-premises http://bc29/BC (tenant default), company: not yet known');
     expect(targetHint(describeConnectionTarget(saasConfig()), { active: 'CRONUS', odataDefault: 'Other' }))
       .toBe('BC Online environment "sandbox" (tenant contoso.com), company: CRONUS (active), API company: Other');
+    const microsoft = describeConnectionTarget(makeTestBCConfig({ ...saasConfig(), authMode: 'SaasToken' }));
+    expect(microsoft).toMatchObject({ kind: 'saas', authMode: 'SaasToken' });
+    expect(targetHint(microsoft, { active: null, odataDefault: null }))
+      .toBe('BC Online environment "sandbox" (tenant contoso.com, BC_AUTH=microsoft), company: not yet known');
   });
 });
 

@@ -5,15 +5,23 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { request, type IncomingMessage } from 'node:http';
+import { createServer, request, type IncomingMessage } from 'node:http';
 import { SaasTokenSessionProvider } from '../../src/connection/auth/saas-token-session-provider.js';
-import { signInWithMicrosoft } from '../../src/connection/auth/saas/auth-code-login.js';
+import { startMicrosoftSignIn, type AuthCodeLoginOptions, type MicrosoftSignInResult } from '../../src/connection/auth/saas/auth-code-login.js';
 import { FileTokenCache } from '../../src/connection/auth/token-cache.js';
 import { parseSaasUrl } from '../../src/connection/saas-url.js';
 import { ok, err, isErr } from '../../src/core/result.js';
 import { isNonRetryableSessionCreateError } from '../../src/session/session-create-error.js';
-import { AuthenticationError, ConnectionError } from '../../src/core/errors.js';
+import { AuthenticationError, ConnectionError, SignInRequiredError, UrlElicitationRequiredError } from '../../src/core/errors.js';
 import { OAuthTokenClient, type TokenSet } from '../../src/connection/auth/oauth-token-client.js';
+import { OAuthAuthProvider } from '../../src/connection/auth/oauth-provider.js';
+import { ConnectionFactory } from '../../src/connection/connection-factory.js';
+import { SessionFactory } from '../../src/session/session-factory.js';
+import { SessionManager } from '../../src/session/session-manager.js';
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
+import { EventDecoder } from '../../src/protocol/event-decoder.js';
+import { InteractionEncoder } from '../../src/protocol/interaction-encoder.js';
+import { makeTestBCConfig } from '../helpers/test-config.js';
 
 const TENANT = '11111111-2222-3333-4444-555555555555';
 const saas = parseSaasUrl(`https://businesscentral.dynamics.com/${TENANT}/Production`)!;
@@ -26,7 +34,7 @@ const jwt = (claims: Record<string, unknown>): string =>
 const tokens = (accessToken = jwt({ tid: TENANT })): TokenSet =>
   ({ accessToken, refreshToken: 'rt', expiresAt: Date.now() + 3_600_000, tokenType: 'Bearer' });
 
-function fakeBC(opts: { refuse?: boolean; authStatus?: number } = {}) {
+function fakeBC(opts: { refuse?: boolean; authStatus?: number; deployment?: unknown } = {}) {
   const calls: Array<{ url: string; body?: string }> = [];
   const fetchFn = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
@@ -34,6 +42,7 @@ function fakeBC(opts: { refuse?: boolean; authStatus?: number } = {}) {
     const json = (v: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json', ...headers } });
     if (u === `${saas.portalUrl}/deployment/url`) {
+      if (opts.deployment) return json(opts.deployment);
       return json({ status: 'Ready', data: `https://${CLUSTER}/?tenant=${RUNTIME}&tid=${TENANT}`, runtimeId: RUNTIME, environmentType: 0, environmentName: 'Production' });
     }
     if (u.startsWith(`https://${CLUSTER}/auth?`)) {
@@ -49,19 +58,27 @@ function fakeBC(opts: { refuse?: boolean; authStatus?: number } = {}) {
   return { fetchFn: fetchFn as unknown as typeof fetch, calls };
 }
 
-function provider(fetchFn: typeof fetch, signIn: typeof signInWithMicrosoft, dir = mkdtempSync(join(tmpdir(), 'bc-token-')), client?: OAuthTokenClient) {
+/** A sign-in the user finished in a browser that opened. */
+function provider(fetchFn: typeof fetch, signIn: (opts: AuthCodeLoginOptions) => Promise<MicrosoftSignInResult>, dir = mkdtempSync(join(tmpdir(), 'bc-token-')), client?: OAuthTokenClient) {
   return new SaasTokenSessionProvider({
     saas, clientId: 'client-1', scope: 'https://api.businesscentral.dynamics.com/user_impersonation offline_access',
-    stateDir: dir, opener: { open: () => true }, logger, fetchFn, signIn, client,
+    stateDir: dir, opener: { open: () => true }, logger, fetchFn, client,
+    startSignIn: async (o) => ok({ url: 'http://127.0.0.1:1/start/x', opened: true, result: signIn(o), cancel: () => {} }),
   });
 }
+
+const hasIPv6 = await new Promise<boolean>((resolve) => {
+  const probe = createServer();
+  probe.once('error', () => resolve(false));
+  probe.listen(0, '::1', () => probe.close(() => resolve(true)));
+});
 
 describe('SaasTokenSessionProvider', () => {
   it('signs in once, finds the cluster without portal cookies, sends the token to AUTHENTICATETOKEN and mints a tab', async () => {
     const { fetchFn, calls } = fakeBC();
     const token = jwt({ tid: TENANT, aud: 'https://api.businesscentral.dynamics.com' });
     const signIn = vi.fn(async () => ok(tokens(token)));
-    const p = provider(fetchFn, signIn as unknown as typeof signInWithMicrosoft);
+    const p = provider(fetchFn, signIn);
 
     expect(p.isAuthenticated()).toBe(false);
     expect(isErr(await p.authenticate())).toBe(false);
@@ -86,20 +103,145 @@ describe('SaasTokenSessionProvider', () => {
 
   it('reuses the cluster binding on reconnect: a new tab, no second AUTHENTICATETOKEN', async () => {
     const { fetchFn, calls } = fakeBC();
-    const p = provider(fetchFn, (async () => ok(tokens())) as unknown as typeof signInWithMicrosoft);
+    const p = provider(fetchFn, (async () => ok(tokens())));
+    await p.authenticate();
+    await p.prepare();
+    await p.prepare();
+    expect(calls.filter(c => c.url.includes('/auth?'))).toHaveLength(1);
+    expect(calls.filter(c => c.url.endsWith('/csrf'))).toHaveLength(2);
+  });
+
+  it('sends the token again after a connect that failed (invalidate), without a second sign-in', async () => {
+    const { fetchFn, calls } = fakeBC();
+    const signIn = vi.fn(async () => ok(tokens()));
+    const p = provider(fetchFn, signIn);
     await p.authenticate();
     await p.prepare();
     p.invalidate();
     await p.prepare();
-    expect(calls.filter(c => c.url.includes('/auth?'))).toHaveLength(1);
-    expect(calls.filter(c => c.url.endsWith('/csrf'))).toHaveLength(2);
+    expect(calls.filter(c => c.url.includes('/auth?'))).toHaveLength(2);
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open a tab on a binding whose token has expired: refreshes and binds again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { fetchFn, calls } = fakeBC();
+      const signIn = vi.fn(async () => ok(tokens('first')));
+      const refresh = async () => new Response(JSON.stringify({ access_token: 'second', expires_in: 3600 }), { status: 200 });
+      const p = provider(fetchFn, signIn, undefined,
+        new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, refresh as unknown as typeof fetch));
+      await p.authenticate();
+      await p.prepare();
+      vi.setSystemTime(Date.now() + 91 * 60_000);
+      await p.prepare();
+      const sent = calls.filter(c => c.url.includes('/auth?')).map(c => JSON.parse(c.body!).params[1]);
+      expect(sent).toEqual(['first', 'second']);
+      expect(signIn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an unknown environment is named and not retried; one that is not ready reports its status', async () => {
+    const prepared = async (deployment: unknown) => {
+      const r = await provider(fakeBC({ deployment }).fetchFn, async () => ok(tokens())).prepare();
+      if (!isErr(r)) throw new Error('expected an error');
+      return r.error;
+    };
+    const unknown = await prepared({ status: 'DoesNotExist' });
+    expect(unknown.message).toContain('no environment "Production"');
+    expect(isNonRetryableSessionCreateError(unknown)).toBe(true);
+    const updating = await prepared({ status: 'Updating' });
+    expect(updating.message).toContain('not ready (status Updating)');
+    expect(isNonRetryableSessionCreateError(updating)).toBe(false);
+  });
+
+  describe('no browser can be opened', () => {
+    const dirOf = () => mkdtempSync(join(tmpdir(), 'bc-token-'));
+    function headless(url: boolean) {
+      let finish!: (r: MicrosoftSignInResult) => void;
+      const result = new Promise<MicrosoftSignInResult>((resolve) => { finish = resolve; });
+      const start = vi.fn(async () => ok({
+        url: 'http://127.0.0.1:5/start/x', opened: false, result,
+        cancel: () => finish(err(new SignInRequiredError('no browser', { openedWindow: false, reason: 'no_display' }))),
+      }));
+      const p = new SaasTokenSessionProvider({
+        saas, clientId: 'client-1', scope: 's', stateDir: dirOf(), opener: { open: () => false }, logger,
+        fetchFn: fakeBC().fetchFn, startSignIn: start, elicitation: { url, form: false },
+      });
+      return { p, start, finish: (r: MicrosoftSignInResult) => finish(r) };
+    }
+
+    it('gives the link to a client with URL elicitation; the retry waits for that same sign-in', async () => {
+      const { p, start, finish } = headless(true);
+      const first = await p.authenticate();
+      expect(isErr(first) && first.error).toBeInstanceOf(UrlElicitationRequiredError);
+      expect(isErr(first) && (first.error as UrlElicitationRequiredError).elicitations[0]).toMatchObject({ mode: 'url', url: 'http://127.0.0.1:5/start/x' });
+      expect(isErr(first) && isNonRetryableSessionCreateError(first.error)).toBe(true);
+      const retry = p.getAccessToken();
+      finish(ok(tokens('from-link')));
+      expect(await retry).toBe('from-link');
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a sign-in finished before the retry, and starts a new one after a failed one', async () => {
+      const done = headless(true);
+      await done.p.authenticate();
+      done.finish(ok(tokens('early')));
+      await new Promise((r) => setImmediate(r));
+      expect(await done.p.getAccessToken()).toBe('early');
+      expect(done.start).toHaveBeenCalledTimes(1);
+
+      const failed = headless(true);
+      await failed.p.authenticate();
+      failed.finish(err(new AuthenticationError('declined')));
+      await new Promise((r) => setImmediate(r));
+      await failed.p.authenticate();
+      expect(failed.start).toHaveBeenCalledTimes(2);
+    });
+
+    it('is SIGN_IN_REQUIRED for a client without it', async () => {
+      const r = await headless(false).p.authenticate();
+      expect(isErr(r) && r.error).toMatchObject({ code: 'SIGN_IN_REQUIRED', reason: 'no_display' });
+    });
+  });
+
+  it('SessionManager starts one sign-in and does not retry SIGN_IN_REQUIRED', async () => {
+    const signIn = vi.fn(async () => err(new SignInRequiredError('Sign-in timed out.', { openedWindow: true, reason: 'timeout' })));
+    const p = provider(fakeBC().fetchFn, signIn);
+    const config = makeTestBCConfig({ baseUrl: saas.portalUrl, authMode: 'SaasToken' });
+    const sessions = new SessionFactory(new ConnectionFactory(p, config, logger as never), new EventDecoder(), new InteractionEncoder('28.0.0.0'), logger as never, TENANT);
+    const manager = new SessionManager(sessions, new PageContextRepository(), logger as never, { maxRetries: 4, baseDelayMs: 1 });
+    await expect(manager.getSession()).rejects.toMatchObject({ code: 'SIGN_IN_REQUIRED' });
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares oauth-tokens.json with the device-code sign-in of the default mode, both ways', async () => {
+    const noNetwork = vi.fn(async () => { throw new Error('no request expected'); });
+    const client = () => new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, noNetwork as unknown as typeof fetch);
+    const deviceCode = (stateDir: string) => new OAuthAuthProvider(
+      { baseUrl: saas.portalUrl, aadTenantId: TENANT, clientId: 'client-1', scope: 's', stateDir }, logger as never, client());
+
+    const one = mkdtempSync(join(tmpdir(), 'bc-token-'));
+    await provider(fakeBC().fetchFn, async () => ok(tokens('microsoft')), one).authenticate();
+    expect(await deviceCode(one).getAccessToken()).toBe('microsoft');
+
+    const two = mkdtempSync(join(tmpdir(), 'bc-token-'));
+    new FileTokenCache(join(two, 'oauth-tokens.json')).save({
+      accessToken: 'device', refreshToken: 'rt', expiresAt: Date.now() + 3_600_000, clientId: 'client-1', aadTenantId: TENANT,
+    });
+    const signIn = vi.fn();
+    expect(await provider(fakeBC().fetchFn, signIn, two, client()).getAccessToken()).toBe('device');
+    expect(signIn).not.toHaveBeenCalled();
+    expect(noNetwork).not.toHaveBeenCalled();
   });
 
   it('a token BC refuses is an authentication error and is dropped, so the next call signs in again', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
     const { fetchFn } = fakeBC({ refuse: true });
     const signIn = vi.fn(async () => ok(tokens()));
-    const p = provider(fetchFn, signIn as unknown as typeof signInWithMicrosoft, dir);
+    const p = provider(fetchFn, signIn, dir);
     await p.authenticate();
     const bound = await p.prepare();
     expect(isErr(bound) && bound.error).toBeInstanceOf(AuthenticationError);
@@ -115,7 +257,7 @@ describe('SaasTokenSessionProvider', () => {
   it.each([429, 503])('AUTHENTICATETOKEN HTTP %i is a retryable outage and keeps the sign-in', async (authStatus) => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
     const { fetchFn } = fakeBC({ authStatus });
-    const p = provider(fetchFn, (async () => ok(tokens())) as unknown as typeof signInWithMicrosoft, dir);
+    const p = provider(fetchFn, (async () => ok(tokens())), dir);
     await p.authenticate();
     const bound = await p.prepare();
     expect(isErr(bound) && bound.error).toBeInstanceOf(ConnectionError);
@@ -134,7 +276,7 @@ describe('SaasTokenSessionProvider', () => {
       const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
       expired(dir);
       const signIn = vi.fn();
-      const p = provider(fakeBC().fetchFn, signIn as unknown as typeof signInWithMicrosoft, dir,
+      const p = provider(fakeBC().fetchFn, signIn, dir,
         clientWith(async () => json(200, { access_token: 'new', expires_in: 3600 })));
       expect(await p.getAccessToken()).toBe('new');
       expect(signIn).not.toHaveBeenCalled();
@@ -149,7 +291,7 @@ describe('SaasTokenSessionProvider', () => {
       const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
       expired(dir);
       const signIn = vi.fn();
-      const p = provider(fakeBC().fetchFn, signIn as unknown as typeof signInWithMicrosoft, dir, clientWith(fetchFn));
+      const p = provider(fakeBC().fetchFn, signIn, dir, clientWith(fetchFn));
       const r = await p.authenticate();
       expect(isErr(r) && r.error).toBeInstanceOf(ConnectionError);
       expect(signIn).not.toHaveBeenCalled();
@@ -160,7 +302,7 @@ describe('SaasTokenSessionProvider', () => {
       const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
       expired(dir);
       const signIn = vi.fn(async () => ok(tokens('fresh')));
-      const p = provider(fakeBC().fetchFn, signIn as unknown as typeof signInWithMicrosoft, dir,
+      const p = provider(fakeBC().fetchFn, signIn, dir,
         clientWith(async () => json(400, { error: 'invalid_grant', error_description: 'expired' })));
       expect(await p.getAccessToken()).toBe('fresh');
     });
@@ -170,7 +312,7 @@ describe('SaasTokenSessionProvider', () => {
     const { fetchFn, calls } = fakeBC();
     const signIn = vi.fn(async () => ok(tokens()));
     const refresh = vi.fn(async () => new Response(JSON.stringify({ access_token: 'refreshed', expires_in: 3600 }), { status: 200 }));
-    const p = provider(fetchFn, signIn as unknown as typeof signInWithMicrosoft, undefined,
+    const p = provider(fetchFn, signIn, undefined,
       new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, refresh as unknown as typeof fetch));
     const connect = async () => { await p.authenticate(); expect(isErr(await p.prepare())).toBe(false); };
     const binds = () => calls.filter(c => c.url.includes('/auth?')).length;
@@ -193,31 +335,35 @@ describe('SaasTokenSessionProvider', () => {
   it('a new process reuses the cached token: no browser', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
     const { fetchFn } = fakeBC();
-    await provider(fetchFn, (async () => ok(tokens())) as unknown as typeof signInWithMicrosoft, dir).authenticate();
+    await provider(fetchFn, (async () => ok(tokens())), dir).authenticate();
     const signIn = vi.fn(async () => ok(tokens()));
-    await provider(fetchFn, signIn as unknown as typeof signInWithMicrosoft, dir).authenticate();
+    await provider(fetchFn, signIn, dir).authenticate();
     expect(signIn).not.toHaveBeenCalled();
   });
 
   it('a sign-in error reaches bc_query as the typed error', async () => {
     const { fetchFn } = fakeBC();
-    const p = provider(fetchFn, (async () => err(new AuthenticationError('Microsoft sign-in failed: access_denied'))) as unknown as typeof signInWithMicrosoft);
+    const p = provider(fetchFn, (async () => err(new AuthenticationError('Microsoft sign-in failed: access_denied'))));
     await expect(p.getAccessToken()).rejects.toBeInstanceOf(AuthenticationError);
   });
 });
 
-describe('signInWithMicrosoft (authorization code + PKCE, loopback)', () => {
+describe('startMicrosoftSignIn (authorization code + PKCE, loopback)', () => {
   const get = (url: URL | string) => new Promise<IncomingMessage>((resolve, reject) => {
     request(url, res => { res.resume(); resolve(res); }).on('error', reject).end();
   });
+  const signInWithMicrosoft = async (opts: AuthCodeLoginOptions): Promise<MicrosoftSignInResult> => {
+    const started = await startMicrosoftSignIn(opts);
+    return isErr(started) ? started : started.value.result;
+  };
   /** What the browser does: open the loopback start URL, land on Microsoft, come back with an answer. */
-  async function browse(startUrl: string, params: Record<string, string>): Promise<URL> {
+  async function browse(startUrl: string, params: Record<string, string>, host = '127.0.0.1'): Promise<URL> {
     // cmd /c start cuts an unquoted URL at the first of these.
     expect(startUrl).not.toMatch(/[&|<>^%\s]/);
     const authorize = new URL((await get(startUrl)).headers.location!);
     const redirect = new URL(authorize.searchParams.get('redirect_uri')!);
-    // Node resolves "localhost" to 127.0.0.1 or ::1; the listener is on 127.0.0.1.
-    redirect.hostname = '127.0.0.1';
+    // A browser resolves "localhost" to 127.0.0.1 or ::1.
+    redirect.hostname = host;
     for (const [k, v] of Object.entries({ state: authorize.searchParams.get('state')!, ...params })) redirect.searchParams.set(k, v);
     await get(redirect);
     return authorize;
@@ -276,11 +422,31 @@ describe('signInWithMicrosoft (authorization code + PKCE, loopback)', () => {
     expect(exchange).toHaveBeenCalledWith('real', expect.any(String), expect.any(String));
   });
 
-  it('without a browser: SIGN_IN_REQUIRED no_display; without an answer: timeout', async () => {
-    const exchange = vi.fn();
-    const none = await signInWithMicrosoft({ aadTenantId: TENANT, clientId: 'c', scope: 's', exchange, opener: { open: () => false } });
-    expect(isErr(none) && none.error).toMatchObject({ code: 'SIGN_IN_REQUIRED', reason: 'no_display' });
-    const late = await signInWithMicrosoft({ aadTenantId: TENANT, clientId: 'c', scope: 's', exchange, opener: { open: () => true }, timeoutMs: 50 });
+  it.skipIf(!hasIPv6)('takes the answer on ::1 too, where a browser may send http://localhost', async () => {
+    const r = await signInWithMicrosoft({
+      aadTenantId: TENANT, clientId: 'c', scope: 's', exchange: async () => ok(tokens('v6')),
+      opener: { open: (url) => { void browse(url, { code: 'x' }, '[::1]'); return true; } },
+    });
+    expect(!isErr(r) && r.value.accessToken).toBe('v6');
+  });
+
+  it('without a browser the link still works until cancelled; without an answer: timeout', async () => {
+    const base = { aadTenantId: TENANT, clientId: 'c', scope: 's', exchange: async () => ok(tokens('late')) };
+    const link = await startMicrosoftSignIn({ ...base, opener: { open: () => false } });
+    if (isErr(link)) throw link.error;
+    expect(link.value.opened).toBe(false);
+    await browse(link.value.url, { code: 'x' });
+    const answered = await link.value.result;
+    expect(!isErr(answered) && answered.value.accessToken).toBe('late');
+
+    const dropped = await startMicrosoftSignIn({ ...base, opener: { open: () => false } });
+    if (isErr(dropped)) throw dropped.error;
+    dropped.value.cancel();
+    const cancelled = await dropped.value.result;
+    expect(isErr(cancelled) && cancelled.error).toMatchObject({ code: 'SIGN_IN_REQUIRED', reason: 'no_display' });
+    await expect(get(dropped.value.url)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+
+    const late = await signInWithMicrosoft({ ...base, opener: { open: () => true }, timeoutMs: 50 });
     expect(isErr(late) && late.error).toMatchObject({ code: 'SIGN_IN_REQUIRED', reason: 'timeout' });
   });
 });

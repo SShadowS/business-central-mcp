@@ -1,6 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { err, isErr, ok, type Result } from '../../core/result.js';
-import { AuthenticationError, ConnectionError, type SignInRequiredError } from '../../core/errors.js';
+import {
+  AuthenticationError,
+  ConnectionError,
+  UrlElicitationRequiredError,
+  type SignInRequiredError,
+} from '../../core/errors.js';
 import type { Logger } from '../../core/logger.js';
 import type { SaasTarget } from '../saas-url.js';
 import type { AuthFailure, AuthResult, ConnectionBinding, IBCAuthProvider } from './auth-provider.js';
@@ -10,8 +16,9 @@ import { CookieJar } from './saas/cookie-jar.js';
 import { DeadTabError, SaasClusterSession, TokenRefusedError } from './saas/cluster-session.js';
 import { SAAS_BROWSER_UA, SAAS_PORTAL_ORIGIN, type PreparedConnection } from './saas/ests-types.js';
 import { redactingLogger, redactString } from './saas/redact.js';
-import { signInWithMicrosoft } from './saas/auth-code-login.js';
+import { startMicrosoftSignIn, type MicrosoftSignInResult } from './saas/auth-code-login.js';
 import type { BrowserOpener } from './saas/browser-opener.js';
+import type { ClientElicitationPort } from '../../mcp/elicitation-port.js';
 
 export interface SaasTokenSessionOptions {
   saas: SaasTarget;
@@ -23,15 +30,17 @@ export interface SaasTokenSessionOptions {
   /** Prefills the account on Microsoft's page (BC_USERNAME). */
   loginHint?: string;
   loginTimeoutMs?: number;
+  /** Clients that take URL-mode elicitation get the sign-in link when no browser can be opened. */
+  elicitation?: ClientElicitationPort;
   fetchFn?: typeof fetch;
   client?: OAuthTokenClient;
   cache?: FileTokenCache;
-  signIn?: typeof signInWithMicrosoft;
+  startSignIn?: typeof startMicrosoftSignIn;
 }
 
 const EXPIRY_SKEW_MS = 60_000;
 
-type TokenFailure = AuthenticationError | SignInRequiredError | ConnectionError;
+type TokenFailure = AuthenticationError | SignInRequiredError | UrlElicitationRequiredError | ConnectionError;
 
 /**
  * Did the token endpoint fail without judging the refresh token? Entra's own refusals carry an OAuth
@@ -46,9 +55,11 @@ function isTransientTokenError(e: AuthenticationError): boolean {
 /**
  * BC Online web-client session from a token obtained on Microsoft's own sign-in page
  * (`BC_AUTH=microsoft`, opt-in; needs `BC_CLIENT_ID`). Replaces the password window + ESTS
- * replay of `SaasWebSessionProvider` with:
+ * replay of `SaasWebSessionProvider` with the steps below. It opens a web-client session with a token
+ * for the BC API scope, through endpoints Microsoft does not document (steps 2 to 4), so BC Online can
+ * break it without notice:
  *
- *   1. the authorization code flow + PKCE in the user's browser (signInWithMicrosoft), refreshed
+ *   1. the authorization code flow + PKCE in the user's browser (startMicrosoftSignIn), refreshed
  *      silently afterwards and cached in `{stateDir}/oauth-tokens.json` (mode 0600);
  *   2. the cluster from `{portal}/{tenant}/{env}/deployment/url` (no portal cookies needed);
  *   3. `POST {cluster}/auth` AUTHENTICATETOKEN ['OAUTH', token], the call the portal flow makes
@@ -60,13 +71,20 @@ function isTransientTokenError(e: AuthenticationError): boolean {
  * public client (delegated `user_impersonation`, admin-consented) was accepted, OpenSession opened
  * the company and page 22 read its rows. The same token serves `bc_query` (getAccessToken), so one
  * sign-in covers both.
+ *
+ * The portal also sends BC an authorization code, which the server redeems to call other Microsoft
+ * services as the user (decompiled 29.2 `NavUserAuthentication.ObtainUserAccessTokenAsync`). We have
+ * none to send: ours is redeemed here, and a code is good only once and for our own client.
  */
 export class SaasTokenSessionProvider implements IBCAuthProvider {
   private tokens: TokenSet | undefined;
   private tokenInflight: Promise<Result<TokenSet, TokenFailure>> | null = null;
   private jar = new CookieJar();
   private tab: PreparedConnection | undefined;
-  private bound: { host: string; runtimeId: string; csrfHint: string } | undefined;
+  /** `tokenExpiresAt`: BC's web session keeps the token it was bound with; it has no refresh token. */
+  private bound: { host: string; runtimeId: string; csrfHint: string; tokenExpiresAt: number } | undefined;
+  /** A sign-in whose link was handed to the client; the next call waits for its answer. */
+  private pendingSignIn: Promise<MicrosoftSignInResult> | undefined;
   /** The last prepare() posted AUTHENTICATETOKEN (not the warm mintTab path). */
   private freshBind = false;
   /** A freshly bound token was rejected once and is being replaced by a refreshed one. */
@@ -116,6 +134,9 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
 
   private async bindAndMint(): Promise<Result<PreparedConnection, AuthFailure>> {
     this.freshBind = false;
+    // A new tab opens BC's connection with the token held in the web session, so one past its expiry
+    // needs a new binding first.
+    if (this.bound && this.bound.tokenExpiresAt <= Date.now()) this.bound = undefined;
     if (this.bound) {
       const minted = await this.cluster.mintTab(this.jar, this.bound.host, this.bound.runtimeId, this.opts.saas.portalUrl, this.bound.csrfHint);
       if (!isErr(minted) || !(minted.error instanceof DeadTabError)) return minted;
@@ -150,7 +171,7 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
       ));
     }
     this.freshBind = true;
-    this.bound = { host, runtimeId, csrfHint: authed.value };
+    this.bound = { host, runtimeId, csrfHint: authed.value, tokenExpiresAt: token.value.expiresAt };
     return this.cluster.mintTab(this.jar, host, runtimeId, this.opts.saas.portalUrl, authed.value);
   }
 
@@ -169,8 +190,13 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
     return Boolean(this.tokens && this.tokens.expiresAt - EXPIRY_SKEW_MS > Date.now());
   }
 
-  /** A failed upgrade: mint a new tab next time, keep the tokens and the cluster binding. */
+  /**
+   * A connect that did not end in an open session. Send the token again next time, not only a new
+   * tab: what BC answers to a bad token in its web session is not known for every case, and a
+   * binding kept here would fail every retry the same way. Costs one request; the tokens stay.
+   */
   invalidate(): void {
+    this.unboundCluster();
     this.tab = undefined;
   }
 
@@ -235,8 +261,18 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
       this.log.warn(`saas-token: refresh rejected (${refreshed.error.message}); signing in again`);
       this.dropTokens();
     }
-    const signedIn = await (this.opts.signIn ?? signInWithMicrosoft)({
-      aadTenantId,
+    const signedIn = await this.signIn();
+    if (isErr(signedIn)) return signedIn;
+    this.pickAccount = false;
+    this.log.info('saas-token: signed in with Microsoft');
+    return ok(this.persist(signedIn.value, undefined));
+  }
+
+  private async signIn(): Promise<Result<TokenSet, TokenFailure>> {
+    if (this.pendingSignIn) return this.pendingSignIn;
+    const { clientId } = this.opts;
+    const started = await (this.opts.startSignIn ?? startMicrosoftSignIn)({
+      aadTenantId: this.opts.saas.aadTenantId,
       clientId,
       scope: this.opts.scope,
       opener: this.opts.opener,
@@ -245,10 +281,29 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
       loginHint: this.opts.loginHint || undefined,
       pickAccount: this.pickAccount,
     });
-    if (isErr(signedIn)) return signedIn;
-    this.pickAccount = false;
-    this.log.info('saas-token: signed in with Microsoft');
-    return ok(this.persist(signedIn.value, undefined));
+    if (isErr(started)) return started;
+    const { url, opened, result, cancel } = started.value;
+    if (opened) return result;
+    if (!this.opts.elicitation?.url) {
+      cancel();
+      return result;
+    }
+    const pending = result.then((r) => {
+      // Keep a finished sign-in even when no call waits for it; the next one reads it from here.
+      if (this.pendingSignIn === pending) this.pendingSignIn = undefined;
+      if (r.ok) {
+        this.pickAccount = false;
+        this.persist(r.value, undefined);
+      }
+      return r;
+    });
+    this.pendingSignIn = pending;
+    return err(new UrlElicitationRequiredError([{
+      mode: 'url',
+      elicitationId: randomUUID(),
+      url,
+      message: 'Open this link on the computer that runs the MCP server to sign in to Business Central.',
+    }]));
   }
 
   private persist(tokens: TokenSet, previousRefresh: string | undefined): TokenSet {

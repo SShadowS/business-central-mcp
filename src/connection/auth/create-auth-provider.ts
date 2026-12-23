@@ -79,6 +79,7 @@ export function createAuthProvider(
         opener: saasOpts?.opener ?? new PlatformBrowserOpener(),
         loginHint: config.bc.username,
         loginTimeoutMs: saasOpts?.loginTimeoutMs ?? 5 * 60_000,
+        elicitation: saasOpts?.elicitation,
         fetchFn: saasOpts?.fetchFn,
         logger,
       });

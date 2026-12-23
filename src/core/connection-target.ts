@@ -69,7 +69,7 @@ export interface CompanyState {
  */
 export function targetHint(t: ConnectionTarget, company: CompanyState): string {
   const where = t.kind === 'saas'
-    ? `BC Online environment "${t.environment ?? '?'}" (tenant ${t.tenant})`
+    ? `BC Online environment "${t.environment ?? '?'}" (tenant ${t.tenant}${t.authMode === 'SaasToken' ? ', BC_AUTH=microsoft' : ''})`
     : `on-premises ${t.server} (tenant ${t.tenant})`;
   const co = company.active !== null ? `company: ${company.active} (active)` : 'company: not yet known';
   const odata = company.odataDefault !== null && company.odataDefault !== company.active
