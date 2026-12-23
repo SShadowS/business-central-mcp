@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
+  selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
+  and the FactBoxes showed it. The page now stays on the record it was opened on.
 - `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
   or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
@@ -103,6 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+- A changed header field could land in a FactBox instead: when a FactBox had a field at the same
+  control path, it took the header's new value, so the open page kept reading the old one (seen on
+  a sales order's "Shipment Date") and the FactBox showed the header's. BC names the form a change
+  belongs to; that now decides.
 - A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
   unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
   fails and lists the accepted values.
