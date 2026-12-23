@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { EstsLoginClient } from '../../src/connection/auth/saas/ests-login.js';
 import { CookieJar } from '../../src/connection/auth/saas/cookie-jar.js';
 import { isErr, isOk } from '../../src/core/result.js';
 import type { Logger } from '../../src/core/logger.js';
 import type { EstsStatus } from '../../src/connection/auth/saas/ests-types.js';
+import { OtpGate, type MfaAnswer, type MfaInput, type MfaWaitOptions } from '../../src/connection/auth/saas/otp-gate.js';
 
 const TENANT = '7bcb54ae-6d5e-43c7-9402-928aed68ad00';
 const PORTAL = `https://businesscentral.dynamics.com/${TENANT}/DEV`;
@@ -103,6 +104,23 @@ function client(
     opts?.now,
   );
   return { ests, jar, cap, statuses };
+}
+
+/** A window whose user gives these answers in turn. */
+function answers(...list: MfaAnswer[]): { input: MfaInput; waits: MfaWaitOptions[] } {
+  const waits: MfaWaitOptions[] = [];
+  return {
+    waits,
+    input: {
+      wait: async (opts = {}) => {
+        waits.push(opts);
+        const next = list.shift();
+        if (!next) throw new Error('no more answers');
+        return next;
+      },
+      reset: () => undefined,
+    },
+  };
 }
 
 const happyAfterPassword: Step[] = [
@@ -419,7 +437,7 @@ describe('EstsLoginClient', () => {
       username: 'u@t.com',
       password: PASSWORD,
       portalUrl: PORTAL,
-      waitForOtp: async () => '123456',
+      mfaInput: answers({ kind: 'code', code: '123456' }).input,
     });
     expect(isOk(result)).toBe(true);
     expect(jar.hasPortalAuth()).toBe(true);
@@ -576,7 +594,7 @@ describe('EstsLoginClient', () => {
     if (isErr(result)) expect(result.error.message).toMatch(/redirect/i);
   });
 
-  it('TOTP uses waitForOtp and never reads BC_MFA_CODE', async () => {
+  it('TOTP uses mfaInput and never reads BC_MFA_CODE', async () => {
     const envSpy = vi.spyOn(process, 'env', 'get');
     let endBody = '';
     const steps: Step[] = [
@@ -618,7 +636,7 @@ describe('EstsLoginClient', () => {
       username: 'u@t.com',
       password: PASSWORD,
       portalUrl: PORTAL,
-      waitForOtp: async () => '123456',
+      mfaInput: answers({ kind: 'code', code: '123456' }).input,
     });
     expect(isOk(result)).toBe(true);
     expect(endBody).toContain('123456');
@@ -626,7 +644,7 @@ describe('EstsLoginClient', () => {
     envSpy.mockRestore();
   });
 
-  it('TOTP without waitForOtp returns AuthenticationError', async () => {
+  it('TOTP without mfaInput returns AuthenticationError', async () => {
     const { ests } = client(scriptedFetch([
       { urlMatch: PORTAL, status: 302, location: AUTHORIZE },
       { urlMatch: AUTHORIZE, status: 200, body: $config() },
@@ -646,6 +664,168 @@ describe('EstsLoginClient', () => {
     ]));
     const result = await ests.login({ username: 'u@t.com', password: PASSWORD, portalUrl: PORTAL });
     expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error.message).toMatch(/waitForOtp/i);
+    if (isErr(result)) expect(result.error.message).toMatch(/mfaInput/i);
+  });
+
+  describe('account with both push and code', () => {
+    const json = (body: Record<string, unknown>) => JSON.stringify(body);
+    const toMfa: Step[] = [
+      { urlMatch: PORTAL, status: 302, location: AUTHORIZE },
+      { urlMatch: AUTHORIZE, status: 200, body: $config() },
+      { urlMatch: 'GetCredentialType', method: 'POST', status: 200, body: '{}' },
+      {
+        urlMatch: LOGIN,
+        method: 'POST',
+        status: 200,
+        body: $config({
+          pgid: 'ConvergedTFA',
+          arrUserProofs: [{ authMethodId: 'PhoneAppNotification', isDefault: true }, { authMethodId: 'PhoneAppOTP' }],
+          urlBeginAuth: BEGIN,
+          urlEndAuth: END,
+          urlPost: PROCESS,
+        }),
+      },
+    ];
+    const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let processBody = new URLSearchParams();
+    const sas = (urlMatch: string, body: Record<string, unknown>, onCall?: () => void): Step => ({
+      urlMatch,
+      method: 'POST',
+      status: 200,
+      body: json(body),
+      onCall: (url, init) => {
+        sent.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+        onCall?.();
+      },
+    });
+    const finish: Step[] = [
+      {
+        urlMatch: 'ProcessAuth',
+        method: 'POST',
+        status: 200,
+        body: formPostHtml(),
+        onCall: (_url, init) => { processBody = new URLSearchParams(String(init?.body)); },
+      },
+      {
+        urlMatch: 'remote-sign-in',
+        method: 'POST',
+        status: 302,
+        location: PORTAL,
+        setCookie: [`${TENANT}.auth=ok; Path=/; Secure`],
+      },
+      { urlMatch: PORTAL, status: 200, body: 'ok' },
+    ];
+    const login = (ests: EstsLoginClient, mfaInput: MfaInput) =>
+      ests.login({ username: 'u@t.com', password: PASSWORD, portalUrl: PORTAL, mfaInput });
+    const methods = () => sent.map((c) => `${String(c.body['Method'])}:${String(c.body['AuthMethodId'])}`);
+
+    beforeEach(() => { sent.length = 0; });
+
+    it('a code signs in without any push, on the session BeginAuth opened', async () => {
+      const { ests, statuses, cap } = client(scriptedFetch([
+        ...toMfa,
+        sas('BeginAuth', { Success: true, SessionId: 'sess', CorrelationId: 'corr', FlowToken: 'ft2', Ctx: 'ctx2' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success', FlowToken: 'ft3', Ctx: 'ctx3' }),
+        ...finish,
+      ]));
+      const { input, waits } = answers({ kind: 'code', code: '123456' });
+      expect(isOk(await login(ests, input))).toBe(true);
+      expect(methods()).toEqual(['BeginAuth:PhoneAppOTP', 'EndAuth:PhoneAppOTP']);
+      expect(sent[1]!.body).toMatchObject({ SessionId: 'sess', AdditionalAuthData: '123456', flowToken: 'ft2', ctx: 'ctx2' });
+      expect(processBody.get('mfaAuthMethod')).toBe('PhoneAppOTP');
+      expect(processBody.get('flowToken')).toBe('ft3');
+      expect(waits).toEqual([{ push: true }]);
+      expect(statuses.find((s) => s.phase === 'mfa')).toMatchObject({ codeInput: true, pushChoice: true });
+      expect(cap.lines.join('\n') + JSON.stringify(statuses)).not.toContain('123456');
+    });
+
+    it('nothing is sent to Microsoft while the user has not chosen', async () => {
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch(toMfa));
+      const done = login(ests, gate);
+      await vi.waitFor(() => expect(statuses.some((s) => s.pushChoice)).toBe(true));
+      expect(sent).toEqual([]);
+      gate.reset();
+      expect(isErr(await done)).toBe(true);
+    });
+
+    it('a push is sent when chosen, and approving it ends the code wait', async () => {
+      const gate = new OtpGate();
+      const { ests } = client(scriptedFetch([
+        ...toMfa,
+        sas('BeginAuth', { Success: true, Entropy: 42, CorrelationId: 'corr' }),
+        sas('EndAuth', { Success: false, ResultValue: 'PendingAuthentication' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }),
+        ...finish,
+      ]), { onStatus: (s) => { if (s.pushChoice) gate.provide({ kind: 'push' }); } });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(methods()).toEqual(['BeginAuth:PhoneAppNotification', 'EndAuth:PhoneAppNotification', 'EndAuth:PhoneAppNotification']);
+      expect(processBody.get('mfaAuthMethod')).toBe('PhoneAppNotification');
+      expect(gate.provide({ kind: 'code', code: '123456' })).toBe(false);
+    });
+
+    it('a code typed while the push waits stops the polling and is used', async () => {
+      const gate = new OtpGate();
+      const { ests } = client(scriptedFetch([
+        ...toMfa,
+        sas('BeginAuth', { Success: true, Entropy: 42, CorrelationId: 'corr', FlowToken: 'ft2' }),
+        sas('EndAuth', { Success: false, ResultValue: 'PendingAuthentication', FlowToken: 'ft3' }, () => {
+          expect(gate.provide({ kind: 'code', code: '654321' })).toBe(true);
+        }),
+        sas('BeginAuth', { Success: true, SessionId: 'sess2' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }),
+        ...finish,
+      ]), { onStatus: (s) => { if (s.pushChoice) gate.provide({ kind: 'push' }); } });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(methods().slice(2)).toEqual(['BeginAuth:PhoneAppOTP', 'EndAuth:PhoneAppOTP']);
+      expect(sent[2]!.body['flowToken']).toBe('ft3');
+      expect(sent[3]!.body).toMatchObject({ SessionId: 'sess2', AdditionalAuthData: '654321' });
+    });
+
+    it('closing the window ends a waiting push at once', async () => {
+      const gate = new OtpGate();
+      const { ests } = client(scriptedFetch([
+        ...toMfa,
+        sas('BeginAuth', { Success: true, Entropy: 42, CorrelationId: 'corr' }),
+      ]), {
+        sleep: () => new Promise(() => undefined),
+        onStatus: (s) => {
+          if (s.pushChoice) gate.provide({ kind: 'push' });
+          if (s.pushWaiting) gate.reset();
+        },
+      });
+      const result = await login(ests, gate);
+      expect(isErr(result) && result.error.message).toBe('OTP cancelled');
+    });
+
+    it.each([
+      ['OathCodeIncorrect', /mistyped or expired/],
+      ['PhoneAppOtpAuthFailedDuplicateCodeEntered', /already used/],
+    ])('%s asks for another code on the same challenge', async (ResultValue, text) => {
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa,
+        sas('BeginAuth', { Success: true, SessionId: 'sess' }),
+        sas('EndAuth', { Success: false, ResultValue, ErrCode: 500121, Retry: false, FlowToken: 'ft9' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }),
+        ...finish,
+      ]));
+      const { input } = answers({ kind: 'code', code: '111111' }, { kind: 'code', code: '222222' });
+      expect(isOk(await login(ests, input))).toBe(true);
+      expect(statuses.some((s) => s.codeInput && text.test(s.codeError ?? ''))).toBe(true);
+      expect(sent[2]!.body).toMatchObject({ SessionId: 'sess', AdditionalAuthData: '222222', flowToken: 'ft9' });
+    });
+
+    it('stops after three refused codes, and at once on any other refusal', async () => {
+      const refused = sas('EndAuth', { Success: false, ResultValue: 'OathCodeIncorrect' });
+      const code = { kind: 'code', code: '111111' } as const;
+      const three = client(scriptedFetch([...toMfa, sas('BeginAuth', { Success: true }), refused, refused, refused]));
+      const r3 = await login(three.ests, answers(code, code, code, code).input);
+      expect(isErr(r3) && r3.error.message).toMatch(/3 codes in a row/);
+      const other = client(scriptedFetch([
+        ...toMfa, sas('BeginAuth', { Success: true }), sas('EndAuth', { Success: false, ResultValue: 'InvalidSession' }),
+      ]));
+      const r1 = await login(other.ests, answers(code, code).input);
+      expect(isErr(r1) && r1.error.message).toBe('MFA rejected: InvalidSession');
+    });
   });
 });

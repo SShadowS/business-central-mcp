@@ -1,44 +1,69 @@
 const DEFAULT_OTP_TIMEOUT_MS = 90_000;
 
-/** One-shot gate: ESTS awaits wait(); POST /mfa-code calls provide(). */
-export class OtpGate {
-  private resolveWait: ((code: string) => void) | undefined;
-  private rejectWait: ((err: Error) => void) | undefined;
-  private pending: Promise<string> | undefined;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+/** What the user did in the sign-in window: typed a code, or asked for a push. */
+export type MfaAnswer = { kind: 'code'; code: string } | { kind: 'push' };
 
-  wait(timeoutMs = DEFAULT_OTP_TIMEOUT_MS): Promise<string> {
+export interface MfaWaitOptions {
+  /** Also accept "send a push"; otherwise only a code is taken. */
+  push?: boolean;
+  timeoutMs?: number;
+}
+
+/** The sign-in window's side of an MFA challenge, as EstsLoginClient sees it. */
+export interface MfaInput {
+  wait(opts?: MfaWaitOptions): Promise<MfaAnswer>;
+  /** Ends a pending wait (it rejects); later answers are refused. */
+  reset(): void;
+}
+
+/** One-shot gate: ESTS awaits wait(); POST /mfa-code and /mfa-push call provide(). */
+export class OtpGate implements MfaInput {
+  private resolveWait: ((answer: MfaAnswer) => void) | undefined;
+  private rejectWait: ((err: Error) => void) | undefined;
+  private pending: Promise<MfaAnswer> | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private acceptsPush = false;
+
+  wait(opts: MfaWaitOptions = {}): Promise<MfaAnswer> {
     if (this.pending) return this.pending;
-    this.pending = new Promise<string>((resolve, reject) => {
+    this.acceptsPush = opts.push === true;
+    this.pending = new Promise<MfaAnswer>((resolve, reject) => {
       this.resolveWait = resolve;
       this.rejectWait = reject;
-      this.timer = setTimeout(() => {
-        this.rejectWait?.(new Error('OTP timed out'));
-        this.reset();
-      }, timeoutMs);
+      this.timer = setTimeout(
+        () => this.end(new Error('No verification code was entered in time')),
+        opts.timeoutMs ?? DEFAULT_OTP_TIMEOUT_MS,
+      );
     });
     return this.pending;
   }
 
-  provide(code: string): boolean {
+  /** False when nobody is waiting for this answer: the caller must tell the user. */
+  provide(answer: MfaAnswer): boolean {
     if (!this.resolveWait) return false;
-    if (this.timer) clearTimeout(this.timer);
+    if (answer.kind === 'push' && !this.acceptsPush) return false;
     const resolve = this.resolveWait;
-    this.resolveWait = undefined;
-    this.rejectWait = undefined;
-    this.pending = undefined;
-    this.timer = undefined;
-    resolve(code);
+    this.clear();
+    resolve(answer);
     return true;
   }
 
   reset(): void {
+    this.end(new Error('OTP cancelled'));
+  }
+
+  private end(error: Error): void {
+    const reject = this.rejectWait;
+    this.clear();
+    reject?.(error);
+  }
+
+  private clear(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    const reject = this.rejectWait;
     this.resolveWait = undefined;
     this.rejectWait = undefined;
     this.pending = undefined;
-    reject?.(new Error('OTP cancelled'));
+    this.acceptsPush = false;
   }
 }

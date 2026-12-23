@@ -12,11 +12,14 @@ import {
 import { redactingLogger } from './redact.js';
 import { fetchWithJar } from './saas-http.js';
 import { type EstsStatus, type SasJson } from './ests-types.js';
+import type { MfaInput } from './otp-gate.js';
 
 const ESTS_ORIGIN = 'https://login.microsoftonline.com';
 const MAX_REDIRECTS = 8;
 const MFA_POLL_MS = 2000;
 const MFA_TIMEOUT_MS = 90_000;
+/** Codes tried per challenge before the user starts over (Entra locks accounts on repeated misses). */
+const MAX_CODE_ATTEMPTS = 3;
 
 type FetchFn = typeof fetch;
 type Sleeper = (ms: number) => Promise<void>;
@@ -27,7 +30,25 @@ interface Page {
   url: string;
 }
 
+/** One SAS challenge; every BeginAuth/EndAuth answer rotates the two tokens. */
+interface SasChallenge {
+  beginUrl: string;
+  endUrl: string;
+  flowToken: string;
+  ctx: string;
+}
 
+/** What to tell the user when Entra refused the code itself; undefined for any other failure. */
+function refusedCodeMessage(ended: SasJson): string | undefined {
+  const result = ended.ResultValue ?? '';
+  if (/duplicatecode/i.test(result)) {
+    return 'That code was already used. Wait for the next code and enter it.';
+  }
+  if (/OathCodeIncorrect|WrongCode|InvalidOTP/i.test(result)) {
+    return 'Microsoft did not accept that code. It may be mistyped or expired. Enter the current code.';
+  }
+  return undefined;
+}
 
 function str(cfg: Record<string, unknown>, key: string): string {
   const v = cfg[key];
@@ -67,7 +88,7 @@ export class EstsLoginClient {
     username: string;
     password: string;
     portalUrl: string;
-    waitForOtp?: () => Promise<string>;
+    mfaInput?: MfaInput;
   }): Promise<Result<void, AuthenticationError>> {
     const saas = parseSaasUrl(opts.portalUrl.replace(/\/+$/, ''));
     if (!saas) {
@@ -76,7 +97,7 @@ export class EstsLoginClient {
     this.log.info('saas-web: ESTS phase=signing-in');
     this.onStatus({ phase: 'signing-in', message: 'Contacting Microsoft sign-in…' });
     try {
-      await this.loginInner(opts.username, opts.password, saas.portalUrl, saas.aadTenantId, opts.waitForOtp);
+      await this.loginInner(opts.username, opts.password, saas.portalUrl, saas.aadTenantId, opts.mfaInput);
       if (!this.jar.hasPortalAuth()) {
         return err(new AuthenticationError('ESTS finished without a portal session cookie', { nonRetryable: true }));
       }
@@ -104,7 +125,7 @@ export class EstsLoginClient {
     password: string,
     portalUrl: string,
     _aadTenantId: string,
-    waitForOtp?: () => Promise<string>,
+    mfaInput?: MfaInput,
   ): Promise<void> {
     let page = await this.request(portalUrl);
     page = await this.followRedirects(page);
@@ -112,7 +133,7 @@ export class EstsLoginClient {
     // past the password, #67): authorize answers the form_post to /remote-sign-in, not
     // the login page. Skip the password flow; the finish below posts it.
     const sso = extractForm(page.html);
-    if (!sso || !isRemoteSignIn(sso)) page = await this.signInWithPassword(page, username, password, waitForOtp);
+    if (!sso || !isRemoteSignIn(sso)) page = await this.signInWithPassword(page, username, password, mfaInput);
 
     const signed = extractForm(page.html);
     if (signed && isRemoteSignIn(signed)) {
@@ -133,7 +154,7 @@ export class EstsLoginClient {
     page: Page,
     username: string,
     password: string,
-    waitForOtp?: () => Promise<string>,
+    mfaInput?: MfaInput,
   ): Promise<Page> {
     if (!page.url.includes('login.microsoftonline.com') && !parseConfig(page.html)) {
       throw new Error('portal did not redirect to Entra authorize');
@@ -193,13 +214,13 @@ export class EstsLoginClient {
       }).toString(),
     });
     page = await this.followRedirects(page);
-    return this.drainInterrupts(page, username, waitForOtp);
+    return this.drainInterrupts(page, username, mfaInput);
   }
 
   private async drainInterrupts(
     start: Page,
     username: string,
-    waitForOtp?: () => Promise<string>,
+    mfaInput?: MfaInput,
   ): Promise<Page> {
     let page = start;
     for (let i = 0; i < 10; i++) {
@@ -214,7 +235,7 @@ export class EstsLoginClient {
         continue;
       }
       if (looksLikeMfa(page.html)) {
-        page = await this.completeMfa(page, username, waitForOtp);
+        page = await this.completeMfa(page, username, mfaInput);
         continue;
       }
       return page;
@@ -241,133 +262,180 @@ export class EstsLoginClient {
   private async completeMfa(
     page: Page,
     username: string,
-    waitForOtp?: () => Promise<string>,
+    mfaInput?: MfaInput,
   ): Promise<Page> {
     const cfg = parseConfig(page.html);
     if (!cfg) throw new Error('MFA page has no $Config');
     const info = pageInfo(page.html);
-    const beginUrl = str(cfg, 'urlBeginAuth') || `${ESTS_ORIGIN}/common/SAS/BeginAuth`;
-    const endUrl = str(cfg, 'urlEndAuth') || `${ESTS_ORIGIN}/common/SAS/EndAuth`;
     const processUrl = str(cfg, 'urlPost') ? absUrl(str(cfg, 'urlPost'), page.url) : `${ESTS_ORIGIN}/common/SAS/ProcessAuth`;
+    const sas: SasChallenge = {
+      beginUrl: str(cfg, 'urlBeginAuth') || `${ESTS_ORIGIN}/common/SAS/BeginAuth`,
+      endUrl: str(cfg, 'urlEndAuth') || `${ESTS_ORIGIN}/common/SAS/EndAuth`,
+      flowToken: str(cfg, 'sFT'),
+      ctx: str(cfg, 'sCtx'),
+    };
 
-    const preferred = info.proofs.includes('PhoneAppNotification')
-      ? 'PhoneAppNotification'
-      : info.proofs.includes('PhoneAppOTP')
-        ? 'PhoneAppOTP'
-        : info.proofs[0] || 'PhoneAppNotification';
-
-    let flowToken = str(cfg, 'sFT');
-    let ctx = str(cfg, 'sCtx');
-
-    if (preferred === 'PhoneAppNotification') {
-      // Push needs an auth session to poll (EndAuth's SessionId is
-      // began.CorrelationId), so BeginAuth is retried on Retry:true
-      // (throttle) and an explicit rejection WITHOUT a CorrelationId fails
-      // fast — polling would run 90s against an undefined SessionId. The
-      // presence test is deliberately vocabulary-free (ESTS's ResultValue
-      // set is large and undocumented; the EndAuth poll judges everything
-      // else), and an unparseable body ({} from sasPost) falls through.
-      // Known trade-off: a hard failure that carries a request-correlation
-      // id proceeds to polling, where EndAuth's own error handling (or the
-      // 90s cap) judges it — no reliable wire signal distinguishes a
-      // session id from a trace id.
-      let began: SasJson;
-      for (let attempt = 0; ; attempt++) {
-        began = await this.sasPost(beginUrl, {
-          AuthMethodId: preferred,
-          Method: 'BeginAuth',
-          ctx,
-          flowToken,
-        });
-        if (began.FlowToken) flowToken = began.FlowToken;
-        if (began.Ctx) ctx = began.Ctx;
-        if (began.Success !== false || began.Retry !== true || attempt >= 2) break;
-        await this.sleep(MFA_POLL_MS);
-      }
-      if (began.Success === false && !began.CorrelationId) {
-        if (began.Retry) {
-          // A throttle clears in seconds — keep it retryable (no
-          // nonRetryable flag), not a terminal auth failure. Today the
-          // LoginWindow re-shows the form on any error, so the user can
-          // simply resubmit; the flag matters to future session-layer
-          // consumers of login()'s Result.
-          throw new AuthenticationError('MFA BeginAuth failed: throttled by Entra (retries exhausted); retry shortly');
-        }
-        throw new Error(`MFA BeginAuth failed: ${began.Message ?? began.ResultValue ?? 'unknown error'}`);
-      }
-      const entropy = began.Entropy !== undefined && began.Entropy !== '' ? String(began.Entropy) : '';
+    const hasPush = info.proofs.includes('PhoneAppNotification');
+    const hasOtp = info.proofs.includes('PhoneAppOTP');
+    let method: string;
+    if (hasPush && hasOtp && mfaInput) {
+      // Ask before BeginAuth: it is what sends the push, and on a shared
+      // account the phone may belong to somebody else.
+      const answer = mfaInput.wait({ push: true });
       this.onStatus({
         phase: 'mfa',
-        entropy: entropy || undefined,
-        message: entropy ? `Pick ${entropy} in Microsoft Authenticator` : 'Approve the sign-in in Microsoft Authenticator',
+        codeInput: true,
+        pushChoice: true,
+        message: 'No request has been sent to a phone yet.',
       });
-      const deadline = this.now() + MFA_TIMEOUT_MS;
-      let last = began;
-      while (this.now() < deadline) {
-        await this.sleep(MFA_POLL_MS);
-        last = await this.sasPost(endUrl, {
-          AuthMethodId: preferred,
-          Method: 'EndAuth',
-          SessionId: began.CorrelationId,
-          ctx,
-          flowToken,
-        });
-        if (last.FlowToken) flowToken = last.FlowToken;
-        if (last.Ctx) ctx = last.Ctx;
-        const result = last.ResultValue ?? '';
-        if (last.Success === true || result === 'Success') break;
-        if (result && result !== 'PendingAuthentication' && !last.Retry) {
-          throw new Error(`MFA EndAuth: ${result} ${last.Message ?? ''}`);
-        }
-      }
-      if (last.Success !== true && last.ResultValue !== 'Success') {
-        throw new Error('MFA push timed out (90s)');
-      }
+      const first = await answer;
+      const code = first.kind === 'code' ? first.code : await this.approvePush(sas, mfaInput);
+      method = code === undefined ? 'PhoneAppNotification' : 'PhoneAppOTP';
+      if (code !== undefined) await this.verifyCode(sas, method, mfaInput, code);
+    } else if (hasPush || info.proofs.length === 0) {
+      method = 'PhoneAppNotification';
+      await this.approvePush(sas);
     } else {
-      if (!waitForOtp) {
-        throw new Error('TOTP required but no waitForOtp was provided');
-      }
-      // A single ungated BeginAuth: OTP's EndAuth carries no SessionId, so a
-      // failed or throttled BeginAuth must not dead-end the flow — only the
-      // refreshed flowToken/ctx are consumed, and the code prompt plus
-      // EndAuth judge the sign-in.
-      const began = await this.sasPost(beginUrl, {
-        AuthMethodId: preferred,
-        Method: 'BeginAuth',
-        ctx,
-        flowToken,
-      });
-      if (began.FlowToken) flowToken = began.FlowToken;
-      if (began.Ctx) ctx = began.Ctx;
-      this.onStatus({ phase: 'mfa', message: 'Enter the code from Authenticator' });
-      let code = await waitForOtp();
-      if (!code) throw new Error('empty MFA code');
-      const ended = await this.sasPost(endUrl, {
-        AuthMethodId: preferred,
-        Method: 'EndAuth',
-        AdditionalAuthData: code,
-        ctx,
-        flowToken,
-      });
-      code = '';
-      if (ended.FlowToken) flowToken = ended.FlowToken;
-      if (ended.Ctx) ctx = ended.Ctx;
-      if (ended.Success !== true && ended.ResultValue !== 'Success') {
-        throw new Error(`MFA rejected: ${ended.ResultValue ?? ended.Message ?? 'unknown'}`);
-      }
+      method = hasOtp ? 'PhoneAppOTP' : info.proofs[0]!;
+      if (!mfaInput) throw new Error('MFA code required but no mfaInput was provided');
+      await this.verifyCode(sas, method, mfaInput);
     }
 
     const processed = await this.postForm(processUrl, {
       type: '19',
-      request: ctx,
-      mfaAuthMethod: preferred,
+      request: sas.ctx,
+      mfaAuthMethod: method,
       login: username,
-      flowToken,
+      flowToken: sas.flowToken,
       canary: str(cfg, 'canary'),
       hpgrequestid: '',
-      ctx,
+      ctx: sas.ctx,
     }, page.url);
     return this.followRedirects(processed);
+  }
+
+  /**
+   * Sends the push and polls until it is approved. With `codeInput`, a code the
+   * user types meanwhile ends the wait and is returned instead.
+   */
+  private async approvePush(sas: SasChallenge, codeInput?: MfaInput): Promise<string | undefined> {
+    const method = 'PhoneAppNotification';
+    this.onStatus({ phase: 'mfa', message: 'Sending the request to Microsoft Authenticator…' });
+    // Push needs an auth session to poll (EndAuth's SessionId is
+    // began.CorrelationId), so BeginAuth is retried on Retry:true
+    // (throttle) and an explicit rejection WITHOUT a CorrelationId fails
+    // fast — polling would run 90s against an undefined SessionId. The
+    // presence test is deliberately vocabulary-free (ESTS's ResultValue
+    // set is large and undocumented; the EndAuth poll judges everything
+    // else), and an unparseable body ({} from sasPost) falls through.
+    // Known trade-off: a hard failure that carries a request-correlation
+    // id proceeds to polling, where EndAuth's own error handling (or the
+    // 90s cap) judges it — no reliable wire signal distinguishes a
+    // session id from a trace id.
+    let began: SasJson;
+    for (let attempt = 0; ; attempt++) {
+      began = await this.beginAuth(sas, method);
+      if (began.Success !== false || began.Retry !== true || attempt >= 2) break;
+      await this.sleep(MFA_POLL_MS);
+    }
+    if (began.Success === false && !began.CorrelationId) {
+      if (began.Retry) {
+        // A throttle clears in seconds — keep it retryable (no
+        // nonRetryable flag), not a terminal auth failure. Today the
+        // LoginWindow re-shows the form on any error, so the user can
+        // simply resubmit; the flag matters to future session-layer
+        // consumers of login()'s Result.
+        throw new AuthenticationError('MFA BeginAuth failed: throttled by Entra (retries exhausted); retry shortly');
+      }
+      throw new Error(`MFA BeginAuth failed: ${began.Message ?? began.ResultValue ?? 'unknown error'}`);
+    }
+
+    let code: string | undefined;
+    let inputError: Error | undefined;
+    // Outlives the push deadline, so that one decides when nobody answers.
+    const typed = codeInput?.wait({ timeoutMs: MFA_TIMEOUT_MS * 2 }).then(
+      (answer) => { if (answer.kind === 'code') code = answer.code; },
+      (e: unknown) => { inputError = e instanceof Error ? e : new Error(String(e)); },
+    );
+    const entropy = began.Entropy !== undefined && began.Entropy !== '' ? String(began.Entropy) : '';
+    this.onStatus({
+      phase: 'mfa',
+      entropy: entropy || undefined,
+      pushWaiting: true,
+      codeInput: codeInput !== undefined,
+      message: entropy ? `Pick ${entropy} in Microsoft Authenticator` : 'Approve the sign-in in Microsoft Authenticator',
+    });
+    try {
+      const deadline = this.now() + MFA_TIMEOUT_MS;
+      while (this.now() < deadline) {
+        await (typed ? Promise.race([this.sleep(MFA_POLL_MS), typed]) : this.sleep(MFA_POLL_MS));
+        if (inputError) throw inputError;
+        if (code !== undefined) return code;
+        const last = await this.endAuth(sas, method, { SessionId: began.CorrelationId });
+        const result = last.ResultValue ?? '';
+        if (last.Success === true || result === 'Success') return undefined;
+        if (result && result !== 'PendingAuthentication' && !last.Retry) {
+          throw new Error(`MFA EndAuth: ${result} ${last.Message ?? ''}`);
+        }
+      }
+      if (code !== undefined) return code;
+      throw new Error('MFA push timed out (90s)');
+    } finally {
+      codeInput?.reset();
+    }
+  }
+
+  /** Verifies a code (authenticator or SMS); a refused one is asked for again on the same challenge. */
+  private async verifyCode(
+    sas: SasChallenge,
+    method: string,
+    mfaInput: MfaInput,
+    firstCode?: string,
+  ): Promise<void> {
+    // A single ungated BeginAuth: a failed or throttled one must not dead-end
+    // the flow; the code prompt plus EndAuth judge the sign-in.
+    const began = await this.beginAuth(sas, method);
+    const prompt = method === 'OneWaySMS'
+      ? 'Enter the code sent to your phone'
+      : 'Enter the current code from your authenticator app or password manager';
+    let code = firstCode;
+    let codeError: string | undefined;
+    for (let attempt = 1; ; attempt++) {
+      if (code === undefined) {
+        const answer = mfaInput.wait();
+        this.onStatus({ phase: 'mfa', codeInput: true, codeError, message: prompt });
+        const given = await answer;
+        code = given.kind === 'code' ? given.code : '';
+      }
+      if (!code) throw new Error('empty MFA code');
+      this.onStatus({ phase: 'mfa', message: 'Checking the code…' });
+      const ended = await this.endAuth(sas, method, {
+        SessionId: began.SessionId ?? began.CorrelationId,
+        AdditionalAuthData: code,
+      });
+      code = undefined;
+      if (ended.Success === true || ended.ResultValue === 'Success') return;
+      codeError = refusedCodeMessage(ended);
+      if (!codeError) throw new Error(`MFA rejected: ${ended.ResultValue ?? ended.Message ?? 'unknown'}`);
+      if (attempt >= MAX_CODE_ATTEMPTS) {
+        throw new Error(`Microsoft did not accept ${MAX_CODE_ATTEMPTS} codes in a row. Check that the code belongs to this account and that the clock of the device showing it is right, then sign in again.`);
+      }
+    }
+  }
+
+  private beginAuth(sas: SasChallenge, method: string): Promise<SasJson> {
+    return this.sasStep(sas, sas.beginUrl, { AuthMethodId: method, Method: 'BeginAuth' });
+  }
+
+  private endAuth(sas: SasChallenge, method: string, extra: Record<string, unknown>): Promise<SasJson> {
+    return this.sasStep(sas, sas.endUrl, { AuthMethodId: method, Method: 'EndAuth', ...extra });
+  }
+
+  private async sasStep(sas: SasChallenge, url: string, body: Record<string, unknown>): Promise<SasJson> {
+    const json = await this.sasPost(url, { ...body, ctx: sas.ctx, flowToken: sas.flowToken });
+    if (json.FlowToken) sas.flowToken = json.FlowToken;
+    if (json.Ctx) sas.ctx = json.Ctx;
+    return json;
   }
 
   private async finishOidc(page: Page): Promise<Page> {

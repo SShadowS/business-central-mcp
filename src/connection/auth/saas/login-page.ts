@@ -56,7 +56,9 @@ export function renderLoginPage(usernamePrefill: string): string {
       margin: 16px 0 8px; color: #0078d4;
     }
     .hint { color: #605e5c; }
-    #err { color: #a4262c; }
+    #err, #codeErr { color: #a4262c; }
+    button.link { background: none; color: #0078d4; font-weight: 400; margin-top: 8px; }
+    #totp { text-align: center; font-size: 20px; letter-spacing: 3px; }
   </style>
 </head>
 <body>
@@ -76,14 +78,16 @@ export function renderLoginPage(usernamePrefill: string): string {
       <p class="hint" id="busyMsg">Contacting Microsoft sign-in…</p>
     </div>
     <div id="mfa">
-      <h1>Approve in Authenticator</h1>
+      <h1 id="mfaTitle">Approve in Authenticator</h1>
       <p class="hint" id="entropyHint">Pick this number in Microsoft Authenticator</p>
       <div id="entropy">—</div>
       <form id="totpBox">
-        <p class="hint">Enter the code from Microsoft Authenticator</p>
+        <label for="totp" id="totpHint" class="hint"></label>
         <input id="totp" name="code" type="text" inputmode="numeric" autocomplete="one-time-code">
-        <button type="submit">Submit code</button>
+        <button type="submit" id="codeGo">Submit code</button>
       </form>
+      <button type="button" class="link" id="pushGo">Send a request to Microsoft Authenticator instead</button>
+      <p id="codeErr" role="alert"></p>
       <p class="hint" id="mfaMsg">Waiting…</p>
     </div>
     <div id="done">
@@ -106,11 +110,19 @@ export function renderLoginPage(usernamePrefill: string): string {
     const entropyHint = document.getElementById('entropyHint');
     const totpBox = document.getElementById('totpBox');
     const mfaMsg = document.getElementById('mfaMsg');
+    const mfaTitle = document.getElementById('mfaTitle');
+    const totp = document.getElementById('totp');
+    const totpHint = document.getElementById('totpHint');
+    const codeGo = document.getElementById('codeGo');
+    const pushGo = document.getElementById('pushGo');
+    const codeErr = document.getElementById('codeErr');
     const go = document.getElementById('go');
 
     let lastPhase = '';
     let polling = false;
     let pollTimer;
+    let answerError = '';
+    let codeShown = false;
 
     function show(el) {
       for (const p of [form, busy, mfa, done]) {
@@ -134,6 +146,22 @@ export function renderLoginPage(usernamePrefill: string): string {
       else showFormError('The sign-in window expired. Go back to the agent and try again.');
     }
 
+    // The code field shows only while the server takes a code (codeInput).
+    function renderMfa(s) {
+      entropy.textContent = s.entropy || '';
+      entropy.style.display = entropyHint.style.display = s.entropy ? 'block' : 'none';
+      totpBox.style.display = s.codeInput ? 'block' : 'none';
+      pushGo.style.display = s.pushChoice ? 'block' : 'none';
+      mfaMsg.textContent = s.message || '';
+      codeErr.textContent = answerError || s.codeError || '';
+      mfaTitle.textContent = s.pushWaiting ? 'Approve in Authenticator' : 'Verify your identity';
+      totpHint.textContent = s.pushWaiting
+        ? 'Or enter a code from your authenticator app or password manager'
+        : 'Enter the 6-digit code';
+      if (s.codeInput && !codeShown) totp.focus();
+      codeShown = s.codeInput;
+    }
+
     async function poll() {
       clearTimeout(pollTimer);
       if (!polling) return;
@@ -148,17 +176,7 @@ export function renderLoginPage(usernamePrefill: string): string {
       lastPhase = s.phase;
       if (s.phase === 'mfa') {
         show(mfa);
-        if (s.entropy) {
-          entropy.style.display = 'block';
-          entropyHint.style.display = 'block';
-          totpBox.style.display = 'none';
-          entropy.textContent = s.entropy;
-        } else {
-          entropy.style.display = 'none';
-          entropyHint.style.display = 'none';
-          totpBox.style.display = 'block';
-        }
-        if (s.message) mfaMsg.textContent = s.message;
+        renderMfa(s);
       } else if (s.phase === 'done') {
         polling = false;
         show(done);
@@ -210,20 +228,43 @@ export function renderLoginPage(usernamePrefill: string): string {
         return;
       }
       lastPhase = '';
+      answerError = '';
       polling = true;
       poll();
     });
 
     totpBox.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const code = document.getElementById('totp').value.trim();
-      document.getElementById('totp').value = '';
-      await fetch('/mfa-code' + q, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
+      const code = totp.value;
+      totp.value = '';
+      await answerMfa('/mfa-code', { code });
     });
+
+    pushGo.addEventListener('click', () => answerMfa('/mfa-push', {}));
+
+    async function answerMfa(path, body) {
+      answerError = '';
+      codeErr.textContent = '';
+      codeGo.disabled = pushGo.disabled = true;
+      try {
+        const r = await fetch(path + q, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!r.ok) {
+          const s = await r.json().catch(() => ({}));
+          answerError = s.message || 'That did not work. Try again.';
+          codeErr.textContent = answerError;
+        }
+      } catch {
+        serverGone();
+      } finally {
+        codeGo.disabled = pushGo.disabled = false;
+      }
+      codeShown = false; // refocus the code field for the next try
+      if (polling) poll();
+    }
   </script>
 </body>
 </html>`;

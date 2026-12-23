@@ -385,7 +385,7 @@ describe('LoginWindow', () => {
   it('close() rejects an in-flight OTP wait', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-login-otp-'));
     dirs.push(dir);
-    let otpWait: Promise<string> | undefined;
+    let otpWait: Promise<unknown> | undefined;
     let opened = '';
     const window = new LoginWindow({
       opener: {
@@ -401,8 +401,8 @@ describe('LoginWindow', () => {
       timeoutMs: 8_000,
       closeDelayMs: 8_000,
       logger: createNullLogger(),
-      loginFn: async ({ waitForOtp }) => {
-        otpWait = waitForOtp!();
+      loginFn: async ({ mfaInput }) => {
+        otpWait = mfaInput!.wait();
         try {
           await otpWait;
           return ok(undefined);
@@ -425,5 +425,52 @@ describe('LoginWindow', () => {
     await vi.waitFor(() => expect(otpWait).toBeDefined());
     await window.close();
     await expect(otpWait).rejects.toThrow();
+  });
+
+  it('takes a code or a push only while one is awaited, and says so otherwise', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bc-login-mfa-'));
+    dirs.push(dir);
+    let opened = '';
+    const got: unknown[] = [];
+    let release!: () => void;
+    const window = new LoginWindow({
+      opener: { open: (url) => { opened = url; return true; } },
+      portalUrl: PORTAL,
+      stateDir: dir,
+      aadTenantId: TENANT,
+      environmentName: 'DEV',
+      timeoutMs: 8_000,
+      closeDelayMs: 100,
+      logger: createNullLogger(),
+      loginFn: async ({ mfaInput }) => {
+        got.push(await mfaInput!.wait({ push: true }));
+        got.push(await mfaInput!.wait());
+        await new Promise<void>((resolve) => { release = resolve; });
+        return ok(undefined);
+      },
+    });
+    windows.push(window);
+    const runP = window.run();
+    await vi.waitFor(() => expect(opened).toMatch(/^http:/));
+    const href = new URL(opened);
+    const post = async (path: string, body: unknown) => {
+      const r = await fetch(`${href.origin}${path}${href.search}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, body: await r.json() as { message?: string } };
+    };
+
+    expect(await post('/mfa-code', { code: '123456' })).toMatchObject({ status: 409, body: { message: expect.stringContaining('not used') as string } });
+    await post('/login', { username: 'u@t.com', password: 'x' });
+    expect((await post('/mfa-code', { code: 'abc' })).status).toBe(400);
+    expect((await post('/mfa-push', {})).status).toBe(202);
+    expect((await post('/mfa-push', {})).status).toBe(409);
+    expect((await post('/mfa-code', { code: '123 456' })).status).toBe(202);
+    expect((await post('/mfa-code', { code: '123456' })).status).toBe(409);
+    expect(got).toEqual([{ kind: 'push' }, { kind: 'code', code: '123456' }]);
+    release();
+    expect(isOk(await runP)).toBe(true);
   });
 });

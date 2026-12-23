@@ -14,7 +14,7 @@ https://businesscentral.dynamics.com/<aad-tenant-id>/<environment>
 2. Optionally set `BC_USERNAME` to your work email. It only prefills the sign-in form.
 3. Point the MCP at this project (Claude Code `--scope project`, a workspace `mcp.json`, Grok `.grok/config.toml`). Leave `STATE_DIR` unset so cookies land in `{project}/.state/`.
 4. Start the agent on a machine with a display (Linux needs `DISPLAY` or `WAYLAND_DISPLAY`). Headless CI cannot complete MFA.
-5. Ask the agent to open a page (`bc_open_page`, e.g. Customer List = 22). A local window on `127.0.0.1` opens. Sign in with Microsoft and finish Authenticator there. Never paste the password into chat or tool arguments.
+5. Ask the agent to open a page (`bc_open_page`, e.g. Customer List = 22). A local window on `127.0.0.1` opens. Sign in with Microsoft and finish MFA there: approve the request in Microsoft Authenticator, or type a 6-digit code from any authenticator app or password manager. If the account has both, the window asks before a request goes to a phone. Never paste the password into chat or tool arguments.
 6. Retry the tool. Cookies are saved in `{project}/.state/saas-web-cookies.json` (mode 0600). Later sessions in the same repo reuse them; another repo signs in on its own.
 
 Or sign in up front, from the same working directory as the MCP:

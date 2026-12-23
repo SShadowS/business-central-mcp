@@ -12,7 +12,7 @@ import { CookieJar } from './cookie-jar.js';
 import { FileCookieStore, saasCookieStorePath } from './cookie-store.js';
 import { EstsLoginClient } from './ests-login.js';
 import { renderLoginPage } from './login-page.js';
-import { OtpGate } from './otp-gate.js';
+import { OtpGate, type MfaAnswer, type MfaInput } from './otp-gate.js';
 import type { BrowserOpener } from './browser-opener.js';
 import type { EstsStatus } from './ests-types.js';
 
@@ -36,7 +36,7 @@ export type LoginWindowResult = Result<
 export type LoginFn = (opts: {
   username: string;
   password: string;
-  waitForOtp?: () => Promise<string>;
+  mfaInput?: MfaInput;
 }) => Promise<Result<void, AuthenticationError>>;
 
 export interface LoginWindowOptions {
@@ -72,7 +72,8 @@ export class LoginWindow {
     message: 'Waiting for sign-in…',
     busy: false,
   };
-  private readonly otp = new OtpGate();
+  /** One gate per sign-in attempt, so a stale attempt cannot answer or cancel a newer one. */
+  private otp = new OtpGate();
   private readonly jar: CookieJar;
   private readonly store: FileCookieStore;
   private readonly loginFn: LoginFn;
@@ -93,14 +94,14 @@ export class LoginWindow {
         opts.fetchFn ?? fetch,
         this.jar,
         opts.logger,
-        (s) => { this.status = { ...this.status, ...s }; },
+        (s) => { this.status = { ...s, busy: this.status.busy }; },
         (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       );
       return client.login({
         username: loginOpts.username,
         password: loginOpts.password,
         portalUrl: opts.portalUrl,
-        waitForOtp: loginOpts.waitForOtp,
+        mfaInput: loginOpts.mfaInput,
       });
     });
   }
@@ -282,6 +283,10 @@ export class LoginWindow {
         phase: this.status.phase,
         entropy: this.status.entropy,
         message: this.status.message,
+        codeInput: this.status.codeInput === true,
+        pushChoice: this.status.pushChoice === true,
+        pushWaiting: this.status.pushWaiting === true,
+        codeError: this.status.codeError,
         busy: this.status.busy === true,
       });
       if (this.status.phase === 'done' && this.completed && !this.doneAcked) {
@@ -303,6 +308,11 @@ export class LoginWindow {
 
     if (req.method === 'POST' && url.pathname === '/mfa-code') {
       await this.handleMfaCode(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/mfa-push') {
+      this.answerMfa(res, { kind: 'push' }, 'A request cannot be sent right now.');
       return;
     }
 
@@ -331,10 +341,12 @@ export class LoginWindow {
     this.status.busy = true;
     this.json(res, 202, { ok: true });
     const generation = this.generation;
+    const gate = new OtpGate();
+    this.otp = gate;
     const result = await this.loginFn({
       username,
       password,
-      waitForOtp: () => this.otp.wait(),
+      mfaInput: gate,
     });
     password = '';
     body.password = '';
@@ -361,14 +373,20 @@ export class LoginWindow {
       this.json(res, 400, { message: 'Bad JSON' });
       return;
     }
-    const code = (body.code ?? '').trim();
+    // Password managers show codes grouped ("123 456").
+    const code = String(body.code ?? '').replace(/\s+/g, '');
     body.code = '';
-    if (!code) {
-      this.json(res, 400, { message: 'code required' });
+    if (!/^\d{6,8}$/.test(code)) {
+      this.json(res, 400, { message: 'Enter the 6 digits of the code.' });
       return;
     }
-    this.otp.provide(code);
-    this.json(res, 202, { ok: true });
+    this.answerMfa(res, { kind: 'code', code }, 'The code was not used: no code is expected right now.');
+  }
+
+  /** An answer nobody waits for is refused out loud, never dropped. */
+  private answerMfa(res: ServerResponse, answer: MfaAnswer, refusal: string): void {
+    if (this.otp.provide(answer)) this.json(res, 202, { ok: true });
+    else this.json(res, 409, { message: refusal });
   }
 
   private json(res: ServerResponse, code: number, body: unknown): void {

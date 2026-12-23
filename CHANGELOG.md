@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- BC Online sign-in window: an account that has both push approval and authenticator codes can now
+  sign in with a code. The window always sent a push and ignored a typed code. It now asks first,
+  so no push goes to a phone unless you choose it, and a code can still be typed while a push
+  waits. A wrong, expired or reused code is asked for again (3 tries) instead of ending the
+  sign-in, a code nobody waits for is refused with a message, and the code request carries the
+  challenge's `SessionId`.
 - `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
   or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
