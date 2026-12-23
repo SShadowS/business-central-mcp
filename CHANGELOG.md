@@ -76,9 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries the challenge's `SessionId`.
 - BC Online sign-in window: a single failed request while the window waits for the push approval
   ended the sign-in. It now keeps waiting, and a network error names its cause (`ECONNRESET`).
-- BC Online sign-in window: Microsoft's page that asks to register a passkey or other security info
-  ended the sign-in with "still on Entra (ConvergedProofUpRedirect)". It is now postponed while
-  Microsoft still allows that; after that the error says what to do in the browser.
+- BC Online sign-in window: when Microsoft asks the account to set up a sign-in method (e.g. a
+  passkey), the error says to do or skip that once in a browser. It was "still on Entra
+  (ConvergedProofUpRedirect)".
 - BC Online sign-in window: a push without number matching showed "0" as the number to pick.
 - A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
   selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,

@@ -230,7 +230,6 @@ export class EstsLoginClient {
     codeInput?: CodeInput,
   ): Promise<Page> {
     let page = start;
-    let proofUpSkipped = false;
     for (let i = 0; i < 10; i++) {
       const form = extractForm(page.html);
       if (form && isRemoteSignIn(form)) {
@@ -239,9 +238,10 @@ export class EstsLoginClient {
       const info = pageInfo(page.html);
       if (info.err) throw new Error(info.err);
       if (info.pgid === PROOF_UP_PGID) {
-        page = await this.skipProofUp(page, proofUpSkipped);
-        proofUpSkipped = true;
-        continue;
+        // A registration campaign. Whether it may be postponed is the
+        // organization's setting and not readable here (live: the skip counter
+        // is 0 although skips are unlimited), so the user answers it.
+        throw new Error('Microsoft is asking this account to set up a sign-in method. Sign in once at https://businesscentral.dynamics.com in a browser and register it, or choose "Skip for now" if it is offered, then sign in here again.');
       }
       if (looksLikeKmsi(page.html)) {
         page = await this.postKmsi(page);
@@ -254,34 +254,6 @@ export class EstsLoginClient {
       return page;
     }
     throw new Error('too many Entra interrupts');
-  }
-
-  /**
-   * Entra asks the user to register security info, e.g. a passkey campaign.
-   * Presses its "Not now" only while Entra counts skips or days left. At 0 the
-   * page still carries the skip URL (live), but the organization then requires
-   * the registration, and only the user can do that, in a browser.
-   */
-  private async skipProofUp(page: Page, alreadySkipped: boolean): Promise<Page> {
-    const cfg = parseConfig(page.html) ?? {};
-    const skip = str(cfg, 'urlSkipMfaRegistration');
-    const url = skip ? new URL(skip, ESTS_ORIGIN) : undefined;
-    const attempts = cfg['iRemainingAttemptsToSkipMfaRegistration'];
-    const days = cfg['iRemainingDaysToSkipMfaRegistration'];
-    const remaining = cfg['fIsRegistrationCampaignInterruptWithAttempts'] === true ? attempts : days;
-    const maySkip = typeof remaining === 'number' && remaining > 0 && !alreadySkipped;
-    this.log.info('saas-web: ESTS security info prompt', { attempts, days, skip: maySkip });
-    // The form carries the flow token, so it goes to Entra only.
-    if (!maySkip || url?.origin !== ESTS_ORIGIN) {
-      const what = cfg['fIsFidoRegistrationCampaign'] === true ? 'a passkey' : 'more security info';
-      throw new Error(`Your organization requires this account to register ${what}, and it can no longer be postponed here. Sign in to https://businesscentral.dynamics.com once in a browser and complete the registration, then sign in here again.`);
-    }
-    const next = await this.postForm(url.toString(), {
-      flowtoken: str(cfg, 'sFT'),
-      ctx: str(cfg, 'sCtx'),
-      canary: str(cfg, 'canary'),
-    }, page.url);
-    return this.followRedirects(next);
   }
 
   private async postKmsi(page: Page): Promise<Page> {
