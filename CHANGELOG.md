@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
+  selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
+  and the FactBoxes showed it. The page now stays on the record it was opened on.
 - `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
   or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
