@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createApiRoutes } from '../../src/api/routes.js';
 import { OperationLedger } from '../../src/mcp/operation-ledger.js';
 import { IdempotencyGate } from '../../src/mcp/idempotency-gate.js';
-import { BusinessValidationError, SessionLostError, TimeoutError } from '../../src/core/errors.js';
+import { BusinessValidationError, CompanyNotRestoredError, SessionLostError, TimeoutError } from '../../src/core/errors.js';
 import type { Operations } from '../../src/mcp/tool-registry.js';
 import type { Logger } from '../../src/core/logger.js';
 import type { ServerResponse } from 'node:http';
@@ -427,5 +427,20 @@ describe('afterOp hook (SessionManager.recoverAfterFatal)', () => {
 
     expect(statusCode(res)).toBe(200);
     expect(bodyJson(res)).toEqual({ data: 'test' });
+  });
+});
+
+describe('beforeOp hook (SessionManager.requireCompany)', () => {
+  it('refuses the call without running it, as a definite 400 that names both companies', async () => {
+    const ops = makeMockOps();
+    const routes = createApiRoutes(ops, makeLogger(), undefined, undefined, () => { throw new CompanyNotRestoredError('B', 'A'); });
+    const res = makeRes();
+
+    await routes.get('POST /api/v1/pages/write')!(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1', fields: { Name: 'Foo' } });
+
+    expect(ops.writeData.execute).not.toHaveBeenCalled();
+    expect(statusCode(res)).toBe(400);
+    expect(bodyJson(res)).toMatchObject({ code: 'COMPANY_NOT_RESTORED', company: 'B', previousCompany: 'A', hint: expect.stringContaining('bc_switch_company') });
+    expect(bodyJson(res)).not.toHaveProperty('replaySafe');
   });
 });

@@ -87,7 +87,7 @@ async function main() {
   const connectionFactory = new ConnectionFactory(uiAuth, config.bc, logger);
   const queryOperation = createQueryOperation(config, apiAuth);
   // The getter runs per call, after sessionManager exists.
-  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.currentSession?.companyName);
+  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.company);
   const dataQueryOperation = new DataQueryOperation(bcMcp.runner);
   const apiActionsOperation = new ApiActionsOperation(bcMcp.runner);
 
