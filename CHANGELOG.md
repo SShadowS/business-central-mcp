@@ -68,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
+  `/Date(-62135596800000)/`. It is `null` now, like every other empty cell, and a new line whose
+  only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
+  `bc_write_data` had the same raw value.
+- A list kept its old rows after an action on another page or dialog, or after closing a card, even
+  when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
+  `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
+  that page's `stateVersion` goes up.
 - A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
   selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
   and the FactBoxes showed it. The page now stays on the record it was opened on.

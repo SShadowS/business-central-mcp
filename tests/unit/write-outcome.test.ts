@@ -21,6 +21,11 @@ describe('classifyWrite', () => {
     expect(classifyWrite('ABC', { stringValue: '' }, { stringValue: 'ABC' }, text)).toEqual({ status: 'confirmed', newValue: 'ABC', previousValue: '' });
   });
 
+  it('an empty date reads as empty, not as the DateTime.MinValue BC holds for it', () => {
+    const empty = { objectValue: '/Date(-62135596800000)/' };
+    expect(classifyWrite('3/30/2026', empty, { stringValue: '3/30/2026' }, { type: 'dtc' })).toEqual({ status: 'confirmed', newValue: '3/30/2026', previousValue: '' });
+  });
+
   it('reverted: BC echoed the previous value (OnValidate put it back), not a success', () => {
     const o = classifyWrite('E002', { stringValue: 'E001' }, { stringValue: 'E001' }, text);
     expect(o).toMatchObject({ status: 'reverted', newValue: 'E001', previousValue: 'E001' });

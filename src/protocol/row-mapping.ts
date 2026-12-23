@@ -115,6 +115,17 @@ export function cellDisplay(rawValue: unknown): string | null {
   if (typeof cell.stringValue === 'string') return cell.stringValue === '' ? null : cell.stringValue;
   if (cell.hideValue === true) return null;
   if (typeof cell.objectValue === 'boolean') return cell.objectValue ? 'Yes' : 'No';
+  if (isWireDate(cell.objectValue)) return null;
   if (typeof cell.objectValue === 'number' || typeof cell.objectValue === 'string') return String(cell.objectValue);
   return null;
+}
+
+/**
+ * A date, time or datetime as BC writes ObjectValue: `/Date(<ms>)/` (JsonObjectWriter,
+ * MicrosoftDateFormat). Without a display string beside it the page shows the field blank: an
+ * empty date is DateTime.MinValue, `/Date(-62135596800000)/`, which NavBaseDateTimeFormatter
+ * formats as "" (decompiled BC 29.2).
+ */
+export function isWireDate(value: unknown): boolean {
+  return typeof value === 'string' && /^\/Date\(-?\d+(?:[+-]\d{4})?\)\/$/.test(value);
 }

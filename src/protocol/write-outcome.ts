@@ -21,6 +21,7 @@
 //   `ValidationResults`; bc_write_data fails the whole call on that error before this runs.
 
 import type { FieldType } from './form-node.js';
+import { isWireDate } from './row-mapping.js';
 
 /**
  * - confirmed: BC echoed the written value (formatting aside).
@@ -170,7 +171,7 @@ function displayOf(v: HeldValue, control: WrittenControl): string {
   if (typeof o === 'boolean') return optionTextFor(control, o ? 'True' : 'False') ?? (o ? 'Yes' : 'No');
   if (control.type === 'sec' && (typeof o === 'number' || typeof o === 'string')) return optionTextFor(control, String(o)) ?? String(o);
   if (typeof o === 'number') return String(o);
-  if (v.stringValue === undefined && typeof o === 'string') return o;
+  if (v.stringValue === undefined && typeof o === 'string' && !isWireDate(o)) return o;
   return v.stringValue ?? '';
 }
 

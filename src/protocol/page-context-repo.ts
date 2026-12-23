@@ -40,11 +40,16 @@ function tryBuildFormTree(raw: unknown): FormNode | null {
   return buildFormTree(raw); // any throw here = real bug, surface it
 }
 
+/** Events that change one open form's data or properties. Opens and closes have their own routing. */
+const FORM_CHANGES: ReadonlySet<BCEvent['type']> = new Set(['DataLoaded', 'RowDelta', 'PropertyChanged', 'BookmarkChanged', 'AddInCalled']);
+
 export class PageContextRepository {
   private readonly store = new PageContextStore();
   private readonly router = new PageEventRouter();
   private readonly reducer = new FormStateReducer();
   private readonly sectionResolver = new SectionResolver();
+  /** Changes `applyToPage` has seen, so a replay onto a further page does not apply them to their owner again. */
+  private readonly appliedToOwner = new WeakSet<BCEvent>();
 
   get(pageContextId: string): PageContext | undefined {
     return this.store.get(pageContextId);
@@ -93,12 +98,33 @@ export class PageContextRepository {
 
   applyToPage(pageContextId: string, events: BCEvent[]): PageContext | undefined {
     let anyMutated = false;
+    const others = new Set<string>();
     for (const event of events) {
-      const pcId = this.applyEvent(event, pageContextId);
-      if (pcId !== undefined) anyMutated = true;
+      const owner = this.otherOwner(event, pageContextId);
+      // Callers replay one response onto several pages (the source, then each page it opened):
+      // another page's change counts once, or a replay would put an older value back.
+      if (owner !== undefined && this.appliedToOwner.has(event)) continue;
+      const pcId = this.applyEvent(event, owner ?? pageContextId);
+      if (FORM_CHANGES.has(event.type)) this.appliedToOwner.add(event);
+      if (pcId === undefined) continue;
+      if (owner !== undefined) others.add(owner);
+      else anyMutated = true;
     }
     if (anyMutated) this.bumpGeneration(pageContextId);
+    for (const pcId of others) this.bumpGeneration(pcId);
     return this.store.get(pageContextId);
+  }
+
+  /**
+   * The page a change belongs to when it is not `pageContextId`'s. BC answers a call with the
+   * changes of every open form, not only the one the call was aimed at: AL that runs to its end
+   * when a dialog or card is answered refreshes the list behind it in that reply.
+   */
+  private otherOwner(event: BCEvent, pageContextId: string): string | undefined {
+    if (!FORM_CHANGES.has(event.type) || !('formId' in event)) return undefined;
+    if (this.store.get(pageContextId)?.forms.has(event.formId)) return undefined;
+    const owner = this.store.lookupPcId(event.formId);
+    return owner === pageContextId ? undefined : owner;
   }
 
   /** Bump the generation counter on a page context by 1. */
