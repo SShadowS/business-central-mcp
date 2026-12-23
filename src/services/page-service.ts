@@ -12,6 +12,7 @@ import type {
 } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
+import { repeaters as treeRepeaters } from '../protocol/form-views.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
 
 export interface ClosePageResult {
@@ -109,14 +110,16 @@ export class PageService {
 
     // A bookmark of a record that is not there opens the next record, or the last one, with a
     // message and no error (live BC 29.0). The caller would then write to the wrong record.
+    const landedOn = (): string | undefined => this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
     const refuseOtherRecord = async (): Promise<RecordNotFoundError | undefined> => {
-      const landed = this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
+      const landed = landedOn();
       if (!options?.bookmark || landed === undefined || sameRecord(landed, options.bookmark)) return undefined;
       const closed = await this.closePage(pageContextId, { discardChanges: true });
       if (isOk(closed)) this.repo.applyEvents(closed.value.events);
       else this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
       return new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined);
     };
+    const namedAtOnce = landedOn() !== undefined;
     const otherRecord = await refuseOtherRecord();
     if (otherRecord) return err(otherRecord);
 
@@ -126,10 +129,15 @@ export class PageService {
     // Not while BC waits for an answer: another request would make the modal reconcile close the dialog.
     const beside = events.filter(e => e !== dialogOpened);
     if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
-    // Again: BC sends the root's Bookmark only once it has a current row (LogicalFormSerializer
-    // leaves a null one out, LogicalFormObserver reports it later), so it can come with the parts.
-    const movedTo = await refuseOtherRecord();
-    if (movedTo) return err(movedTo);
+    // A null Bookmark is left out of the reply and reported later (LogicalFormSerializer,
+    // LogicalFormObserver), so it can come with the parts. Checked again only then, and only on a
+    // page without a list of its own: loading a list's FactBoxes selects a row, which moves the
+    // form's bookmark (live BC Online 29: pages 10 and 5201 opened on any row but the first).
+    const rootTree = this.repo.get(pageContextId)?.forms.get(formId)?.root;
+    if (!namedAtOnce && rootTree && treeRepeaters(rootTree).size === 0) {
+      const landedLater = await refuseOtherRecord();
+      if (landedLater) return err(landedLater);
+    }
     const answers = await collectAnswers(this.repo, pageContextId, beside);
 
     const finalState = this.repo.get(pageContextId);

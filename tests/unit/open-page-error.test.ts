@@ -120,6 +120,25 @@ describe('bc_open_page on the bookmark of a record that does not exist', () => {
     expect(repo.listPageContextIds()).toEqual([]);
   });
 
+  // Live BC Online 29: a list opened on any row but the first answers with that row's bookmark;
+  // loading its FactBoxes then selects a row and the form's bookmark follows.
+  it.each([['names the record at once', C20000], ['names no record at first', undefined]])('opens a list whose FactBox loading moves the current row, when BC %s', async (_, landed) => {
+    const list = card(landed);
+    (list as unknown as { controlTree: { Children: unknown[] } }).controlTree.Children = [
+      { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.', ColumnBinder: { Name: 'no' } }] },
+      { t: 'fhc', Children: [{ t: 'lf', ServerId: 'BOX', PageType: 3, IsSubForm: false, IsPart: true, Caption: 'Details', Children: [{ t: 'sc', Caption: 'Balance' }] }] }];
+    const rows = { type: 'DataLoaded', formId: '333', controlPath: 'server:c[0]', currentRowOnly: false, rows: [
+      { DataRowInserted: [0, { bookmark: C10000, cells: {} }] }, { DataRowInserted: [1, { bookmark: C20000, cells: {} }] },
+    ] } as unknown as BCEvent;
+    const { invoke, repo, op } = setup([completed, list, rows]);
+    const open = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (i: { type: string }) => (i.type === 'SetCurrentRow'
+      ? ok([{ type: 'PropertyChanged', formId: '333', controlPath: 'server:', changes: { Bookmark: C10000 } } as BCEvent]) : i.type === 'OpenForm' ? open(i) : ok([])));
+    expect((await op.execute({ pageId: '22', bookmark: C20000 })).ok).toBe(true);
+    expect(invoke.mock.calls.map(c => c[0].type)).toContain('SetCurrentRow');
+    expect(repo.listPageContextIds()).toHaveLength(1);
+  });
+
   it('opens any record when no bookmark is given', async () => {
     const { op } = setup([completed, card(C20000)]);
     expect((await op.execute({ pageId: '21' })).ok).toBe(true);
