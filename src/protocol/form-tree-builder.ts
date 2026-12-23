@@ -210,32 +210,40 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
     ? currentRow.Children.map(t => (t && typeof t === 'object' ? t as Record<string, unknown> : undefined))
     : [];
   if (Array.isArray(rawCols)) {
-    for (let j = 0; j < rawCols.length; j++) {
-      const col = rawCols[j];
-      if (!col || typeof col !== 'object') continue;
+    // The cell template at the same index (`CurrentRow` is the `cr` viewport: its
+    // Children align 1:1 with Columns, live cronus28 pages 22 and 42) carries the
+    // cell's field actions; the rcc header only counts them (SystemActionCount).
+    const addColumn = (col: unknown, path: string, template: Record<string, unknown> | undefined): void => {
+      if (!col || typeof col !== 'object') return;
       const c = col as Record<string, unknown>;
-      if (c.t !== 'rcc') continue;
-      if (c.MappingHint === 'PlaceholderField') continue;
+      if (c.t !== 'rcc') return;
+      if (c.MappingHint === 'PlaceholderField') return;
+      // A tree column (page `IndentationControls`, e.g. Description on the Sales Order 42 lines)
+      // is a wrapper bound to "treenode" around the field's own column. Only the inner one holds
+      // the value: BC names it `co[N]/c[M]` and its cell `cr/c[N]/c[M]` (live BC 29.0), and
+      // ignores a SaveValue on the wrapper's cell without an error.
+      if (Array.isArray(c.Children) && c.Children.some(k => (k as { t?: unknown } | null)?.t === 'rcc')) {
+        const inner = Array.isArray(template?.Children) ? template.Children as Array<Record<string, unknown> | undefined> : [];
+        c.Children.forEach((k, m) => addColumn(k, `${path}/c[${m}]`, inner[m]));
+        return;
+      }
       const binder = c.ColumnBinder as { Name?: string } | undefined;
       // The filter column id is the top-level ColumnBinderPath (RepeaterColumnControlSerializer),
       // not ColumnBinder.Path: LogicalControlSerializer.WriteColumnBinder writes that as
       // [parent cell name] (page 42's attachment tree column sends Path: ["treenode"]).
-      const path = typeof c.ColumnBinderPath === 'string' ? c.ColumnBinderPath : undefined;
-      // The cell template at the same index (`CurrentRow` is the `cr` viewport: its
-      // Children align 1:1 with Columns, live cronus28 pages 22 and 42) carries the
-      // cell's field actions; the rcc header only counts them (SystemActionCount).
-      const template = cellTemplates[j];
+      const filterId = typeof c.ColumnBinderPath === 'string' ? c.ColumnBinderPath : undefined;
       const fieldActions = template ? fieldActionsOf(template) : undefined;
       const cellOptions = template ? readProperties(template).options : undefined;
       const colProps = readProperties(c);
       columns.push({
         type: 'rcc',
-        controlPath: `${controlPath}/co[${j}]`,
+        controlPath: path,
         properties: fieldActions ? { ...colProps, fieldActions } : colProps,
-        ...(binder?.Name ? { columnBinder: { name: binder.Name, ...(path ? { path } : {}) } } : {}),
+        ...(binder?.Name ? { columnBinder: { name: binder.Name, ...(filterId ? { path: filterId } : {}) } } : {}),
         ...(typeof template?.t === 'string' ? { cell: { type: template.t, ...(cellOptions ? { options: cellOptions } : {}) } } : {}),
       });
-    }
+    };
+    rawCols.forEach((col, j) => addColumn(col, `${controlPath}/co[${j}]`, cellTemplates[j]));
   }
 
   // Build the row-cell template children first so we can index their options.
