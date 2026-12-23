@@ -434,3 +434,47 @@ function dateCandidates(text: string): DateReading[] {
 function daysIn(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
+
+/**
+ * The status of choosing a lookup row: like `classifyWrite`, with the row's cell values as the
+ * values asked for (BC sets the field from the record's related field, `NavLinkBinder.
+ * UpdateLinkFromRecordWithoutLookupForm`, which is one of the row's columns, usually the code).
+ * Confirmed when BC echoed one of them, reverted when it echoed the previous value and the row shows no such value, adjusted when
+ * it echoed a value of none. Unconfirmed without an echo, also when the field already held one of
+ * the row's values: BC echoes every choice it applies (`EditLogicalControlNewDisplayValueRequested`
+ * registers StringValue, changed or not), so silence means the choice did not run. A dialog comes
+ * first: whether the value stays depends on the answer.
+ * Known gap: a lookup does not name the column it fills the field from. A related field the lookup
+ * does not show reads adjusted on a correct choice (reverted when the field already held that value), and a value that equals another column's reads
+ * confirmed.
+ */
+export function classifyChoice(
+  rowValues: readonly string[],
+  previous: HeldValue | undefined,
+  echo: HeldValue | undefined,
+  control: WrittenControl,
+  opts: { dialogOpened?: boolean } = {},
+): WriteOutcome {
+  const previousValue = previous ? displayOf(previous, control) : undefined;
+  const values = { ...(previousValue !== undefined ? { previousValue } : {}) };
+  if (opts.dialogOpened) {
+    const held = echo ? displayOf(echo, control) : previousValue;
+    return { status: 'awaitingDialog', ...(held !== undefined ? { newValue: held } : {}), ...values, message: 'Choosing the row opened a dialog (see dialogsOpened), and BC has not finished the choice. Answer it with bc_respond_dialog, then read the field back: whether the value is kept depends on the answer.' };
+  }
+  if (echo) {
+    const newValue = displayOf(echo, control);
+    const outcomes = rowValues.map(v => classifyWrite(v, previous, echo, control));
+    if (outcomes.some(o => o.status === 'confirmed')) return { status: 'confirmed', newValue, ...values };
+    if (outcomes.some(o => o.status === 'reverted') || (rowValues.length === 0 && previous && sameHeld(echo, previous, control))) {
+      return { status: 'reverted', newValue, ...values, message: `The field still holds '${newValue}', which is none of the values the lookup shows for the chosen row. Either the page's validation (OnValidate) put it back, or it is the row's own value in a column the lookup does not show. Compare it with the row you chose.` };
+    }
+    return { status: 'adjusted', newValue, ...values, message: `BC set the field to '${newValue}', which is none of the values the lookup shows for the chosen row. Either the page's validation replaced it, or the lookup does not show the column the field is filled from. Check that this is the value you meant.` };
+  }
+  const held = previousValue === undefined ? 'its previous value' : previousValue === '' ? 'its previous value (empty)' : `'${previousValue}'`;
+  return {
+    status: 'unconfirmed',
+    ...(previousValue !== undefined ? { newValue: previousValue } : {}),
+    ...values,
+    message: `BC closed the lookup without an error but did not report a new value for the field, so the choice is not confirmed: as far as BC told us, the field still holds ${held}. Read the field back to check.`,
+  };
+}
