@@ -11,7 +11,7 @@ import type { PageContext } from '../protocol/page-context.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import { awaitsAnswer, extractValidationErrors } from '../protocol/mutation-result.js';
 import { SystemAction } from '../protocol/types.js';
-import { isLogicalFormNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
+import { currentRowCellPath, isLogicalFormNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
 import { mapRowCellKeys, toRepeaterColumn, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
 import { classifyWrite, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
@@ -352,19 +352,18 @@ const errorTexts = (e: BCEvent): string[] => extractValidationErrors([e]).filter
 const hasErrorResults = (e: BCEvent): boolean => errorTexts(e).length > 0;
 
 /**
- * The values BC reported for the current row's cells (`{repeater}/cr/c[N]`) in the answer to a line
- * write, by column binder, to keep our copy of the row current: these changes have no node of
- * their own, so the form state does not apply them. A row BC re-sent later in the same answer
- * already holds them, so it starts the collection over.
+ * The values BC reported for the current row's cells (`{repeater}/cr/c[N]`, `cr/c[N]/c[M]` in a
+ * tree column) in the answer to a line write, by column binder, to keep our copy of the row
+ * current: these changes have no node of their own, so the form state does not apply them. A row
+ * BC re-sent later in the same answer already holds them, so it starts the collection over.
  */
 function currentRowValues(events: readonly BCEvent[], formId: string, rootFormId: string, repeater: RepeaterNode): Record<string, HeldValue> {
   let out: Record<string, HeldValue> = {};
   const ours = (e: { formId: string; refFormId?: string }) => e.refFormId !== undefined ? e.refFormId === formId : e.formId === formId || e.formId === rootFormId;
   for (const e of events) {
     if ((e.type === 'DataLoaded' || e.type === 'RowDelta') && e.controlPath === repeater.controlPath && ours(e)) { out = {}; continue; }
-    if (e.type !== 'PropertyChanged' || !ours(e) || !e.controlPath.startsWith(`${repeater.controlPath}/cr/c[`)) continue;
-    const n = /\/cr\/c\[(\d+)\]$/.exec(e.controlPath)?.[1];
-    const binder = repeater.columns.find(c => c.controlPath === `${repeater.controlPath}/co[${n}]`)?.columnBinder?.name;
+    if (e.type !== 'PropertyChanged' || !ours(e)) continue;
+    const binder = repeater.columns.find(c => currentRowCellPath(repeater, c) === e.controlPath)?.columnBinder?.name;
     const value = echoedValue([e], [e.formId], e.controlPath);
     if (binder && value) out[binder] = value;
   }
@@ -729,10 +728,7 @@ export class DataService {
       ?? (isDraft(bookmark) ? { stringValue: '' } : undefined);
 
     // Step 2: address the column's cell in the current row
-    const match = col.controlPath.match(/co\[(\d+)\]/);
-    if (!match) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
-    const colIndex = parseInt(match[1]!, 10);
-    const cellPath = `${repeater.controlPath}/cr/c[${colIndex}]`;
+    const cellPath = currentRowCellPath(repeater, col);
     const cellControl = columnCell(repeater, col);
     // Read after the selection, which can have moved the page off a draft row.
     const pageCtx = this.repo.get(pageContextId);

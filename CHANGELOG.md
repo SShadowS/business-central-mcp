@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused with `DIALOG_NOT_OPEN` and nothing is sent, except for `close`, which is harmless.
 - A page close that failed no longer drops the page, or the confirm it raised, from the open forms
   sent with every request.
+- The indented column of a list ("Description" on the lines of Sales Order 42, "Name" in the Chart
+  of Accounts 16) could not be written: `bc_write_data` returned success with `echoed: false` and
+  BC stored nothing. It could not be filtered either, and rows named it by an internal id such as
+  `1514923321_c11`, so `columns` did not find it. It now works like any other column.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
   and the dialog it left open ended the session on the next call. BC sends these, and some plain
   errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.
