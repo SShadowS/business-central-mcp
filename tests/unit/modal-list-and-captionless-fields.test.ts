@@ -56,7 +56,7 @@ describe('a RunModal list page shows its inline rows (#59)', () => {
     hostPage(repo);
     const [dlg] = await registerDialogs(repo, 'pc:host', [...decoded, done]);
     const invoke = vi.fn(async (_i: unknown) => ok([done]));
-    const data = new DataService({ invoke, invokeSequence: invoke } as never, repo, logger);
+    const data = new DataService({ invoke, invokeSequence: invoke, validationErrorsOn: () => [] } as never, repo, logger);
 
     const rows = data.readRows(dlg!.pageContextId);
     expect(rows.ok && rows.value.map(r => [r.bookmark, r.cells['Action']])).toEqual([['B1', 'Create'], ['B2', 'Replace'], ['B3', 'Skip']]);
@@ -97,7 +97,7 @@ describe('a caption-less control is named by its control name (#58)', () => {
   it('bc_write_data addresses it by that name', async () => {
     const repo = wizardPage();
     const invoke = vi.fn(async () => ok([{ type: 'PropertyChanged', formId: 'WIZ', controlPath: 'server:c[0]/c[1]', changes: { StringValue: 'Test Co' } }, done] as BCEvent[]));
-    const w = await new DataService({ invoke } as never, repo, logger).writeField('pc:wiz', 'companyname', 'Test Co');
+    const w = await new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger).writeField('pc:wiz', 'companyname', 'Test Co');
     expect(w.ok).toBe(true);
     expect((invoke.mock.calls[0] as unknown[])[0]).toMatchObject({ type: 'SaveValue', formId: 'WIZ', controlPath: 'server:c[0]/c[1]' });
   });

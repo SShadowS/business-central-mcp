@@ -512,6 +512,30 @@ export class PageContextRepository {
   }
 
   /**
+   * Update cells of a loaded row with values BC reported for it outside a row update (the echo of a
+   * line write). A cell keeps its other properties; its display and typed value are replaced
+   * together, so a value BC did not repeat does not stay behind.
+   */
+  setRowValues(pageContextId: string, formId: string, repeaterPath: string, bookmark: string, values: Readonly<Record<string, object>>): void {
+    const page = this.store.get(pageContextId);
+    const form = page?.forms.get(formId);
+    const rows = form?.rows.get(repeaterPath);
+    if (!page || !form || !rows || Object.keys(values).length === 0) return;
+    const updated = rows.map(r => {
+      if (r.bookmark !== bookmark) return r;
+      const cells: Record<string, unknown> = { ...r.cells };
+      for (const [key, value] of Object.entries(values)) {
+        const { stringValue: _s, objectValue: _o, ...rest } = (typeof cells[key] === 'object' && cells[key] !== null ? cells[key] : {}) as Record<string, unknown>;
+        cells[key] = { ...rest, ...value };
+      }
+      return { ...r, cells };
+    });
+    const forms = new Map(page.forms);
+    forms.set(formId, { ...form, rows: new Map(form.rows).set(repeaterPath, updated) });
+    this.store.set(pageContextId, { ...page, forms });
+  }
+
+  /**
    * Directly seed repeater rows into a form's FormState.rows map.
    *
    * Used by LookupService to populate inline rows that BC delivers inside the
