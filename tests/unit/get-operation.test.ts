@@ -167,6 +167,16 @@ describe('GetOperationOperation', () => {
     expect(r.value.readBack?.fields).toMatchObject({ 'address 2': 'X', 'server:c[0]': 'X' });
   });
 
+  it('reads back the field a bc_lookup_select set (named in field, not fields)', async () => {
+    const target = createTargetDescriber(cardRepo('BMC', 'old'), () => 'CRONUS')({ pageContextId: CARD, field: 'Address 2', bookmark: 'LOOKUP-ROW' });
+    await ledger.claim('ls', 'bc_lookup_select', 'digest', target);
+    await ledger.settle('ls', { status: 'unknown', replaySafe: false });
+    const { op } = opWith(cardRepo('BMC', 'JR'), 'CRONUS', false, CARD);
+    const r = await op.execute({ operationId: 'ls' });
+    if (!r.ok) throw r.error;
+    expect(r.value.readBack?.fields).toEqual({ 'Address 2': 'JR' });
+  });
+
   it('reports a bookmark BC cannot open as RECORD_NOT_OPENED with BC\'s text', async () => {
     // Live cronus28: page 21 on a bookmark of another table answers with an error dialog only,
     // which openPage returns as BusinessError (#105).

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
+  `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
+  the field from that record. Use it when typing the code with `bc_write_data` does not take.
+  The result reports the field like `bc_write_data` (`status`, `newValue`, `previousValue`) plus
+  the chosen row; a bookmark the lookup has not loaded is refused with `INVALID_BOOKMARK` before
+  any row is chosen. A lookup a dialog keeps open is returned as `lookupOpen` and can be cancelled
+  with `bc_respond_dialog`. `bc_lookup` itself still never changes the field.
 - `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
   while opening, as `bc_execute_action` does (#105). They were dropped.
 - `messages` also on `bc_navigate`, `bc_close_page`, `bc_run_report`, `bc_wizard_navigate` and
@@ -23,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
+- `bc_lookup` answers `FIELD_NOT_FOUND` for an unknown field (its names are in
+  `availableFields`, were in `lookupableFields`), and `INPUT_VALIDATION_ERROR` for a field without a
+  lookup or with an AL OnLookup trigger. They were `PROTOCOL_ERROR`, though nothing had been sent.
 - `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
   a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
   already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded
@@ -54,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there.
+- The indented column of a list ("Description" on the lines of Sales Order 42, "Name" in the Chart
+  of Accounts 16) could not be written: `bc_write_data` returned success with `echoed: false` and
+  BC stored nothing. It could not be filtered either, and rows named it by an internal id such as
+  `1514923321_c11`, so `columns` did not find it. It now works like any other column.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
   and the dialog it left open ended the session on the next call. BC sends these, and some plain
   errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.
@@ -61,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
 - `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
-  the session on the next call. A failed `search` returned unfiltered rows; it is now an error.
+  the session on the next call. A failed `search` returned unfiltered rows, and a
+  lookup BC closed as it opened it an empty list; both are now errors.
 - `bc_close_page` said `closed: true` when the page's `OnQueryClosePage` refused with an error. It
   now says `closed: false`, with the error in `messages`, and the page stays usable.
 - `bc_run_report` and `bc_upload_file` returned success when the report or the upload raised an

@@ -382,9 +382,9 @@ describe('schemas, REST and replay', () => {
   const noop = { execute: async () => ({}) };
   const tools = buildToolRegistry(new Proxy({}, { get: () => noop }) as never);
 
-  it('tools/list advertises keyBy on exactly the six page tools, bc_open_page\'s safe schema included', () => {
+  it('tools/list advertises keyBy on exactly the seven page tools, bc_open_page\'s safe schema included', () => {
     const withKeyBy = tools.filter(t => 'keyBy' in ((t.inputSchema as { properties?: object }).properties ?? {})).map(t => t.name).sort();
-    expect(withKeyBy).toEqual(['bc_execute_action', 'bc_lookup', 'bc_navigate', 'bc_open_page', 'bc_read_data', 'bc_write_data']);
+    expect(withKeyBy).toEqual(['bc_execute_action', 'bc_lookup', 'bc_lookup_select', 'bc_navigate', 'bc_open_page', 'bc_read_data', 'bc_write_data']);
     const open = tools.find(t => t.name === 'bc_open_page')!.inputSchema as { properties: { keyBy: { enum: string[] } } };
     expect(open.properties.keyBy.enum).toEqual(['caption', 'designName']);
   });
