@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bc_read_data` refuses two filters on the same column in one call. BC keeps one filter per
+  column, so the last one won and returned rows the first excluded. Combine them in one value:
+  `1002..1005&1003`.
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".

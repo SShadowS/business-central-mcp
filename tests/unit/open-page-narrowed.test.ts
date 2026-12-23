@@ -184,6 +184,16 @@ describe('bc_open_page with filters and columns', () => {
     expect(repo.listPageContextIds()).toEqual([]);
   });
 
+  // Live BC Online 29.x: "No." 1003 plus 1002..1005 returned four employees, the last filter won.
+  it('two filters on one column are refused before any filter is sent, and the page is closed', async () => {
+    const { op, repo, sent } = setup([]);
+    const r = await op.execute({ pageId: '5201', filters: [...EH, { column: 'no.', value: 'A..Z' }] });
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining("'1002..1005&1003'") } });
+    expect(sent.filter(x => x.startsWith('Filter'))).toEqual([]);
+    expect(sent.at(-1)).toBe('CloseForm');
+    expect(repo.listPageContextIds()).toEqual([]);
+  });
+
   it('empty filters, columns or filter values are refused, not read as "no narrowing"', () => {
     for (const x of [{ filters: [] }, { columns: [] }, { filters: [{ column: 'No.', value: '' }] }]) {
       expect(OpenPageSchema.safeParse({ pageId: 22, ...x }).success).toBe(false);

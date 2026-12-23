@@ -1,7 +1,7 @@
 import { isOk, isErr, ok, err, type Result } from '../core/result.js';
 import { PageContextNotFoundError, SectionNotFoundError, TabNotFoundError, type BCError } from '../core/errors.js';
 import type { DataService } from '../services/data-service.js';
-import type { FilterService } from '../services/filter-service.js';
+import { repeatedFilterColumn, type FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -99,6 +99,13 @@ export class ReadDataOperation {
           if (isErr(picked)) return picked;
         }
       }
+    }
+
+    // Before clearFilters goes out, so a refused call leaves the page's filters as they were.
+    if (input.filters && input.filters.length > 1) {
+      const target = resolveSection(initial, input.section);
+      const repeated = !('error' in target) && target.repeater && repeatedFilterColumn(target.repeater.columns, input.filters, input.keyBy);
+      if (repeated) return err(repeated);
     }
 
     // What BC said to the requests below; a dialog that waits for an answer stops them.

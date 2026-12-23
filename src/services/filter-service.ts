@@ -9,6 +9,7 @@ import type { BCEvent, ControlInsertedEvent, FilterInteraction } from '../protoc
 import { FilterOperation } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import { filterControlPath, pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
+import type { RepeaterColumnNode } from '../protocol/form-node.js';
 import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 
@@ -148,6 +149,27 @@ const notApplied = (f: Filter, why: string) =>
   new ProtocolError(`BC did not apply the filter '${f.value}' on '${f.column}': ${why.replace(/\.$/, '')}. No rows are returned.`);
 /** The same for a value BC cannot use: the caller's input, not a protocol fault to retry or report. */
 const badValue = (f: Filter, why: string) => new ProtocolError(notApplied(f, why).message, undefined, 'INPUT_VALIDATION_ERROR');
+
+/**
+ * The error for two filters of one call on the same column, or undefined. BC keeps one filter per
+ * column, so the second would replace the first and widen the rows (live BC Online 29.x: "No."
+ * 1003, then 1002..1005, returned four rows). Compared by the column id sent to BC: names match
+ * without case, and two columns can show the same table field. Unresolved names are left to
+ * `applyFilters`.
+ */
+export function repeatedFilterColumn(columns: readonly RepeaterColumnNode[], filters: readonly Filter[], keyBy?: KeyBy): BCError | undefined {
+  const seen = new Set<string>();
+  for (const filter of filters) {
+    const picked = pickColumn(columns, filter.column, keyBy, 'Filter column not found');
+    if (isErr(picked)) continue;
+    const id = picked.value.columnBinder?.path ?? picked.value.controlPath;
+    if (seen.has(id)) {
+      return new InputValidationError([{ path: 'filters', message: `Two filters on the same column ('${filter.column}'): BC keeps one filter per column, so the second would replace the first. Combine them in one value with BC's syntax: '1002..1005&1003' (and), '1002|1003' (or). No filter was sent.` }]);
+    }
+    seen.add(id);
+  }
+  return undefined;
+}
 
 export class FilterService {
   /** Page contexts this session added a filter to, so close_page can clear it first (#57). */
