@@ -165,6 +165,18 @@ export interface LogicalFormNode extends NodeBase<'lf'> {
    * Live cronus29: Customer Card 21 `[1]`, Sales Order 42 `[1, 3]`.
    */
   readonly metadata?: { readonly id: number; readonly sourceTableId: number; readonly primaryKeyIds?: readonly number[] };
+  /**
+   * The form opts out of prompt saving (wire `IgnoreSaveValueToDatabasePromptly`, written only
+   * when true by `LogicalFormSerializer`; set by `NotesCardBuilder` / `LinksCardBuilder`). The
+   * web client then sends no `AlwaysCommitChange` with its SaveValues.
+   */
+  readonly ignoreSaveValueToDatabasePromptly?: true;
+  /** Wire `IsBoundToSourceTable: false` (written only when false, `LogicalFormSerializer`): no record behind the form. */
+  readonly unbound?: true;
+  /** Wire `IsBoundToTemporaryTable: true`: the record is in memory only. */
+  readonly temporary?: true;
+  /** Wire `IsModal: true`: the form runs modally (a dialog, a lookup, a request page). */
+  readonly modal?: true;
 }
 
 export interface GroupNode extends NodeBase<'gc'> {
@@ -216,6 +228,8 @@ export interface RowAction {
 export interface RepeaterColumnNode extends NodeBase<'rcc'> {
   /** `path` is the filter column id (wire `ColumnBinderPath`, e.g. `18_Customer.1`). */
   readonly columnBinder?: { readonly name: string; readonly path?: string };
+  /** The column's row cell, from its template (`rc.CurrentRow.Children[N]`): wire type and `Items`. */
+  readonly cell?: { readonly type: string; readonly options?: NodeProperties['options'] };
 }
 
 /**

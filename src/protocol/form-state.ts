@@ -141,7 +141,12 @@ export class FormProjection {
   private applyPropertyChanged(form: FormState, event: PropertyChangedEvent): FormState {
     const changes = event.changes as Record<string, unknown>;
 
-    if (isHostedPartChange(event)) return form;
+    // A part's own form-level change: never the host's state, and of the part's only its record.
+    if (isHostedPartChange(event)) {
+      if (event.refFormId !== form.formId || typeof changes.Bookmark !== 'string') return form;
+      const root = applyPropertyChange(form.root, 'server:', { bookmark: changes.Bookmark });
+      return root === form.root ? form : { ...form, root };
+    }
 
     // The current-row control `{repeater}/cr` has no node of its own. BC names the current row
     // in the top-level `Bookmark` of each of its changes (RepeaterRowControlObserver

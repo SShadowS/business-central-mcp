@@ -39,7 +39,7 @@ function setup(answer: BCEvent[] = []) {
   ] as BCEvent[]);
   const sent: BCInteraction[] = [];
   const invoke = vi.fn(async (i: BCInteraction) => { sent.push(i); return ok(i.type === 'SaveValue' ? answer : []); });
-  const session = { invoke } as unknown as BCSession;
+  const session = { invoke, validationErrorsOn: () => [] } as unknown as BCSession;
   return { repo, sent, data: new DataService(session, repo, createNullLogger()), actions: new ActionService(session, repo, createNullLogger()) };
 }
 
@@ -51,10 +51,12 @@ describe('a tree column (IndentationControls)', () => {
 
   it('is written on the control inside the tree cell, whose echo confirms it', async () => {
     const path = 'server:c[0]/cr/c[1]/c[0]';
-    const { data, sent } = setup([{ type: 'PropertyChanged', formId: 'F1', controlPath: path, changes: { StringValue: 'Tandem' } } as BCEvent]);
+    const { repo, data, sent } = setup([{ type: 'PropertyChanged', formId: 'F1', controlPath: path, changes: { StringValue: 'Tandem' } } as BCEvent]);
     const written = unwrap(await data.writeFields('pc', { Description: 'Tandem' }, { bookmark: 'B1' }));
     expect(sent.at(-1)).toMatchObject({ type: 'SaveValue', controlPath: path, newValue: 'Tandem' });
-    expect(written.results).toMatchObject([{ success: true, echoed: true, controlPath: path }]);
+    expect(written.results).toMatchObject([{ success: true, status: 'confirmed', newValue: 'Tandem', previousValue: 'Bicycle', echoed: true, controlPath: path }]);
+    // Our copy of the row holds it too.
+    expect(buildSection(repo.get('pc')!, 'header')!.rows).toEqual([{ bookmark: 'B1', cells: { 'No.': '1000', Description: 'Tandem' } }]);
   });
 
   it('takes Editable from the inner column', async () => {

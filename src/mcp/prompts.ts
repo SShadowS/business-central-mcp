@@ -121,7 +121,7 @@ Steps:
    - Lookup field (\`isLookup: true\`): call bc_lookup { field, search } to list valid values, then write the chosen code.
    - Then bc_write_data { fields: { "<caption>": "<value>" }, expectedStateVersion: <stateVersion> }.
 4. If a write returns VALIDATION_ERROR, read the hint, correct the value (often via bc_lookup), and retry. Re-read stateVersion after any change.
-5. Card edits persist on navigation; close with bc_close_page when done.
+5. BC saves each confirmed card value at once (a new record once BC has inserted it); close with bc_close_page when done.
 
 ${CORE_NOTE}`,
     ),

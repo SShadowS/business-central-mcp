@@ -47,6 +47,10 @@ function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
     properties: props,
     children,
     ...(metadata ? { metadata } : {}),
+    ...(obj.IgnoreSaveValueToDatabasePromptly === true ? { ignoreSaveValueToDatabasePromptly: true as const } : {}),
+    ...(obj.IsBoundToSourceTable === false ? { unbound: true as const } : {}),
+    ...(obj.IsBoundToTemporaryTable === true ? { temporary: true as const } : {}),
+    ...(obj.IsModal === true ? { modal: true as const } : {}),
   };
 }
 
@@ -229,12 +233,14 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
       // [parent cell name] (page 42's attachment tree column sends Path: ["treenode"]).
       const filterId = typeof c.ColumnBinderPath === 'string' ? c.ColumnBinderPath : undefined;
       const fieldActions = template ? fieldActionsOf(template) : undefined;
+      const cellOptions = template ? readProperties(template).options : undefined;
       const colProps = readProperties(c);
       columns.push({
         type: 'rcc',
         controlPath: path,
         properties: fieldActions ? { ...colProps, fieldActions } : colProps,
         ...(binder?.Name ? { columnBinder: { name: binder.Name, ...(filterId ? { path: filterId } : {}) } } : {}),
+        ...(typeof template?.t === 'string' ? { cell: { type: template.t, ...(cellOptions ? { options: cellOptions } : {}) } } : {}),
       });
     };
     rawCols.forEach((col, j) => addColumn(col, `${controlPath}/co[${j}]`, cellTemplates[j]));

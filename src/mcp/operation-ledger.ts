@@ -3,6 +3,7 @@ import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'nod
 import { join } from 'node:path';
 import type { Logger } from '../core/logger.js';
 import type { TargetDescriptor } from '../operations/target-descriptor.js';
+import { isSuccessfulWrite, sameValue, type WriteStatus } from '../protocol/write-outcome.js';
 
 /**
  * File-backed record of mutating tool calls keyed by a caller-supplied
@@ -24,11 +25,12 @@ import type { TargetDescriptor } from '../operations/target-descriptor.js';
 export type OperationStatus = 'sent' | 'completed' | 'unknown';
 
 /**
- * Entry format version (#37). 2 = `result` is the raw output value (#30).
+ * Entry format version (#37). 2 = `result` is the raw output value (#30). 3 = bc_write_data results
+ * carry a per-field `status`, which the output schema requires.
  * Unversioned entries hold either the pre-#30 MCP envelope or (#30 until #37)
  * the raw value; `upgradeEntry` tells them apart.
  */
-export const LEDGER_FORMAT_VERSION = 2;
+export const LEDGER_FORMAT_VERSION = 3;
 
 export interface OperationEntry {
   v: number;
@@ -109,6 +111,7 @@ function stripDownloadBytes(result: unknown): unknown {
  */
 function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): OperationEntry {
   if (raw.v === LEDGER_FORMAT_VERSION) return raw as OperationEntry;
+  if (raw.v === 2) return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION });
   const inDoubt = (why: string): OperationEntry => ({
     ...raw, v: LEDGER_FORMAT_VERSION, status: 'unknown', replaySafe: false, result: undefined,
     error: { code: 'LEDGER_FORMAT', message: `Operation ledger entry ${why}; it is treated as in doubt.` },
@@ -118,13 +121,37 @@ function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): Operati
   const content = (raw.result as { content?: unknown } | null | undefined)?.content;
   const only = Array.isArray(content) && content.length === 1 ? content[0] as { type?: unknown; text?: unknown } : undefined;
   if (Object.keys(raw.result ?? {}).length !== 1 || only?.type !== 'text' || typeof only.text !== 'string') {
-    return { ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(raw.result) };
+    return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(raw.result) });
   }
   try {
-    return { ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(JSON.parse(only.text)) };
+    return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(JSON.parse(only.text)) });
   } catch {
     return inDoubt('has a pre-#30 envelope whose text is not JSON');
   }
+}
+
+/**
+ * Give a completed bc_write_data entry from before version 3 the per-field `status` its schema now
+ * requires, from what it recorded: `success: false` was a field refused before sending, no echo means
+ * BC never confirmed the value, and an echoed value is compared with the one asked for (kept in
+ * `target.args.fields`). `newValue` was then only the request when BC had echoed nothing, so it is
+ * dropped there. `replaySafe` follows today's rule too: only when every field is confirmed. Only the
+ * report changes; the entry stays completed and is never re-run.
+ */
+function withWriteStatus(entry: OperationEntry): OperationEntry {
+  const out = entry.result as { results?: unknown } | null | undefined;
+  if (entry.status !== 'completed' || entry.tool !== 'bc_write_data' || !Array.isArray(out?.results)) return entry;
+  const asked = ((entry.target as { args?: { fields?: unknown } } | undefined)?.args?.fields ?? {}) as Record<string, unknown>;
+  const results = (out.results as Array<Record<string, unknown>>).map(({ newValue, ...r }) => {
+    if (r['status'] !== undefined) return { ...r, ...(newValue !== undefined ? { newValue } : {}) };
+    const request = asked[String(r['fieldName'])];
+    const status: WriteStatus = r['success'] !== true ? 'notSent'
+      : r['echoed'] !== true || typeof newValue !== 'string' ? 'unconfirmed'
+        : typeof request === 'string' && sameValue(request, { stringValue: newValue }, {}) ? 'confirmed' : 'adjusted';
+    return { ...r, status, success: isSuccessfulWrite(status), ...(status === 'confirmed' || status === 'adjusted' ? { newValue } : {}) };
+  });
+  const replaySafe = entry.replaySafe === true && results.every(r => (r as { status?: unknown }).status === 'confirmed');
+  return { ...entry, replaySafe, result: { ...out, results, allSucceeded: results.every(r => (r as { success?: unknown }).success === true), replaySafe } };
 }
 
 export class OperationLedger {
