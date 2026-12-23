@@ -30,6 +30,8 @@ export function createApiRoutes(
   gate?: IdempotencyGate,
   /** Runs on every operation result (`SessionManager.recoverAfterFatal`); may throw SessionLostError. */
   afterOp: (result: unknown) => Promise<unknown> = async r => r,
+  /** Runs before every operation, not before a replay (`SessionManager.requireCompany`); a throw refuses the call. */
+  beforeOp: () => void = () => {},
 ): Map<string, RouteHandler> {
   const routes = new Map<string, RouteHandler>();
 
@@ -41,7 +43,7 @@ export function createApiRoutes(
       if (badKey) return send(res, 400, { error: `Idempotency-Key ${badKey}`, code: 'VALIDATION_ERROR' });
       const parsed = schema.safeParse(body);
       if (!parsed.success) return send(res, 400, { error: parsed.error.message, code: 'VALIDATION_ERROR' });
-      const exec = () => runOp(op, parsed.data, afterOp);
+      const exec = () => runOp(op, parsed.data, afterOp, beforeOp);
 
       if (key === undefined) return sendRun(res, await exec(), mutating);
       const gated = await gate!.run(tool!, key as string, parsed.data, exec);
@@ -70,8 +72,9 @@ export function createApiRoutes(
 interface Run { value?: unknown; failure?: { code?: string; message: string }; error?: unknown }
 
 /** Run an operation, folding a throw into a failure so the gate can classify it. */
-async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promise<unknown>): Promise<Run> {
+async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promise<unknown>, beforeOp: () => void): Promise<Run> {
   try {
+    beforeOp();
     const r = await afterOp(await op.execute(input as never)) as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
     if (r.ok) return { value: r.value };
     return { failure: { code: r.error?.code, message: r.error?.message ?? 'Unknown error' }, error: r.error };

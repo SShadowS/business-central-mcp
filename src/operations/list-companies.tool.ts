@@ -12,6 +12,7 @@ Do NOT use this if you already know the company name -- call bc_switch_company d
     inputSchema: toMcpJsonSchema(ListCompaniesSchema),
     outputSchema: toMcpJsonSchema(ListCompaniesOutputSchema),
     zodSchema: ListCompaniesSchema,
+    companyNotRestored: 'runs',
     annotations: { readOnlyHint: true, openWorldHint: false },
     execute: () => ops.listCompanies.execute(),
   };

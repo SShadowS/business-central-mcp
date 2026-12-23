@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
   BCError,
+  CompanyNotRestoredError,
   DeviceLoginRequiredError,
   InvalidBookmarkError,
   LOCAL_BOOKMARK_HINT,
@@ -75,6 +76,9 @@ export function bcErrorToHttp(e: unknown): { status: number; body: Record<string
       body['previousCompany'] = e.previousCompany;
       body['hint'] = OTHER_COMPANY_HINT;
     }
+  } else if (e instanceof CompanyNotRestoredError) {
+    body['company'] = e.company;
+    body['previousCompany'] = e.previousCompany;
   } else if (e instanceof InvalidBookmarkError) {
     // Refused locally, nothing sent: the generic hint ("BC ended the session") would be wrong.
     body['sent'] = e.sent;

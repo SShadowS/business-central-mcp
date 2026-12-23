@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SessionManager } from '../../src/session/session-manager.js';
-import { SessionLostError, SignInRequiredError, AuthenticationError } from '../../src/core/errors.js';
+import { CompanyNotRestoredError, SessionLostError, SignInRequiredError, AuthenticationError } from '../../src/core/errors.js';
 import { ok, err } from '../../src/core/result.js';
 import { ConnectionError } from '../../src/core/errors.js';
 
@@ -388,8 +388,41 @@ describe('SessionManager.recoverAfterFatal', () => {
     it('still knows the company when the new session dies while switching back', async () => {
       const dying = session('DEFAULT');
       dying.changeCompany.mockImplementation(async () => { dying.isAlive = false; return err(new ConnectionError('closed')); });
-      const { mgr } = await dieAndReconnect(dying, session('DEFAULT'));
+      const { mgr, error } = await dieAndReconnect(dying, session('DEFAULT'));
+      expect(error!.reconnectFailed).toBe(true);
+      expect(error!.message).toContain('ended while switching back to company "SWITCHED"');
+      expect(error!.message).not.toContain('recreated');
+      expect(error!.impactedPageContextIds).toEqual(['ctx:1', 'ctx:2']);
+      expect(dying.close).toHaveBeenCalled();
+      expect(mgr.currentSession).toBeNull();
+      expect((await mgr.getSession()).companyName).toBe('SWITCHED');
+    });
+
+    it('refuses calls in the other company until one is chosen', async () => {
+      const { mgr } = await dieAndReconnect(session('DEFAULT', 'fails'));
+      await mgr.getSession();
+      let refused: unknown;
+      try { mgr.requireCompany(); } catch (e) { refused = e; }
+      expect(refused).toBeInstanceOf(CompanyNotRestoredError);
+      expect(refused).toMatchObject({ code: 'COMPANY_NOT_RESTORED', company: 'DEFAULT', previousCompany: 'SWITCHED' });
+      expect(mgr.company).toBe('SWITCHED');
+      mgr.companyChosen();
+      expect(() => mgr.requireCompany()).not.toThrow();
+      expect(mgr.company).toBe('DEFAULT');
+    });
+
+    it('refuses nothing once the session is back in its company', async () => {
+      const { mgr } = await dieAndReconnect(session('DEFAULT'));
+      expect(() => mgr.requireCompany()).not.toThrow();
+      expect(mgr.company).toBe('SWITCHED');
+    });
+
+    it('goes for the original company again when the session in the other one dies too', async () => {
+      const stray = session('DEFAULT', 'fails');
+      const { mgr } = await dieAndReconnect(stray, session('DEFAULT'));
+      stray.isAlive = false;
       expect((await lost(mgr))!.message).toContain('in company "SWITCHED", as before');
+      expect(() => mgr.requireCompany()).not.toThrow();
     });
 
     it('refuses the first call after a failed reconnect when the company cannot be restored', async () => {
