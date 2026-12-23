@@ -1,6 +1,7 @@
 import type { BCEvent, PropertyChangedEvent } from './types.js';
 import { SystemAction } from './types.js';
 import { isHostedPartChange } from './form-state.js';
+import { echoedValue } from './write-outcome.js';
 
 /**
  * replaySafe verdicts (epic #17, #24). `replaySafe: true` means: re-running the
@@ -21,13 +22,13 @@ import { isHostedPartChange } from './form-state.js';
  */
 
 /**
- * BC echoed a stored value for controlPath. `formIds` lists the forms the echo
- * may be reported under: a line cell echo arrives under the page's ROOT formId
- * with the subpage-relative controlPath (verified live, cronus29).
+ * BC echoed a stored value for controlPath. `formIds[0]` is the form written; the
+ * others may carry its echo: a line cell echo arrives under the page's ROOT formId
+ * with the subpage-relative controlPath (verified live, cronus29). Same rule as
+ * `echoedValue` (write-outcome.ts), which bc_write_data's status uses.
  */
 export function valueEchoed(events: readonly BCEvent[], formIds: readonly string[], controlPath: string): boolean {
-  return events.some(e => e.type === 'PropertyChanged' && formIds.includes(e.formId) && e.controlPath === controlPath
-    && ('StringValue' in e.changes || 'ObjectValue' in e.changes));
+  return echoedValue(events, formIds, controlPath) !== undefined;
 }
 
 /**
@@ -50,7 +51,11 @@ export function isFormClosedChange(e: BCEvent): e is PropertyChangedEvent {
   return e.type === 'PropertyChanged' && e.controlPath === 'server:' && e.changes['State'] === 0 && !isHostedPartChange(e);
 }
 
-/** write_data: every field written and echoed, and no dialog left pending. */
+/**
+ * write_data: every field written and echoed with the value asked for (status confirmed:
+ * `success` and `echoed`), and no dialog left pending. An adjusted or reverted echo is not
+ * proof: the validation that replaced the value may not be idempotent.
+ */
 export function writeDataReplaySafe(results: ReadonlyArray<{ success: boolean; echoed?: boolean }>, dialogsOpened: number): boolean {
   return results.length > 0 && dialogsOpened === 0 && results.every(r => r.success && r.echoed === true);
 }

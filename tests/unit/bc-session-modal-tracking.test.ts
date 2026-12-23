@@ -294,6 +294,18 @@ describe('BCSession.reconcileModalStack', () => {
       return () => (s as any).invokeUnqueued.mock.calls.map((c: any[]) => c[0]);
     }
 
+    it('validationErrorsOn: an error counts for the form it came from, not for the page that hosts it', () => {
+      const s = new ReconcileProbe();
+      const item = (formId: string, controlPath: string) => ({ Id: 1, Severity: 'Error', Description: 'x', OriginatingControl: { formId, controlPath } });
+      const on = (id: string) => (s as unknown as { validationErrorsOn(f: string): Array<{ controlPath?: string }> }).validationErrorsOn(id).map(e => e.controlPath);
+      s.feed([errorsOn('HOST', [item('LINES', 'server:c[0]/cr/c[2]')])]);
+      expect([on('HOST'), on('LINES')]).toEqual([[], ['server:c[0]/cr/c[2]']]);
+      s.feed([errorsOn('HOST', [item('HOST', 'server:c[1]')]), errorsOn('HOST', [item('LINES', 'server:c[0]/cr/c[2]')], 'LINES')]);
+      expect([on('HOST'), on('LINES')]).toEqual([['server:c[1]'], ['server:c[0]/cr/c[2]']]);
+      s.feed([errorsOn('HOST', []), errorsOn('HOST', [], 'LINES')]);
+      expect([on('HOST'), on('LINES')]).toEqual([[], []]);
+    });
+
     it('answers the first confirm the close raises with Yes, closing both', async () => {
       const s = new ReconcileProbe();
       const reported: BCEvent[] = [];

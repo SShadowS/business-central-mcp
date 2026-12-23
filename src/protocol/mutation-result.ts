@@ -75,6 +75,24 @@ export function extractValidationErrors(events: BCEvent[]): ValidationResultItem
   return out;
 }
 
+/**
+ * The call's events without the validation errors a later event of the same call took back. BC sends
+ * a control's whole `ValidationResults` each time it changes (an empty array clears it), so the last
+ * one a control reported stands. Warnings stay: they were shown.
+ */
+export function withoutClearedErrors(events: readonly BCEvent[]): BCEvent[] {
+  const last = new Map<string, number>();
+  const keyOf = (e: BCEvent): string | undefined => e.type === 'PropertyChanged' && Array.isArray(e.changes['ValidationResults'])
+    ? `${e.refFormId ?? e.formId} ${e.controlPath}` : undefined;
+  events.forEach((e, i) => { const k = keyOf(e); if (k !== undefined) last.set(k, i); });
+  return events.map((e, i) => {
+    const k = keyOf(e);
+    if (k === undefined || last.get(k) === i || e.type !== 'PropertyChanged') return e;
+    const kept = (e.changes['ValidationResults'] as ValidationResultItem[]).filter(r => r?.Severity !== 'Error');
+    return { ...e, changes: { ...e.changes, ValidationResults: kept } };
+  });
+}
+
 /** A non-blocking AL `Message()` (or other session notification) BC raised during the call. */
 export interface ShownMessage {
   readonly text: string;

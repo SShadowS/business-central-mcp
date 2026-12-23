@@ -122,6 +122,7 @@ const TOOLS: Record<string, ToolCase> = {
   },
   'read_data clearFilters': { tool: 'bc_read_data', args: { pageContextId: 'pc', clearFilters: true }, setup: page('pc', LIST) },
   'write_data': { tool: 'bc_write_data', args: { pageContextId: 'pc', fields: { Name: 'y' } }, setup: page('pc', CARD) },
+  'write_data on a row': { tool: 'bc_write_data', args: { pageContextId: 'pc', bookmark: 'B2', fields: { 'No.': '3' } }, setup: page('pc', LIST) },
   'execute_action': { tool: 'bc_execute_action', args: { pageContextId: 'pc', action: 'Run' }, setup: page('pc', LIST) },
   'execute_action on a row': { tool: 'bc_execute_action', args: { pageContextId: 'pc', action: 'Run', bookmark: 'B2' }, setup: page('pc', LIST) },
   'close_page': { tool: 'bc_close_page', args: { pageContextId: 'pc' }, setup: page('pc', CARD), reply: () => [formClosed('CARD')] },

@@ -28,6 +28,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
+- `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
+  a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
+  already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded
+  amount), `reverted` (BC put the previous value back: the page's validation refused it without
+  an error), `unconfirmed` (no error and no new value: the field still holds the previous one),
+  `awaitingDialog` (the write, or saving it, opened a dialog; whether the value is kept depends on
+  the answer, and the call's later fields are not sent), `notSaved` (the page holds the value, but BC saves nothing while
+  another field of the same record holds a rejected value) or `notSent` (the value was not sent). `success` and `allSucceeded` are true only for `confirmed`
+  and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
+  answer with an error was `success: true`, a write BC answered with the previous value was
+  `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,
+  options, booleans, GUIDs and Code upper-casing are compared by meaning; a number or date BC
+  could read two ways ("1,000", "1.125", "01-02-2026") is only confirmed when it equals BC's display.
+- On regular pages (card, list, document, worksheet and their parts) BC now saves the record with
+  the last field of a `bc_write_data` call (`AlwaysCommitChange`, as the web client sends when "save
+  values promptly" is on), so the table's OnModify sees all fields of the call. When that
+  last one is or becomes read-only or hidden, BC is asked to save the record itself. Before, a card kept the written values until it closed, so a second
+  page on the same record showed the old values, and a session that ended first lost them. A save
+  error now answers the write itself. Pages that save a row only when you leave it (DelayedInsert), new records not yet
+  inserted, the Notes and Links cards, unbound and temporary-table forms, and dialogs (modal
+  pages, request pages, wizards, whose Cancel still discards) keep BC's save-on-leave behaviour.
+- `bc_write_data` refused a cell as "not editable on this row" when only the row not being selected
+  made it so, e.g. "Type" on every sales line but the current one, new lines included. The row is
+  now selected before the cell is judged.
 
 ### Fixed
 
@@ -57,6 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails and lists the accepted values.
 - `bc_open_page` with text that is no bookmark failed with an unspecific `PROTOCOL_ERROR`; it is
   now refused as an invalid argument that says so.
+- `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
+  always on list lines, even when BC kept the old value or stored another one. It is now always
+  the value BC holds after the call.
 
 ## [3.5.2] - 2026-12-19
 

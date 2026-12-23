@@ -23,7 +23,7 @@ function open(pcId: string, formId: string, lf: Record<string, unknown>) {
 
 function service(repo: PageContextRepository, events: BCEvent[] = []) {
   const invoke = vi.fn(async (_interaction: { type: string }) => ok(events));
-  return { data: new DataService({ invoke } as never, repo, logger), invoke };
+  return { data: new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), invoke };
 }
 
 const echo = (formId: string, controlPath: string, value: string): BCEvent =>
@@ -114,7 +114,7 @@ describe('dialogs and request pages', () => {
       t: 'gc',
       Children: [
         { t: 'sc', Caption: 'Maximum rows', Editable: true, StringValue: '' },
-        { t: 'sc', Caption: 'Starting date' },
+        { t: 'dtc', Caption: 'Starting date' },
         { t: 'sc', Caption: 'Read only total', Editable: false },
       ],
     }],
@@ -122,7 +122,10 @@ describe('dialogs and request pages', () => {
 
   it('still writes legitimately editable request-page fields, with or without an explicit Editable', async () => {
     const repo = requestPage();
-    const { data, invoke } = service(repo, [echo('RP1', 'server:c[0]/c[0]', '5')]);
+    const invoke = vi.fn(async (i: { type: string; controlPath?: string }) => ok(i.controlPath === 'server:c[0]/c[0]'
+      ? [echo('RP1', 'server:c[0]/c[0]', '5')]
+      : [echo('RP1', 'server:c[0]/c[1]', '01-01-2025')]));
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
     const op = new WriteDataOperation(data, repo);
     const res = await op.execute({ pageContextId: 'pc:rp', fields: { 'Maximum rows': '5', 'Starting date': '010125' } });
     expect(res.ok).toBe(true);
@@ -142,14 +145,27 @@ describe('dialogs and request pages', () => {
 });
 
 describe('DataService.writeField when BC sends no echo', () => {
-  it('reports success with echoed=false and a not-confirmed warning', async () => {
-    const { data } = service(card, [{ type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] } as BCEvent]);
-    const res = await data.writeField('pc:card', 'Name', 'Old');
+  const completed = [{ type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] } as BCEvent];
+  // A page of its own: the module-level card is changed by the echoes of earlier tests.
+  const fresh = () => open('pc:card', 'F1', { Children: [{ t: 'sc', Caption: 'Name', Editable: true, StringValue: 'Old' }] });
+
+  it('a new value BC does not echo is unconfirmed, not a success, and reports the value the field still holds', async () => {
+    const { data } = service(fresh(), completed);
+    const res = await data.writeField('pc:card', 'Name', 'New');
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value).toMatchObject({ success: true, echoed: false });
+    expect(res.value).toMatchObject({ status: 'unconfirmed', success: false, echoed: false, newValue: 'Old', previousValue: 'Old' });
     expect(res.value.warning).toContain('not confirmed');
-    expect(res.value.warning).toContain("'Name'");
+    expect(res.value.warning).toContain("'Old'");
+  });
+
+  it('rewriting the value the field holds is unchanged: a success without an echo', async () => {
+    const { data } = service(fresh(), completed);
+    const res = await data.writeField('pc:card', 'Name', ' Old ');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value).toMatchObject({ status: 'unchanged', success: true, echoed: false, newValue: 'Old' });
+    expect(res.value.warning).toBeUndefined();
   });
 
   it('has no warning when BC echoed the value', async () => {
@@ -207,7 +223,7 @@ describe('DataService line cell writes', () => {
     const repo = lines();
     const invoke = vi.fn(async (interaction: { type: string }) =>
       ok(interaction.type === 'SaveValue' ? [echo('F1', 'server:c[0]/cr/c[0]', 'BIN1')] : []));
-    const data = new DataService({ invoke } as never, repo, logger);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
     const res = await data.writeField('pc:lines', 'Bin Code', 'BIN1', { bookmark: 'B1' });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -216,12 +232,14 @@ describe('DataService line cell writes', () => {
     expect(res.value.warning).toBeUndefined();
   });
 
-  it('a cell write BC does not echo is reported as not confirmed', async () => {
+  it('a cell write BC does not echo is unconfirmed and keeps the row value, not the requested one', async () => {
     const { data } = service(lines());
     const res = await data.writeField('pc:lines', 'Bin Code', 'BIN1', { bookmark: 'B1' });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value).toMatchObject({ success: true, echoed: false });
+    // The row was loaded with no cell for the column: its value is unknown, never 'BIN1'.
+    expect(res.value).toMatchObject({ status: 'unconfirmed', success: false, echoed: false });
+    expect(res.value.newValue).toBeUndefined();
     expect(res.value.warning).toContain('not confirmed');
   });
 
@@ -244,10 +262,25 @@ describe('DataService line cell writes', () => {
     } as BCEvent]);
     const { data, invoke } = service(repo);
     const locked = await data.writeField('pc:lines', 'Bin Code', 'X', { bookmark: 'B1' });
-    expect(locked.ok).toBe(false);
-    if (!locked.ok) expect(locked.error.message).toContain('not editable (Editable=false) on this row');
-    expect(invoke).not.toHaveBeenCalled();
+    expect(locked.ok && locked.value).toMatchObject({ status: 'notSent', success: false, error: expect.stringContaining('not editable (Editable=false) on this row') });
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow']);
     expect((await data.writeField('pc:lines', 'Bin Code', 'X', { rowIndex: 1 })).ok).toBe(true);
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow', 'SetCurrentRow', 'SaveValue']);
+  });
+
+  it.each(['B1', 'DraftRecord1'])('a cell that reads not editable only until its row is current is written (%s)', async (bookmark) => {
+    // Live bc29, Sales Order 42: "Type" on every line but the current one, new rows included.
+    const row = (cell: Record<string, unknown>, change: string) => ({
+      type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+      rows: [{ [change]: [0, { bookmark, cells: { bin: { stringValue: 'A', ...cell } } }] }],
+    }) as BCEvent;
+    const repo = lines();
+    repo.applyToPage('pc:lines', [row({ editable: false }, 'DataRowInserted')]);
+    const invoke = vi.fn(async (i: { type: string }) => ok(i.type === 'SaveValue' ? [echo('F1', 'server:c[0]/cr/c[0]', 'X')] : [row({}, 'DataRowUpdated')]));
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger);
+    const res = await data.writeField('pc:lines', 'Bin Code', 'X', { bookmark });
+    expect(res.ok && res.value).toMatchObject({ status: 'confirmed', previousValue: 'A' });
+    expect(invoke.mock.calls.map(c => c[0].type)).toEqual(['SetCurrentRow', 'SaveValue']);
   });
 });
 
@@ -340,17 +373,19 @@ describe('a draft row re-keyed by BC mid-write', () => {
 
   it('writes every field of the call to the same row after BC re-keys it', async () => {
     const repo = draftLines();
-    const invoke = vi.fn(async (interaction: { type: string; controlPath?: string }) => ok(
-      interaction.type === 'SaveValue' && interaction.controlPath === 'server:c[0]/cr/c[1]'
-        ? [{
-            type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
-            rows: [
-              { DataRowInserted: [0, { bookmark: 'REAL1', cells: {} }] },
-              { DataRowInserted: [1, { bookmark: 'DraftRecord2', cells: {} }] },
-            ],
-          } as BCEvent]
-        : []));
-    const op = new WriteDataOperation(new DataService({ invoke } as never, repo, logger), repo);
+    // BC echoes each written cell (under the page's formId, `cr` path); "No." inserts the line.
+    const invoke = vi.fn(async (interaction: { type: string; controlPath?: string; newValue?: string }) => ok(
+      interaction.type !== 'SaveValue' ? []
+        : interaction.controlPath === 'server:c[0]/cr/c[1]'
+          ? [{
+              type: 'DataLoaded', formId: 'F1', controlPath: 'server:c[0]', currentRowOnly: false,
+              rows: [
+                { DataRowInserted: [0, { bookmark: 'REAL1', cells: {} }] },
+                { DataRowInserted: [1, { bookmark: 'DraftRecord2', cells: {} }] },
+              ],
+            } as BCEvent, echo('F1', interaction.controlPath, interaction.newValue!)]
+          : [echo('F1', interaction.controlPath!, interaction.newValue!)]));
+    const op = new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo);
     const res = await op.execute({ pageContextId: 'pc:inv', bookmark: 'DraftRecord1', fields: { Type: 'Item', 'No.': '1896-S', Quantity: '1' } });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.value.results.every(r => r.success)).toBe(true);
