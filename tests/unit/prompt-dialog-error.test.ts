@@ -121,7 +121,7 @@ describe('an answer to a prompt dialog that fails', () => {
   it('bc_respond_dialog reports the message the dialog shows too', async () => {
     const repo = promptDialogRepo();
     const events = reply({ reason: 2 }, { StyleView: 5, Caption: 'Nothing to accept yet.', Synopsis: TITLE });
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([DIALOG]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: 'pc:prompt', dialogFormId: DIALOG, response: 'cancel' });

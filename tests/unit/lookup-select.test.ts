@@ -358,7 +358,7 @@ describe('LookupService.select', () => {
     const repo = page('AJ');
     const { s, sent } = session([confirm], { cancel: [lookupClosed, fieldEcho('AJ')] });
     let stack = ['D1'];
-    Object.assign(s, { modalStackSnapshot: () => stack });
+    Object.assign(s, { modalStackSnapshot: () => stack, openFormIds: new Set(['D1', LOOKUP_FORM]) });
     const chosen = await new LookupService(s, repo, createNullLogger()).select('pc', 'Report Group', 'bm-jr');
     const open = chosen.ok ? chosen.value.lookupOpen! : undefined!;
     const respond = new RespondDialogOperation(s, repo, { capture: async () => ({ downloads: [], externalUris: [] }) } as never);
