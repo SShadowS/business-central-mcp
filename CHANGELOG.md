@@ -60,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
+  or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
+  wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
+  `bc_get_operation` still answers `RECORD_NOT_OPENED` there.
 - `bc_respond_dialog` on a dialog that is no longer open left the session with broken lookups: BC
   opened them already closed, so `bc_lookup` returned no rows until a new session. The call is now
   refused with `DIALOG_NOT_OPEN` and nothing is sent, except for `close`, which is harmless.
