@@ -19,7 +19,8 @@ import type { BCSession } from '../../src/session/bc-session.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { GetOperationOperation, type GetOperationOutput } from '../../src/operations/get-operation.js';
 import { createTargetDescriber } from '../../src/operations/target-descriptor.js';
@@ -52,7 +53,7 @@ describe('bc_get_operation (integration)', () => {
     repo = new PageContextRepository();
     pageService = new PageService(session, repo, logger);
     const dataSvc = new DataService(session, repo, logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     stateDir = mkdtempSync(join(tmpdir(), 'bcmcp-getop-int-'));
     ledger = new OperationLedger(stateDir);
     const ops = {

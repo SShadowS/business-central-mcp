@@ -17,7 +17,8 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
 import { ActionService } from '../../src/services/action-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
 import { SystemAction } from '../../src/protocol/types.js';
@@ -47,7 +48,7 @@ describe('replaySafe verdict of a real write (DESTRUCTIVE, writes a customer)', 
     pageService = new PageService(session, repo, logger);
     dataService = new DataService(session, repo, logger);
     actionService = new ActionService(session, repo, logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     writeDataOp = new WriteDataOperation(dataService, repo);
     closePageOp = new ClosePageOperation(pageService, repo);
   }, 60_000);

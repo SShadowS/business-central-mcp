@@ -1,7 +1,7 @@
 import { isOk, isErr, ok, err, type Result } from '../core/result.js';
 import { PageContextNotFoundError, SectionNotFoundError, TabNotFoundError, type BCError } from '../core/errors.js';
 import type { DataService } from '../services/data-service.js';
-import type { FilterService } from '../services/filter-service.js';
+import { repeatedFilterColumn, type FilterService } from '../services/filter-service.js';
 import type { SortService } from '../services/sort-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -23,6 +23,8 @@ export interface ReadDataInput {
   clearFilters?: boolean;
   filters?: Array<{ column: string; value: string }>;
   sort?: { column: string; direction: 'asc' | 'desc' };
+  /** Internal (bc_open_page): fail unless BC shows it refilled the list for each filter. */
+  requireFilterRefill?: boolean;
   columns?: string[];
   range?: { offset: number; limit: number };
   /** Include the section's actions (bc_open_page already returned them). */
@@ -99,6 +101,13 @@ export class ReadDataOperation {
       }
     }
 
+    // Before clearFilters goes out, so a refused call leaves the page's filters as they were.
+    if (input.filters && input.filters.length > 1) {
+      const target = resolveSection(initial, input.section);
+      const repeated = !('error' in target) && target.repeater && repeatedFilterColumn(target.repeater.columns, input.filters, input.keyBy);
+      if (repeated) return err(repeated);
+    }
+
     // What BC said to the requests below; a dialog that waits for an answer stops them.
     const answers: BCEvent[] = [];
 
@@ -113,7 +122,7 @@ export class ReadDataOperation {
     }
 
     if (input.filters && input.filters.length > 0 && !awaitsAnswer(answers)) {
-      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy, answers);
+      const filterResult = await this.filterService.applyFilters(input.pageContextId, input.filters, input.section, input.keyBy, answers, input.requireFilterRefill);
       if (isErr(filterResult)) return filterResult;
     }
 

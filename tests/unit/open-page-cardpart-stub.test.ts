@@ -1,6 +1,7 @@
 // tests/unit/open-page-cardpart-stub.test.ts
 import { describe, it, expect } from 'vitest';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { CardPartStubError } from '../../src/core/errors.js';
 import { ok } from '../../src/core/result.js';
 import { buildFormTree } from '../../src/protocol/form-tree-builder.js';
@@ -30,7 +31,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
   it('returns CardPartStubError when pageType is CardPart and root has no captioned fields', async () => {
     const stubCtx = makeFakeCtx('CardPart', []);
     const fakePageService: any = { openPage: async () => ok(stubCtx) };
-    const op = new OpenPageOperation(fakePageService);
+    const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '6175308' });
     expect(result.ok).toBe(false);
@@ -44,7 +45,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
   it('returns success for a non-CardPart page even if root has no fields', async () => {
     const ctx = makeFakeCtx('Card', []);
     const fakePageService: any = { openPage: async () => ok(ctx) };
-    const op = new OpenPageOperation(fakePageService);
+    const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '21' });
     expect(result.ok).toBe(true);
@@ -60,7 +61,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
       }],
     }]);
     const fakePageService: any = { openPage: async () => ok(ctx) };
-    const op = new OpenPageOperation(fakePageService);
+    const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '1310' });
     expect(result.ok).toBe(true);
@@ -69,7 +70,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
   it('CardPartStubError context includes pageId and hostHint', async () => {
     const stubCtx = makeFakeCtx('CardPart', []);
     const fakePageService: any = { openPage: async () => ok(stubCtx) };
-    const op = new OpenPageOperation(fakePageService);
+    const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '99999' });
     expect(result.ok).toBe(false);

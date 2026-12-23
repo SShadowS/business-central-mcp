@@ -49,7 +49,7 @@ It refuses rather than guess:
 | `COMPANY_MISMATCH` | the session is on another company; it never switches for you |
 | `MODAL_OPEN` | a dialog is open, and opening a page would cancel it. Answer it first |
 | `NO_TARGET` | no recorded record bookmark; it never opens a page unkeyed |
-| `RECORD_NOT_OPENED` | BC could not open the record, or landed on a different one (a deleted record opens the nearest one) |
+| `RECORD_NOT_OPENED` | BC could not open the record, or landed on a different one (a deleted record, or one the page leaves out, opens the nearest one) |
 
 On an existing record of a regular page, `bc_write_data` asks BC to save at the end of the call. Where BC saves later (a new record, a dialog, a page that saves a row only when you leave it), a read-back taken while the original page is still open can show the old value.
 

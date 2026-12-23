@@ -9,7 +9,7 @@ import { LookupService } from '../../src/services/lookup-service.js';
 import { DataService } from '../../src/services/data-service.js';
 import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { LookupOperation } from '../../src/operations/lookup.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
@@ -38,7 +38,7 @@ describe.sequential('BC answers reach the caller (fixture pages 50975-50989, rep
     const filters = new FilterService(s, repo, log);
     const downloads = stubDownloadService(log);
     return {
-      open: new OpenPageOperation(pages),
+      open: makeOpenPage(s, repo, pages),
       navigate: new NavigateOperation(nav, repo),
       lookup: new LookupOperation(new LookupService(s, repo, log)),
       read: new ReadDataOperation(new DataService(s, repo, log), filters, new SortService(s, repo, log), repo),

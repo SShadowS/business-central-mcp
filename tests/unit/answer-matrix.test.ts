@@ -107,6 +107,10 @@ const filterLine = { handlerType: 'DN.LogicalClientChangeHandler', parameters: [
   ControlInserted: { t: 'flc', Children: [{ t: 'sec' }, { t: 'fvc', StringValue: '1' }] },
 }]] };
 
+const filteredRows = { handlerType: 'DN.LogicalClientChangeHandler', parameters: ['LIST', [
+  { t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[0]/co[0]', formId: 'LIST' }, Changes: { IsFiltered: true } },
+  { t: 'DataRefreshChange', ControlReference: { controlPath: 'server:c[0]', formId: 'LIST' }, RowChanges: [{ DataRowInserted: [0, rows[0]] }] },
+]] };
 // Edit makes the field editable; the row's default action (SystemAction 0) closes the lookup and sets the field.
 const READ_ONLY_CARD = { ...CARD, Children: [{ t: 'gc', Children: [{ ...CARD.Children[0]!.Children[0]!, Editable: false }] }] };
 const lookupSelectReply = (closes: boolean) => (i: { interactionName: string; namedParameters?: string }) => {
@@ -120,6 +124,10 @@ const lookupSelectReply = (closes: boolean) => (i: { interactionName: string; na
 let uploadFile = '';
 const TOOLS: Record<string, ToolCase> = {
   'open_page': { tool: 'bc_open_page', args: { pageId: '22' }, reply: i => (i.interactionName === 'OpenForm' ? [raise('FormToShow', CARD)] : []) },
+  'open_page with filters': {
+    tool: 'bc_open_page', args: { pageId: '22', filters: [{ column: 'No.', value: '1' }] },
+    reply: i => (i.interactionName === 'OpenForm' ? [raise('FormToShow', LIST)] : i.interactionName === 'Filter' ? [filterLine, filteredRows] : []),
+  },
   'read_data filter+sort+range': {
     tool: 'bc_read_data', args: { pageContextId: 'pc', filters: [{ column: 'No.', value: '1' }], sort: { column: 'No.', direction: 'asc' }, range: { offset: 0, limit: 5 } },
     setup: page('pc', LIST), reply: i => (i.interactionName === 'Filter' ? [filterLine] : []),
@@ -215,9 +223,10 @@ function run(c: ToolCase, inject?: { at: number; answer: unknown }) {
   const nav = new NavigationService(session, repo, logger);
   const http = { fetchCsrfToken: async () => 't', postFile: async () => ({ status: 200, body: '' }) } as never;
   const filters = new FilterService(session, repo, logger);
+  const readData = new ReadDataOperation(data, filters, new SortService(session, repo, logger), repo);
   const ops = {
-    openPage: new OpenPageOperation(pages),
-    readData: new ReadDataOperation(data, filters, new SortService(session, repo, logger), repo),
+    openPage: new OpenPageOperation(pages, { readData, filters, logger }),
+    readData,
     writeData: new WriteDataOperation(data, repo),
     executeAction: new ExecuteActionOperation(actions, repo, nav, downloads, 100),
     closePage: new ClosePageOperation(pages, repo, filters),

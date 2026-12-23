@@ -227,6 +227,14 @@ export class PageEventRouter {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
+    // refFormId naming the form itself: the change is that form's own. Without this a FactBox
+    // with a field at the same path took it (below), so the header kept its old value and the
+    // FactBox showed the header's. Live BC Online, Sales Order 42: "Shipment Date"
+    // `server:c[4]/c[3]` read as empty after BC had echoed the new date.
+    if (event.type === 'PropertyChanged' && event.refFormId === formId) {
+      return { kind: 'ApplyToForm', pcId, formId };
+    }
+
     let childRepeaterFormId: string | undefined;
     let factboxFormId: string | undefined;
 
@@ -238,8 +246,8 @@ export class PageEventRouter {
         childRepeaterFormId = childRepeater.formId;
       }
 
-      // Factbox routing: PropertyChanged on the root formId whose controlPath
-      // matches a field in a factbox section's form.
+      // Factbox routing: PropertyChanged on the root formId, naming no owner (no refFormId),
+      // whose controlPath matches a field in a factbox section's form.
       if (event.type === 'PropertyChanged' && formId === page.rootFormId) {
         const factboxForm = findFactboxFormByFieldPath(page, controlPath);
         if (factboxForm) {
