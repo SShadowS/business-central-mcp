@@ -20,6 +20,7 @@ function makeSession(overrides?: Record<string, unknown>) {
   return {
     invoke: vi.fn(async () => ok([] as BCEvent[])),
     modalStackSnapshot: () => [],
+    openFormIds: new Set(['dlg1', 'dlg-form-1', 'dlg-x', 'D1', 'R1', 'page-dlg', 'confirm-dlg', 'not-modal']),
     ...overrides,
   } as any;
 }
@@ -74,12 +75,42 @@ describe('RespondDialogOperation — dialog not on top', () => {
     expect(session.invoke).not.toHaveBeenCalled();
   });
 
-  it('answers the topmost dialog, and a form the stack does not track', async () => {
+  it('answers the topmost dialog, and an open form the stack does not track', async () => {
     const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
     await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'confirm-dlg', response: 'yes' });
-    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'untracked', response: 'ok' });
+    await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'not-modal', response: 'ok' });
     expect(session.invoke).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('RespondDialogOperation — dialog no longer open', () => {
+  // Live BC 29.0: sending the answer broke every later lookup of the session.
+  it('refuses an answer, sending nothing', async () => {
+    const session = makeSession({ openFormIds: new Set(['root-form-1']) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'cancel' });
+    expect(session.invoke).not.toHaveBeenCalled();
+    if (result.ok) throw new Error('answered a closed dialog');
+    const { error } = toBcErrorBody('bc_respond_dialog', result.error);
+    expect(error).toMatchObject({ code: 'DIALOG_NOT_OPEN', category: 'state', retryable: false, details: { dialogFormId: 'dlg1' } });
+  });
+
+  // BC ignores CloseForm on a form it does not have, and our tracking may be wrong.
+  it('still sends "close", and reports the dialog as closed when BC answers nothing', async () => {
+    const session = makeSession({ openFormIds: new Set(['root-form-1']) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'close' });
+    expect(session.invoke.mock.calls.map((c: unknown[]) => c[0])).toEqual([{ type: 'CloseForm', formId: 'dlg1' }]);
+    expect(result).toMatchObject({ ok: true, value: { closed: true, replaySafe: true } });
+  });
+
+  it('does not report a close that a new dialog blocked', async () => {
+    const ask = { type: 'DialogOpened', formId: 'ask', ownerFormId: 'dlg1', controlTree: { t: 'lmd', ServerId: 'ask', MappingHint: 'ConfirmDialog', Message: 'Discard?' } } as BCEvent;
+    const session = makeSession({ openFormIds: new Set(['root-form-1']), invoke: vi.fn(async () => ok([ask])) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'close' });
+    expect(result).toMatchObject({ ok: true, value: { closed: false, requiresDialogResponse: true } });
   });
 });
 

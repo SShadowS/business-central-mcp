@@ -1,5 +1,5 @@
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
+import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, DialogNotOpenError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -34,7 +34,7 @@ export interface RespondDialogOutput {
   downloads: Download[];
   /** Links BC would open externally (not fetched by the server); empty when none. */
   externalUris: Array<{ uri: string; style: string }>;
-  /** True when BC closed the dialog form: a re-run against that dialogFormId is rejected (FormNotFoundException). */
+  /** True when BC closed the dialog form: a re-run against that dialogFormId is refused (DIALOG_NOT_OPEN), or does nothing for `close`. */
   replaySafe: boolean;
 }
 
@@ -83,6 +83,14 @@ export class RespondDialogOperation {
     if (isLookup && input.response !== 'cancel') {
       return err(new InputValidationError([{ path: 'response', message: `Form ${input.dialogFormId} is the lookup bc_lookup_select left open. It can only be cancelled (response "cancel"); nothing was sent.` }]));
     }
+    // Never sent: BC answers FormNotFoundException, and from then on opens the session's lookups
+    // already closed, without rows (live BC 29.0; only a new OpenSession ends it). CloseForm is
+    // sent: BC ignores it on a form it does not have (CloseFormInteractionExecutionStrategy; live,
+    // lookups keep working), and it is the way out should our tracking be wrong.
+    const tracked = this.session.openFormIds.has(input.dialogFormId);
+    if (!tracked && input.response !== 'close') {
+      return err(new DialogNotOpenError(input.dialogFormId));
+    }
     // closedPages: the pages this answer closed. The page behind the dialog (discard confirm
     // "yes" on a card, a posting closing its document) or any other one (a card a Delete had
     // opened). A dialog registered as its own page context is reported by `closed`, not here.
@@ -111,8 +119,11 @@ export class RespondDialogOperation {
       const changedSections = updatedCtx ? detectChangedSections(updatedCtx, closeResult.value) : [];
       const newDialogs = await registerDialogs(this.repo, closeReportPcId, closeResult.value);
       const closeCaptured = await this.downloadService.capture(closeResult.value);
+      // On a form BC does not have, CloseForm answers nothing: the dialog was closed before.
+      const closed = formClosed(closeResult.value, input.dialogFormId)
+        || (!tracked && !closeResult.value.some(e => e.type === 'DialogOpened' || e.type === 'MessageToShow'));
       return ok({
-        closed: formClosed(closeResult.value, input.dialogFormId),
+        closed,
         closedPages: closedPages(closeResult.value),
         changedSections,
         dialogsOpened: newDialogs,
@@ -121,7 +132,7 @@ export class RespondDialogOperation {
         messages: collectMessages(closeResult.value),
         downloads: closeCaptured.downloads,
         externalUris: closeCaptured.externalUris,
-        replaySafe: formClosed(closeResult.value, input.dialogFormId),
+        replaySafe: closed,
       });
     }
 
