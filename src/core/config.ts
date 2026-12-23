@@ -4,7 +4,11 @@ import { parseSaasUrl } from '../connection/saas-url.js';
 import { BC_API_DELEGATED_SCOPE } from '../connection/auth/oauth-defaults.js';
 import type { LedgerRetention } from '../mcp/operation-ledger.js';
 
-export type AuthMode = 'NavUserPassword' | 'OAuth' | 'SaasWeb';
+/**
+ * `SaasToken` (BC_AUTH=microsoft, BC Online URL + BC_CLIENT_ID): the web client signed in with a token
+ * from Microsoft's own sign-in page (SaasTokenSessionProvider). `SaasWeb`: the password window.
+ */
+export type AuthMode = 'NavUserPassword' | 'OAuth' | 'SaasWeb' | 'SaasToken';
 
 export interface OAuthConfig {
   aadTenantId: string;
@@ -245,6 +249,7 @@ function resolveAuthMode(raw: string | undefined, isSaas: boolean): AuthMode {
     return 'NavUserPassword';
   }
   if (value === 'saasweb' || value === 'saas' || value === 'web') return 'SaasWeb';
+  if (value === 'microsoft' || value === 'saastoken') return 'SaasToken';
   return isSaas ? 'SaasWeb' : 'NavUserPassword';
 }
 
@@ -260,6 +265,28 @@ function resolveAuth(saas: ReturnType<typeof parseSaasUrl>): {
   const authMode = resolveAuthMode(process.env.BC_AUTH, saas !== undefined);
   const environmentName = process.env.BC_ENVIRONMENT || saas?.environmentName;
   const tenantId = process.env.BC_TENANT_ID || saas?.aadTenantId || 'default';
+
+  if (authMode === 'SaasToken') {
+    if (!saas) {
+      throw new Error('BC_AUTH=microsoft needs a BC Online URL (https://businesscentral.dynamics.com/<tenant>/<environment>) in BC_BASE_URL.');
+    }
+    const oauth = deviceOAuthConfig(saas.aadTenantId);
+    if (!oauth) {
+      throw new Error(
+        'BC_AUTH=microsoft requires BC_CLIENT_ID: a multi-tenant public Entra app with delegated '
+        + 'Dynamics 365 Business Central user_impersonation and a http://localhost redirect URI (see docs/saas.md).',
+      );
+    }
+    return {
+      authMode,
+      username: optionalEnv('BC_USERNAME', ''),
+      password: '',
+      tenantId,
+      environmentName,
+      oauth,
+      appendTenantQuery: false,
+    };
+  }
 
   if (authMode === 'SaasWeb') {
     if (process.env.BC_PASSWORD) {

@@ -4,6 +4,7 @@ import { ClientElicitationPort } from '../../src/mcp/elicitation-port.js';
 import { NTLMAuthProvider } from '../../src/connection/auth/ntlm-provider.js';
 import { OAuthAuthProvider } from '../../src/connection/auth/oauth-provider.js';
 import { SaasWebSessionProvider } from '../../src/connection/auth/saas-web-session-provider.js';
+import { SaasTokenSessionProvider } from '../../src/connection/auth/saas-token-session-provider.js';
 import { createNullLogger } from '../../src/core/logger.js';
 import type { AppConfig } from '../../src/core/config.js';
 import { makeTestBCConfig } from '../helpers/test-config.js';
@@ -93,6 +94,20 @@ describe('composeAuthProviders', () => {
     expect(uiAuth).toBeInstanceOf(SaasWebSessionProvider);
     expect(apiAuth).toBeInstanceOf(OAuthAuthProvider);
     expect(apiAuth).not.toBe(uiAuth);
+  });
+
+  it('SaasToken mode shares ONE provider for UI and API (same token file)', () => {
+    const { uiAuth, apiAuth } = composeAuthProviders(
+      app({
+        authMode: 'SaasToken',
+        baseUrl: 'https://businesscentral.dynamics.com/7bcb54ae-6d5e-43c7-9402-928aed68ad00/DEV',
+        oauth: { aadTenantId: '7bcb54ae-6d5e-43c7-9402-928aed68ad00', clientId: 'c', scope: 's' },
+      }),
+      createNullLogger(),
+      new ClientElicitationPort(),
+    );
+    expect(uiAuth).toBeInstanceOf(SaasTokenSessionProvider);
+    expect(apiAuth).toBe(uiAuth);
   });
 
   it('SaasWeb mode without BC_CLIENT_ID falls back to the UI provider', () => {

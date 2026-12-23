@@ -34,6 +34,12 @@ export class ShellUnclassifiableError extends ConnectionError {}
  */
 export class DeadTabError extends ConnectionError {}
 
+/**
+ * BC answered AUTHENTICATETOKEN and refused the token (401/403 or a JSON-RPC error), as opposed to
+ * an outage, a throttle or an unreadable answer, which say nothing about the token.
+ */
+export class TokenRefusedError extends ConnectionError {}
+
 /** Non-empty reason when a tab response means the session is dead. */
 function deadTabReason(res: Response, tabBaseUrl: string): string | undefined {
   if (res.status === 401 || res.status === 403 || res.status === 500) {
@@ -166,6 +172,25 @@ export class SaasClusterSession {
     return ok(parsed);
   }
 
+  /**
+   * Find the cluster without portal cookies: `{portal}/{tenant}/{env}/deployment/url` answers
+   * `{"status":"Ready","data":"https://<cluster>/?tenant=<runtimeId>&tid=...","runtimeId":...}`
+   * anonymously (live, BC Online 29.2, 2026-12-13). The portal's `/api/deployment` instead
+   * redirects to sign-in without the portal cookies.
+   */
+  async discoverByUrl(saas: SaasTarget): Promise<Result<DeploymentReady, ConnectionError>> {
+    const page = await this.request(new CookieJar(), `${saas.portalUrl}/deployment/url`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (page.res.status >= 400) {
+      return err(new ConnectionError(`deployment/url HTTP ${page.res.status}`));
+    }
+    const parsed = parseDeploymentJson(page.html);
+    if (!parsed) return err(new ConnectionError('deployment/url did not return Ready'));
+    this.log.info('saas-token: deployment Ready', { runtimeId: parsed.runtimeId, host: new URL(parsed.clusterAddress).host });
+    return ok(parsed);
+  }
+
   async shareAuthCookie(
     jar: CookieJar,
     saas: SaasTarget,
@@ -224,12 +249,15 @@ export class SaasClusterSession {
         id,
       }),
     });
+    if (page.res.status === 401 || page.res.status === 403) {
+      return err(new TokenRefusedError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
+    }
     if (page.res.status >= 400) {
       return err(new ConnectionError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
     }
     try {
       const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { message?: string } };
-      if (rpc.error) return err(new ConnectionError(`AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`));
+      if (rpc.error) return err(new TokenRefusedError(`AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`));
       return ok(rpc.result?.csrfToken ?? '');
     } catch {
       return err(new ConnectionError('AUTHENTICATETOKEN response was not JSON'));

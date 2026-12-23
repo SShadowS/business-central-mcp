@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BC_AUTH=microsoft` (BC Online, opt-in, needs `BC_CLIENT_ID`): the UI tools sign in on
+  Microsoft's own sign-in page in the default browser (authorization code + PKCE, loopback
+  redirect) instead of the local password window. The token opens the web-client session through
+  the cluster's `AUTHENTICATETOKEN`, is cached and refreshed silently, and also serves `bc_query`
+  and BC's MCP tools, so one sign-in covers everything.
 - `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
   `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
   the field from that record. Use it when typing the code with `bc_write_data` does not take.
