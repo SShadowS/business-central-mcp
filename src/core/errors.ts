@@ -222,6 +222,20 @@ export class TabNotFoundError extends ProtocolError {
   }
 }
 
+/**
+ * The page opened on another record than the bookmark names. BC does that, with a plain message and
+ * no error, for a record that does not exist or that the page's own filters leave out (a Sales
+ * Quote on page 42), and AL may move the page in OnOpenPage. The page was closed again.
+ */
+export class RecordNotFoundError extends ProtocolError {
+  constructor(public readonly pageId: string, public readonly bookmark: string, public readonly bcText?: string) {
+    super(
+      `The record of bookmark ${bookmark} is not available on page ${pageId} (deleted, or not one this page shows): BC showed another record instead, and that page was closed.${bcText ? ` BC says: ${bcText}` : ''}`,
+      undefined, 'RECORD_NOT_FOUND',
+    );
+  }
+}
+
 /** A field (card) or column (list) caption that the section does not have. */
 export class FieldNotFoundError extends ProtocolError {
   public readonly availableFields?: string[];
@@ -463,6 +477,7 @@ const ERROR_HINTS: Record<string, string> = {
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',
+  RECORD_NOT_FOUND: 'Check that the record exists and belongs on this page (e.g. a quote opens on page 41, not 42), or take a bookmark from a row of its list page.',
   FIELD_NOT_FOUND: 'Use a caption from availableFields / availableColumns (case-insensitive).',
   AMBIGUOUS_FIELD: 'Several controls share this name. Use a controlPath from candidates where the tool accepts one (fields do), or repeat the call without keyBy and name the control by its caption.',
   BUSINESS_ERROR: 'BC rejected the operation. Read the message, adjust inputs, and retry.',
