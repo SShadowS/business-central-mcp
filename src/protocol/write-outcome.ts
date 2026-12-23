@@ -338,30 +338,41 @@ function sameDateTime(requested: string, held: HeldValue, shown: string): boolea
 
 /**
  * The date and time BC holds. Its display can be read two ways ("02-01-2026"); the typed
- * ObjectValue settles it: an ISO string names the date, a "/Date(ms)/" instant is local midnight
- * in the server's time zone, so the local date is the UTC date or the day after.
+ * ObjectValue settles it: an ISO string without an offset names the date; with one, or as
+ * "/Date(ms)/", it is an instant, local midnight in the server's time zone, so the local date is
+ * the UTC date or the day after. An empty display is an empty date, whatever the ObjectValue.
  */
 function heldDateTime(held: HeldValue, shown: string): DateTimeParts | undefined {
+  if (shown === '') return undefined;
   const o = held.objectValue;
+  const instant = instantOf(o);
   const iso = typeof o === 'string' ? /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(o) : null;
   const fromDisplay = dateTimeCandidates(shown);
-  if (iso) {
+  if (iso && (instant === undefined || !fromDisplay)) {
     const date: DateReading = { y: Number(iso[1]), m: Number(iso[2]), d: Number(iso[3]), twoDigitYear: false };
     const seconds = iso[4] !== undefined && /\d:\d/.test(shown) ? Number(iso[4]) * 3600 + Number(iso[5]) * 60 + Number(iso[6] ?? 0) : undefined;
     return { dates: [date], ...(seconds !== undefined ? { seconds } : {}) };
   }
   if (!fromDisplay) return undefined;
-  const ms = typeof o === 'string' ? /^\/Date\((-?\d+)\)\/$/.exec(o) : null;
-  if (ms && fromDisplay.dates.length > 1) {
+  if (instant !== undefined && fromDisplay.dates.length > 1) {
     // Local midnight is the UTC day or the day after; a time of day can also fall on the UTC day
     // before (UTC-minus zones).
-    const t = Number(ms[1]);
+    const t = instant;
     const near = [t, t + 86_400_000, ...(fromDisplay.seconds !== undefined ? [t - 86_400_000] : [])].map(x => new Date(x));
     const hit = (r: DateReading) => near.some(dt => dt.getUTCMonth() + 1 === r.m && dt.getUTCDate() === r.d
       && (r.twoDigitYear ? dt.getUTCFullYear() % 100 === r.y : dt.getUTCFullYear() === r.y));
     return { ...fromDisplay, dates: fromDisplay.dates.filter(hit) };
   }
   return fromDisplay;
+}
+
+/** The UTC milliseconds of a "/Date(ms)/" or an ISO value with an offset. */
+function instantOf(o: unknown): number | undefined {
+  if (typeof o !== 'string') return undefined;
+  const ms = /^\/Date\((-?\d+)\)\/$/.exec(o);
+  if (ms) return Number(ms[1]);
+  const t = /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(o) ? Date.parse(o) : NaN;
+  return Number.isNaN(t) ? undefined : t;
 }
 
 /**

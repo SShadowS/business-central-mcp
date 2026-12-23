@@ -22,8 +22,12 @@ describe('classifyWrite', () => {
   });
 
   it('an empty date reads as empty, not as the DateTime.MinValue BC holds for it', () => {
-    const empty = { objectValue: '/Date(-62135596800000)/' };
-    expect(classifyWrite('3/30/2026', empty, { stringValue: '3/30/2026' }, { type: 'dtc' })).toEqual({ status: 'confirmed', newValue: '3/30/2026', previousValue: '' });
+    for (const objectValue of ['/Date(-62135596800000)/', '0001-01-01T00:00:00+00:00']) {
+      const empty = { objectValue };
+      expect(classifyWrite('3/30/2026', empty, { stringValue: '3/30/2026' }, { type: 'dtc' })).toEqual({ status: 'confirmed', newValue: '3/30/2026', previousValue: '' });
+      // The year 1 is no 2001 already held.
+      expect(classifyWrite('01/01/01', empty, undefined, { type: 'dtc' })).toMatchObject({ status: 'unconfirmed', newValue: '' });
+    }
   });
 
   it('reverted: BC echoed the previous value (OnValidate put it back), not a success', () => {
@@ -131,6 +135,9 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['date written to a datetime field', '2026-01-15', { stringValue: '1/15/2026 12:00 AM' }, { type: 'dtc' }],
     ['time only', '9:05', { stringValue: '09:05:00' }, { type: 'dtc' }],
     ['BC shows a 2-digit year', '2026-01-31', { stringValue: '31-01-26' }, { type: 'dtc' }],
+    ['ambiguous display settled by an ISO instant (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: '2026-01-31T23:00:00+00:00' }, { type: 'dtc' }],
+    ['a plain display wins over the UTC day of an ISO instant', '2026-03-30', { stringValue: '3/30/2026', objectValue: '2026-03-29T22:00:00+00:00' }, { type: 'dtc' }],
+    ['a local time of day beside a UTC ISO instant', '2026-03-30 13:45', { stringValue: '3/30/2026 1:45 PM', objectValue: '2026-03-30T11:45:00+00:00' }, { type: 'dtc' }],
     ['ambiguous 2-digit display settled by /Date(ms)/', '2026-02-01', { stringValue: '01-02-26', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
     ['an evening time in a UTC-minus zone', '2026-02-01 20:00', { stringValue: '01-02-2026 20:00', objectValue: `/Date(${Date.UTC(2026, 1, 2, 1)})/` }, { type: 'dtc' }],
   ] as const)('%s', (_label, requested, held, control) => {

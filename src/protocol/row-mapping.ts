@@ -122,10 +122,12 @@ export function cellDisplay(rawValue: unknown): string | null {
 
 /**
  * A date, time or datetime as BC writes ObjectValue: `/Date(<ms>)/` (JsonObjectWriter,
- * MicrosoftDateFormat). Without a display string beside it the page shows the field blank: an
- * empty date is DateTime.MinValue, `/Date(-62135596800000)/`, which NavBaseDateTimeFormatter
+ * MicrosoftDateFormat) or ISO with a time (live BC Online 29.2, list cells). Without a display
+ * string beside it the page shows the field blank: an empty date is DateTime.MinValue,
+ * `/Date(-62135596800000)/` or `0001-01-01T00:00:00+00:00`, which NavBaseDateTimeFormatter
  * formats as "" (decompiled BC 29.2).
  */
 export function isWireDate(value: unknown): boolean {
-  return typeof value === 'string' && /^\/Date\(-?\d+(?:[+-]\d{4})?\)\/$/.test(value);
+  return typeof value === 'string'
+    && /^(?:\/Date\(-?\d+(?:[+-]\d{4})?\)\/|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)$/.test(value);
 }

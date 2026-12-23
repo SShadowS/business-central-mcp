@@ -69,8 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
-  `/Date(-62135596800000)/`. It is `null` now, like every other empty cell, and a new line whose
-  only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
+  `0001-01-01T00:00:00+00:00` or `/Date(-62135596800000)/`. It is `null` now, like every other
+  empty cell, and a new line whose only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
   `bc_write_data` had the same raw value.
 - A list kept its old rows after an action on another page or dialog, or after closing a card, even
   when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
