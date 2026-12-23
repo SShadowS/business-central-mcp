@@ -7,10 +7,10 @@ import { SessionManager } from '../../src/session/session-manager.js';
 import { EventDecoder } from '../../src/protocol/event-decoder.js';
 import { InteractionEncoder } from '../../src/protocol/interaction-encoder.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
-import { SessionLostError } from '../../src/core/errors.js';
-import { ok } from '../../src/core/result.js';
+import { CompanyNotRestoredError, SessionLostError } from '../../src/core/errors.js';
+import { ok, err } from '../../src/core/result.js';
 import { createLazyTools } from '../../src/mcp/lazy-tools.js';
-import type { ToolDefinition } from '../../src/mcp/tool-registry.js';
+import { buildToolRegistry, type ToolDefinition } from '../../src/mcp/tool-registry.js';
 import { createFakeBCSocket, invokeCompleted, type FakeScript } from '../helpers/fake-bc-socket.js';
 import { z } from 'zod';
 
@@ -53,6 +53,57 @@ function harness(scripts: FakeScript[]) {
 }
 
 const reply: FakeScript = (req, s) => s.reply(req.id, [invokeCompleted(req.interactions[0]!.callbackId!)]);
+
+describe('createLazyTools after a reconnect that could not go back to the company', () => {
+  // Session 1 is in "My Company" and dies; session 2 opens in CRONUS and BC refuses the switch back.
+  async function stray(chooseResult: unknown = ok({})) {
+    const session = (companyName: string) => ({ isAlive: true, companyName, close: vi.fn(), changeCompany: vi.fn(async () => err(new Error('no'))) });
+    const queue = [session('My Company'), session('CRONUS')];
+    const first = queue[0]!;
+    const sessionManager = new TestSessionManager({ create: async () => ok(queue.shift()) } as never, new PageContextRepository(), logger() as never);
+    const ran: string[] = [];
+    const def = (name: string, extra: Partial<ToolDefinition> = {}, result: unknown = ok({})): ToolDefinition => ({
+      name, description: name, inputSchema: {}, zodSchema: z.any(), annotations: { readOnlyHint: true, openWorldHint: false },
+      execute: async () => { ran.push(name); return result; }, ...extra,
+    });
+    const defs = [def('free', { sessionIndependent: true }), def('write'), def('list', { companyNotRestored: 'runs' }), def('switch', { companyNotRestored: 'chooses' }, chooseResult)];
+    const tools = createLazyTools(defs, { ensureTools: async () => { await sessionManager.getSession(); return defs; }, sessionManager });
+    const call = (name: string) => tools.find(t => t.name === name)!.execute({});
+    await call('write');
+    first.isAlive = false;
+    expect(await call('write').catch(e => e)).toBeInstanceOf(SessionLostError);
+    ran.length = 0;
+    return { call, ran, sessionManager };
+  }
+
+  it('refuses session-bound tools on every call, without running them', async () => {
+    const { call, ran } = await stray();
+    expect(await call('write').catch(e => e)).toBeInstanceOf(CompanyNotRestoredError);
+    expect(await call('write').catch(e => e)).toBeInstanceOf(CompanyNotRestoredError);
+    expect(ran).toEqual([]);
+  });
+
+  it('runs session-independent and company tools, and everything after a switch', async () => {
+    const { call, ran } = await stray();
+    await call('free');
+    await call('list');
+    expect(await call('write').catch(e => e)).toBeInstanceOf(CompanyNotRestoredError);
+    await call('switch');
+    await call('write');
+    expect(ran).toEqual(['free', 'list', 'switch', 'write']);
+  });
+
+  it('keeps refusing after a switch that failed', async () => {
+    const { call } = await stray(err({ code: 'COMPANY_NOT_FOUND', message: 'x' }));
+    await call('switch');
+    expect(await call('write').catch(e => e)).toBeInstanceOf(CompanyNotRestoredError);
+  });
+
+  it('marks exactly the two company tools in the real registry', () => {
+    const marked = buildToolRegistry({} as never).filter(t => t.companyNotRestored).map(t => [t.name, t.companyNotRestored]);
+    expect(marked.sort()).toEqual([['bc_list_companies', 'runs'], ['bc_switch_company', 'chooses']]);
+  });
+});
 
 describe('createLazyTools', () => {
   it('runs a session-independent tool without creating a session', async () => {

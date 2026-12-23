@@ -101,7 +101,7 @@ async function main() {
   const connectionFactory = new ConnectionFactory(uiAuth, config.bc, logger);
   const queryOperation = createQueryOperation(config, apiAuth);
   // The getter runs per call, after sessionManager exists.
-  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.currentSession?.companyName);
+  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.company);
   const dataQueryOperation = new DataQueryOperation(bcMcp.runner);
   const apiActionsOperation = new ApiActionsOperation(bcMcp.runner);
 
@@ -184,7 +184,7 @@ async function main() {
     if (realTools === null || sessionManager.needsServiceRebuild) {
       const built = buildServices(s);
       realTools = built.tools;
-      apiRoutes = createApiRoutes(built.operations, logger, gate, r => sessionManager.recoverAfterFatal(r));
+      apiRoutes = createApiRoutes(built.operations, logger, gate, r => sessionManager.recoverAfterFatal(r), () => sessionManager.requireCompany());
       sessionManager.markServicesRebuilt();
     }
     return realTools;

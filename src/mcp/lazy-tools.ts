@@ -29,7 +29,10 @@ export function createLazyTools(
       const tools = await deps.ensureTools();
       const resolved = tools.find(t => t.name === toolDef.name);
       if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      return deps.sessionManager.recoverAfterFatal(await resolved.execute(input));
+      if (!toolDef.companyNotRestored) deps.sessionManager.requireCompany();
+      const result = await deps.sessionManager.recoverAfterFatal(await resolved.execute(input));
+      if (toolDef.companyNotRestored === 'chooses' && (result as { ok?: boolean }).ok) deps.sessionManager.companyChosen();
+      return result;
     },
   }));
 }
@@ -40,5 +43,5 @@ export function createGate(
   repo: PageContextRepository,
   sessionManager: SessionManager,
 ): IdempotencyGate {
-  return new IdempotencyGate(ledger, logger, createTargetDescriber(repo, () => sessionManager.currentSession?.companyName), wireSendCount);
+  return new IdempotencyGate(ledger, logger, createTargetDescriber(repo, () => sessionManager.company), wireSendCount);
 }

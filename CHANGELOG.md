@@ -74,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   denied or could not be sent. A wrong, expired or reused code is asked for again (3 tries) instead
   of ending the sign-in, a code nobody waits for is refused with a message, and the code request
   carries the challenge's `SessionId`.
+- A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
+  selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
+  and the FactBoxes showed it. The page now stays on the record it was opened on.
 - `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
   or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
@@ -118,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails and lists the accepted values.
 - `bc_open_page` with text that is no bookmark failed with an unspecific `PROTOCOL_ERROR`; it is
   now refused as an invalid argument that says so.
+- After a lost session the server reconnected to the user's default company, also when
+  `bc_switch_company` had chosen another one, and `SESSION_LOST` did not say so: later writes went
+  to the wrong company. It now switches back. `SESSION_LOST` names the company the session is in,
+  and when switching back failed it is not retryable and page calls are refused with
+  `COMPANY_NOT_RESTORED` until `bc_switch_company` runs. `bc_data_*` and `bc_api_*` keep using the
+  company from before.
 - `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
   always on list lines, even when BC kept the old value or stored another one. It is now always
   the value BC holds after the call.
