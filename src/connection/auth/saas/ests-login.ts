@@ -19,6 +19,7 @@ const MAX_REDIRECTS = 8;
 const PROOF_UP_PGID = 'ConvergedProofUpRedirect';
 const MFA_POLL_MS = 2000;
 const MFA_TIMEOUT_MS = 90_000;
+const DUPLICATE_REQUEST = 'UserAuthFailedDuplicateRequest';
 /** Codes tried per challenge before the user starts over (Entra locks accounts on repeated misses). */
 const MAX_CODE_ATTEMPTS = 3;
 
@@ -320,8 +321,8 @@ export class EstsLoginClient {
   /**
    * Sends the push and polls until it is approved. With `codeInput` the user can
    * type a code instead: it ends the wait and is returned. A push that could not
-   * be sent or was denied (a shared account's phone may be somebody else's) then
-   * leaves the code field open instead of ending the sign-in.
+   * be sent, was denied or got no answer (a shared account's phone may be
+   * somebody else's) then leaves the code field open instead of ending the sign-in.
    */
   private async approvePush(sas: SasChallenge, codeInput?: CodeInput): Promise<'approved' | CodeStart> {
     const method = 'PhoneAppNotification';
@@ -342,6 +343,14 @@ export class EstsLoginClient {
       began = await this.beginAuth(sas, method);
       if (began.Success !== false || began.Retry !== true || attempt >= 2) break;
       await this.sleep(MFA_POLL_MS);
+    }
+    // No push goes out while an earlier request seems to be open, although the
+    // answer carries a CorrelationId: every poll on it fails without a
+    // ResultValue (live BC Online, ErrCode 50012), which reads as pending.
+    if (began.Success === false && began.ResultValue === DUPLICATE_REQUEST) {
+      const reason = 'Microsoft sent no request to the phone, probably because an earlier one is still open.';
+      if (codeInput) return { notice: `${reason} Enter a code instead.` };
+      throw new AuthenticationError(`${reason} Wait a minute, then sign in again.`);
     }
     if (began.Success === false && !began.CorrelationId) {
       if (codeInput) return { notice: 'The request could not be sent to the phone. Enter a code instead.' };
@@ -402,6 +411,7 @@ export class EstsLoginClient {
         }
       }
       if (code !== undefined) return { code };
+      if (codeInput) return { notice: 'The request was not approved in time. Enter a code instead.' };
       if (lost) throw lost;
       throw new Error('MFA push timed out (90s)');
     } finally {

@@ -1,4 +1,5 @@
-const DEFAULT_OTP_TIMEOUT_MS = 90_000;
+/** As long as the sign-in window stays open; closing it ends a wait earlier. */
+const DEFAULT_OTP_TIMEOUT_MS = 5 * 60_000;
 
 /** The sign-in window's code field, as EstsLoginClient sees it. */
 export interface CodeInput {

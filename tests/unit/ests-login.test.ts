@@ -681,6 +681,10 @@ describe('EstsLoginClient', () => {
         }),
       },
     ];
+    const toPushOnly: Step[] = [
+      ...toMfa.slice(0, 3),
+      { ...toMfa[3]!, body: toMfa[3]!.body!.replace(',{"authMethodId":"PhoneAppOTP"}', '') },
+    ];
     const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
     let processBody = new URLSearchParams();
     const sas = (urlMatch: string, body: Record<string, unknown>, onCall?: () => void): Step => ({
@@ -821,12 +825,52 @@ describe('EstsLoginClient', () => {
 
     it('polls that fail until the deadline report the network error, retryable', async () => {
       let now = 0;
-      const { ests } = client(scriptedFetch([...toMfa, push(), ...Array.from({ length: 45 }, () => netFail('EndAuth'))]), {
+      const { ests } = client(scriptedFetch([...toPushOnly, push(), ...Array.from({ length: 45 }, () => netFail('EndAuth'))]), {
         sleep: async (ms) => { now += ms; },
         now: () => now,
       });
       const result = await login(ests, new OtpGate());
       expect(isErr(result) && result.error.message).toBe('SaaS request failed: fetch failed (ECONNRESET)');
+      expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
+    });
+
+    it.each([
+      ['pending', () => pending()],
+      ['failing', () => netFail('EndAuth')],
+    ])('a push nobody answered leaves the code field open (last poll %s)', async (_name, poll) => {
+      let now = 0;
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, push(), ...Array.from({ length: 45 }, poll),
+        sas('BeginAuth', { Success: true, SessionId: 's' }), sas('EndAuth', { Success: true }), ...finish,
+      ]), {
+        sleep: async (ms) => { now += ms; },
+        now: () => now,
+        onStatus: (s) => { if (s.codeInput && !s.pushWaiting) gate.provide('123456'); },
+      });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(statuses.some((s) => s.codeInput && /not approved in time/.test(s.codeError ?? ''))).toBe(true);
+    });
+
+    // Live BC Online, 2026-12-23: no push goes out and no poll ever succeeds.
+    const duplicate = sas('BeginAuth', {
+      Success: false, ResultValue: 'UserAuthFailedDuplicateRequest', ErrCode: 500121, Entropy: 0, CorrelationId: 'corr',
+    });
+
+    it('a push refused because an earlier request is open asks for a code at once', async () => {
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, duplicate, sas('BeginAuth', { Success: true, SessionId: 's' }), sas('EndAuth', { Success: true }), ...finish,
+      ]), { onStatus: (s) => { if (s.codeInput) gate.provide('123456'); } });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(statuses.some((s) => s.pushWaiting)).toBe(false);
+      expect(statuses.find((s) => s.codeInput)?.codeError).toMatch(/sent no request to the phone.*Enter a code/);
+    });
+
+    it('the same refusal on an account with only push says to try again', async () => {
+      const { ests } = client(scriptedFetch([...toPushOnly, duplicate]));
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toMatch(/sent no request to the phone.*sign in again/);
       expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
     });
 
