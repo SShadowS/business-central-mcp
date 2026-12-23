@@ -836,11 +836,31 @@ describe('EstsLoginClient', () => {
     const approved = [push(), sas('EndAuth', { Success: true, ResultValue: 'Success' })];
     const processTo = (body: string): Step => ({ urlMatch: 'ProcessAuth', method: 'POST', status: 200, body });
 
-    it('postpones the security info page when Microsoft offers it', async () => {
+    it('does not show 0 as a number to pick', async () => {
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, push({ Entropy: 0 }), sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
+      ]));
+      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
+      const waiting = statuses.find((s) => s.pushWaiting);
+      expect(waiting?.entropy).toBeUndefined();
+      expect(waiting?.message).toBe('Approve the sign-in in Microsoft Authenticator');
+    });
+
+    const attempts = (n: number) => ({
+      urlSkipMfaRegistration: skipUrl,
+      fIsRegistrationCampaignInterruptWithAttempts: true,
+      fIsFidoRegistrationCampaign: true,
+      iRemainingAttemptsToSkipMfaRegistration: n,
+    });
+
+    it.each([
+      ['attempts', attempts(2)],
+      ['days', { urlSkipMfaRegistration: skipUrl, iRemainingDaysToSkipMfaRegistration: 14 }],
+    ])('postpones the security info page while %s are left', async (_name, config) => {
       let skipBody = new URLSearchParams();
       const { ests } = client(scriptedFetch([
         ...toMfa, ...approved,
-        processTo(proofUp({ urlSkipMfaRegistration: skipUrl, iRemainingDaysToSkipMfaRegistration: 14 })),
+        processTo(proofUp(config)),
         { urlMatch: 'skipmfaregistration=1', method: 'POST', status: 200, body: kmsiHtml(), onCall: (_u, init) => { skipBody = new URLSearchParams(String(init?.body)); } },
         { urlMatch: '/kmsi', method: 'POST', status: 200, body: formPostHtml() },
         ...finish.slice(1),
@@ -850,16 +870,17 @@ describe('EstsLoginClient', () => {
     });
 
     it.each([
-      ['has no way to skip', [processTo(proofUp())]],
-      ['points elsewhere', [processTo(proofUp({ urlSkipMfaRegistration: 'https://evil.example/skip' }))]],
+      ['has no skips left (live shape)', [processTo(proofUp(attempts(0)))], /register a passkey/],
+      ['has no way to skip', [processTo(proofUp())], /more security info/],
+      ['points elsewhere', [processTo(proofUp({ ...attempts(1), urlSkipMfaRegistration: 'https://evil.example/skip' }))], /register a passkey/],
       ['comes back after skipping', [
-        processTo(proofUp({ urlSkipMfaRegistration: skipUrl })),
-        { urlMatch: 'skipmfaregistration=1', status: 200, body: proofUp({ urlSkipMfaRegistration: skipUrl }) },
-      ]],
-    ] as Array<[string, Step[]]>)('names the security info page when it %s', async (_name, steps) => {
+        processTo(proofUp(attempts(1))),
+        { urlMatch: 'skipmfaregistration=1', status: 200, body: proofUp(attempts(1)) },
+      ], /register a passkey/],
+    ] as Array<[string, Step[], RegExp]>)('says what to register in the browser when the page %s', async (_name, steps, text) => {
       const { ests } = client(scriptedFetch([...toMfa, ...approved, ...steps]));
       const result = await login(ests, new OtpGate());
-      expect(isErr(result) && result.error.message).toContain('mysignins.microsoft.com/security-info');
+      expect(isErr(result) && result.error.message).toMatch(text);
     });
   });
 });

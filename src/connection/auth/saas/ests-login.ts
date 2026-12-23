@@ -257,21 +257,25 @@ export class EstsLoginClient {
   }
 
   /**
-   * "More information required": Entra asks the user to register security info.
-   * Presses its "Not now" when the page offers one (`urlSkipMfaRegistration`).
-   * Otherwise registering is compulsory and only the user can do it, in a browser.
+   * Entra asks the user to register security info, e.g. a passkey campaign.
+   * Presses its "Not now" only while Entra counts skips or days left. At 0 the
+   * page still carries the skip URL (live), but the organization then requires
+   * the registration, and only the user can do that, in a browser.
    */
   private async skipProofUp(page: Page, alreadySkipped: boolean): Promise<Page> {
     const cfg = parseConfig(page.html) ?? {};
     const skip = str(cfg, 'urlSkipMfaRegistration');
     const url = skip ? new URL(skip, ESTS_ORIGIN) : undefined;
+    const attempts = cfg['iRemainingAttemptsToSkipMfaRegistration'];
+    const days = cfg['iRemainingDaysToSkipMfaRegistration'];
+    const remaining = cfg['fIsRegistrationCampaignInterruptWithAttempts'] === true ? attempts : days;
+    const maySkip = typeof remaining === 'number' && remaining > 0 && !alreadySkipped;
+    this.log.info('saas-web: ESTS security info prompt', { attempts, days, skip: maySkip });
     // The form carries the flow token, so it goes to Entra only.
-    if (alreadySkipped || url?.origin !== ESTS_ORIGIN) {
-      throw new Error('Microsoft asks this account to review or add security info before it can sign in. Open https://mysignins.microsoft.com/security-info in a browser, sign in with this account and finish what it asks, then sign in here again.');
+    if (!maySkip || url?.origin !== ESTS_ORIGIN) {
+      const what = cfg['fIsFidoRegistrationCampaign'] === true ? 'a passkey' : 'more security info';
+      throw new Error(`Your organization requires this account to register ${what}, and it can no longer be postponed here. Sign in to https://businesscentral.dynamics.com once in a browser and complete the registration, then sign in here again.`);
     }
-    this.log.info('saas-web: ESTS security info prompt postponed', {
-      remainingDays: cfg['iRemainingDaysToSkipMfaRegistration'],
-    });
     const next = await this.postForm(url.toString(), {
       flowtoken: str(cfg, 'sFT'),
       ctx: str(cfg, 'sCtx'),
@@ -387,7 +391,8 @@ export class EstsLoginClient {
       (given) => { code = given; },
       (e: unknown) => { inputError = e instanceof Error ? e : new Error(String(e)); },
     );
-    const entropy = began.Entropy !== undefined && began.Entropy !== '' ? String(began.Entropy) : '';
+    // 0 means a push without number matching.
+    const entropy = Number(began.Entropy) === 0 ? '' : String(began.Entropy ?? '');
     this.onStatus({
       phase: 'mfa',
       entropy: entropy || undefined,
