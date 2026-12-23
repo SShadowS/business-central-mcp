@@ -80,7 +80,8 @@ yourself. Instead:
    with \`bc_open_page\` (and re-\`bc_navigate\` / re-drill to the record).
 2. If the lost call was a mutation, go to section 5 before repeating it.
 3. If the message says the new session is in another company, call
-   \`bc_switch_company\` first; other calls fail with \`COMPANY_NOT_RESTORED\` until then.
+   \`bc_switch_company\` first; other calls, \`bc_get_operation\` included, fail with
+   \`COMPANY_NOT_RESTORED\` until then. To check a lost change, switch to \`previousCompany\`.
 4. \`reconnectFailed: true\` means the server could not get back in — stop and
    report; do not loop.
 

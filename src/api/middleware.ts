@@ -6,7 +6,7 @@ import {
   DeviceLoginRequiredError,
   InvalidBookmarkError,
   LOCAL_BOOKMARK_HINT,
-  OTHER_COMPANY_HINT,
+  REST_OTHER_COMPANY_HINT,
   SessionLostError,
   SignInRequiredError,
   UrlElicitationRequiredError,
@@ -74,11 +74,12 @@ export function bcErrorToHttp(e: unknown): { status: number; body: Record<string
     if (e.company !== undefined) body['company'] = e.company;
     if (e.previousCompany !== undefined) {
       body['previousCompany'] = e.previousCompany;
-      body['hint'] = OTHER_COMPANY_HINT;
+      body['hint'] = REST_OTHER_COMPANY_HINT;
     }
   } else if (e instanceof CompanyNotRestoredError) {
     body['company'] = e.company;
     body['previousCompany'] = e.previousCompany;
+    body['hint'] = REST_OTHER_COMPANY_HINT;
   } else if (e instanceof InvalidBookmarkError) {
     // Refused locally, nothing sent: the generic hint ("BC ended the session") would be wrong.
     body['sent'] = e.sent;

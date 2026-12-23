@@ -132,7 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the wrong company. It now switches back. `SESSION_LOST` names the company the session is in,
   and when switching back failed it is not retryable and page calls are refused with
   `COMPANY_NOT_RESTORED` until `bc_switch_company` runs. `bc_data_*` and `bc_api_*` keep using the
-  company from before.
+  company from before. REST cannot switch company, so its hint names the ways out: the MCP tool on
+  the same server, or a restart.
 - `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
   always on list lines, even when BC kept the old value or stored another one. It is now always
   the value BC holds after the call.

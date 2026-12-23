@@ -192,7 +192,7 @@ describe('bcErrorToHttp', () => {
 
   it('names the companies of a SessionLostError, and says to switch back when that failed', () => {
     const { body } = bcErrorToHttp(new SessionLostError('gone', [], { company: 'B', previousCompany: 'A' }));
-    expect(body).toMatchObject({ company: 'B', previousCompany: 'A', hint: expect.stringContaining('bc_switch_company') });
+    expect(body).toMatchObject({ company: 'B', previousCompany: 'A', hint: expect.stringMatching(/^REST has no route.*bc_switch_company/) });
     expect(bcErrorToHttp(new SessionLostError('gone', [])).body).not.toHaveProperty('company');
   });
 
