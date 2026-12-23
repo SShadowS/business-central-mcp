@@ -37,6 +37,7 @@ const refill = (hosted: object, employee: string) => ({
     : { t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[0]', formId: 'PART' }, Changes: { StringValue: employee } },
   ]],
 });
+const question = { handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['DialogToShow', { ServerId: 'ASK', t: 'lmd', MappingHint: 'ConfirmDialog', Caption: 'Confirm', Children: [] }] };
 const errorMessage = { handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['MessageToShow', { Text: 'The FactBox failed.', Type: 'Error' }] };
 
 function rig(hosted = LIST_PART, answer: { extra?: unknown[]; error?: unknown } = {}) {
@@ -82,11 +83,11 @@ describe('bc_read_data on a FactBox right after a row change', () => {
     expect(unwrap(await t.read()).section.fields).toMatchObject([{ name: 'Employee', value: '1001' }]);
   });
 
-  it('asks with one LoadForm on the FactBox, not delayed', async () => {
+  it('asks with one LoadForm on the FactBox that opens and loads nothing, not delayed', async () => {
     const t = rig();
     unwrap(await t.read());
     expect(t.sent().map(i => [i.interactionName, i.formId])).toEqual([['LoadForm', 'PART']]);
-    expect(JSON.parse(t.sent()[0]!.namedParameters)).toMatchObject({ delayed: false, loadData: true, openForm: true });
+    expect(JSON.parse(t.sent()[0]!.namedParameters)).toEqual({ delayed: false, loadData: false });
   });
 
   it('sends nothing for the page itself or an unknown section', async () => {
@@ -104,6 +105,13 @@ describe('bc_read_data on a FactBox right after a row change', () => {
     expect(unwrap(await t.read()).stateVersion).toBe(first);
     unwrap(await t.select('B1001'));
     expect(unwrap(await t.read()).stateVersion).toBeGreaterThan(first);
+  });
+
+  it('leaves the filters alone while a question BC asked with the refill waits', async () => {
+    const t = rig(LIST_PART, { extra: [question] });
+    const r = unwrap(await t.read({ clearFilters: true }));
+    expect(r.dialogsOpened).toHaveLength(1);
+    expect(t.sent().map(i => i.interactionName)).toEqual(['LoadForm']);
   });
 
   it('fails with the error BC raised for the FactBox', async () => {

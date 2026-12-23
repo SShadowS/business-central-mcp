@@ -116,7 +116,7 @@ export class ReadDataOperation {
     const refreshed = await this.dataService.refreshPart(input.pageContextId, input.section, answers);
     if (isErr(refreshed)) return refreshed;
 
-    if (input.clearFilters) {
+    if (input.clearFilters && !awaitsAnswer(answers)) {
       const clearResult = await this.filterService.clearFilters(input.pageContextId, input.section, answers);
       if (isErr(clearResult)) return clearResult;
     }

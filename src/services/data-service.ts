@@ -408,9 +408,12 @@ export class DataService {
    * After a row change on the host BC refills each linked part on its own idle time, one part
    * per push, so for a while the part still holds the previous record. BC handles what is
    * pending for a form as part of any request aimed at it and answers with the changes
-   * (decompiled FlushChannelsInteractionInvokedHandler). LoadForm is such a request, does nothing
-   * else on a loaded form and is allowed under an open dialog. Not with `delayed: true`, which
-   * skips the flush (LoadFormInteractionInput). Sends nothing for the page's own form.
+   * (decompiled FlushChannelsInteractionInvokedHandler). A LoadForm that neither opens the form nor
+   * loads its data is such a request and nothing more. Not with `openForm` or `loadData`: on a
+   * part not opened or filled yet they run its OnOpenPage, and LogicalForm.LoadData is a modality
+   * violation under an open dialog, which our reconcile would then close. Not with
+   * `delayed: true`, which skips the flush (LoadFormInteractionInput). Sends nothing for the
+   * page's own form.
    */
   async refreshPart(pageContextId: string, sectionId: string | undefined, answers: BCEvent[]): Promise<Result<void, BCError>> {
     const ctx = this.repo.get(pageContextId);
@@ -419,7 +422,7 @@ export class DataService {
     // An unknown or closed section: the read itself says so.
     if ('error' in resolved || resolved.form.formId === ctx.rootFormId) return ok(undefined);
 
-    const interaction: LoadFormInteraction = { type: 'LoadForm', formId: resolved.form.formId, loadData: true, delayed: false, openForm: true };
+    const interaction: LoadFormInteraction = { type: 'LoadForm', formId: resolved.form.formId, loadData: false, delayed: false, openForm: false };
     const result = await this.session.invoke(interaction, (event) => event.type === 'InvokeCompleted');
     if (isErr(result)) return result;
     this.repo.applyToPage(pageContextId, result.value);
