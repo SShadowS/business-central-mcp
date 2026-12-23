@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decodeBookmark } from '../../src/protocol/record-bookmark.js';
+import { decodeBookmark, sameRecord } from '../../src/protocol/record-bookmark.js';
 import { readKeyFields } from '../../src/operations/target-descriptor.js';
 import { buildFormTree } from '../../src/protocol/form-tree-builder.js';
 
@@ -97,5 +97,31 @@ describe('readKeyFields from the record bookmark', () => {
     const controlOnly = [{ fieldNo: 3, caption: 'No.', value: '101009' }];
     expect(readKeyFields(salesOrder(SALES_ORDERS[0]![0], 37))).toEqual(controlOnly);
     expect(readKeyFields(salesOrder(CUSTOMERS[0]![0], 18))).toEqual(controlOnly);
+  });
+});
+
+// NavBookmarkHelper.Parse (decompiled 28.0) reads `<hex length>_<url-safe base64>` and the older
+// `<decimal length>;<standard base64>`.
+describe('the older bookmark spelling', () => {
+  const C10000 = '15_EgAAAAJ7BTEAMAAwADAAMA', OLD10000 = '21;EgAAAAJ7BTEAMAAwADAAMA==';
+
+  it('decodes like the current one', () => {
+    expect(decodeBookmark(OLD10000)).toEqual(decodeBookmark(C10000));
+  });
+
+  it('names the same record, and only that one', () => {
+    expect(sameRecord(C10000, OLD10000)).toBe(true);
+    expect(sameRecord('15_EgAAAAJ7BTIAMAAwADAAMA', OLD10000)).toBe(false);
+  });
+
+  it('compares the standard and the url-safe alphabet by content', () => {
+    const bytes = Buffer.from([0x12, 0, 0, 0, 0xfb, 0xff, 0xfe, 0x01]);
+    expect(bytes.toString('base64')).toMatch(/[+/]/);
+    expect(sameRecord(`8_${bytes.toString('base64url')}`, `8;${bytes.toString('base64')}`)).toBe(true);
+  });
+
+  it('reads the length as decimal, and rejects data longer than it', () => {
+    expect(decodeBookmark('15;EgAAAAJ7BTEAMAAwADAAMA==')).toBeUndefined();
+    expect(sameRecord('garbage', 'other garbage')).toBe(false);
   });
 });

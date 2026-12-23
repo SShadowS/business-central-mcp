@@ -26,7 +26,7 @@ export interface ReadBack {
   keyFields?: Array<{ fieldNo: number; caption: string; value: string | null; source?: 'bookmark' }>;
   /** Card-shape: the written fields (plus the leading-field fallback identity on unbound forms), caption -> value (null = not on the page). */
   fields?: Record<string, string | null>;
-  /** List-shape: the targeted row's current cells; null when the row is gone (e.g. deleted). */
+  /** List-shape: the targeted row's current cells; null when the page opened without naming another record but does not show the row. */
   row?: { bookmark: string; cells: Record<string, unknown> } | null;
   /**
    * Document-shape (a header target on a page with a lines subpage): the loaded
@@ -93,8 +93,11 @@ export class GetOperationOperation {
     if (isErr(opened)) {
       // A bookmark BC cannot open (record deleted, wrong table) answers with an error dialog
       // instead of the page (live cronus28/29), which openPage returns as BusinessError.
+      // A list target too: landing on another row does not prove that this one is gone (a filter
+      // can leave it out), so no `row: null` with an evidence hash. Where a list refuses the
+      // bookmark, it answers with BusinessError below (live BC 29.0, page 22).
       if (opened.error instanceof RecordNotFoundError) {
-        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `The recorded record (bookmark ${bookmark}) no longer exists: page ${pageId} opened a different one. A posting that fully ships and invoices a document deletes it.` } });
+        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `The recorded record (bookmark ${bookmark}) is not available on page ${pageId} any more: BC opened a different one. A posting that fully ships and invoices a document deletes it, and so does a Delete.` } });
       }
       if (!(opened.error instanceof BusinessError)) return opened;
       return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}). BC says: ${opened.error.bcText}` } });

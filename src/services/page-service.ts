@@ -107,15 +107,18 @@ export class PageService {
     this.repo.create(pageContextId, formId, { isModal });
     this.repo.applyToPage(pageContextId, events);
 
-    // A bookmark of a record that does not exist opens the next record, or the last one, with a
+    // A bookmark of a record that is not there opens the next record, or the last one, with a
     // message and no error (live BC 29.0). The caller would then write to the wrong record.
-    const landed = this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
-    if (options?.bookmark && landed !== undefined && !sameRecord(landed, options.bookmark)) {
+    const refuseOtherRecord = async (): Promise<RecordNotFoundError | undefined> => {
+      const landed = this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
+      if (!options?.bookmark || landed === undefined || sameRecord(landed, options.bookmark)) return undefined;
       const closed = await this.closePage(pageContextId, { discardChanges: true });
       if (isOk(closed)) this.repo.applyEvents(closed.value.events);
       else this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
-      return err(new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined));
-    }
+      return new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined);
+    };
+    const otherRecord = await refuseOtherRecord();
+    if (otherRecord) return err(otherRecord);
 
     // Discover child forms embedded in the root form's control tree (fhc -> lf
     // nodes) and load their lines/factbox data. Shared with the drill-down and
@@ -123,6 +126,10 @@ export class PageService {
     // Not while BC waits for an answer: another request would make the modal reconcile close the dialog.
     const beside = events.filter(e => e !== dialogOpened);
     if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
+    // Again: BC sends the root's Bookmark only once it has a current row (LogicalFormSerializer
+    // leaves a null one out, LogicalFormObserver reports it later), so it can come with the parts.
+    const movedTo = await refuseOtherRecord();
+    if (movedTo) return err(movedTo);
     const answers = await collectAnswers(this.repo, pageContextId, beside);
 
     const finalState = this.repo.get(pageContextId);

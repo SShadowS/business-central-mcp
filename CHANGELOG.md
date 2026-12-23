@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `bc_open_page` with the `bookmark` of a record that does not exist (deleted, posted) returned
-  success on another record, the next one or the last one, so a following write could change the
+- `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
+  or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
   wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,

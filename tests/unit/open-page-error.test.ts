@@ -98,12 +98,26 @@ describe('bc_open_page on the bookmark of a record that does not exist', () => {
   it.each([
     ['the requested record', C10000, C10000],
     ['the requested record, spelled with padding', C10000, `${C10000}==`],
+    ['the requested record, in the older spelling', C10000, '21;EgAAAAJ7BTEAMAAwADAAMA=='],
     ['the requested record, spelled with trailing zeros', C10000, `${C10000}AAAAA`],
     ['the requested record, spelled with another alpha index', C10000, '15_EgAAAAJ7_zEAMAAwADAAMA'],
     ['a page that names no record', undefined, C10000],
   ])('opens %s', async (_, landed, bookmark) => {
     const { op } = setup([completed, card(landed)]);
     expect((await op.execute({ pageId: '21', bookmark })).ok).toBe(true);
+  });
+
+  it('fails when BC names the other record only while the parts load', async () => {
+    const host = card();
+    (host as unknown as { controlTree: { Children: unknown[] } }).controlTree.Children = [
+      { t: 'fhc', Children: [{ t: 'lf', ServerId: 'LINES', PageType: 4, IsSubForm: true, IsPart: true, Caption: 'Lines', Children: [{ t: 'rc', Columns: [] }] }] }];
+    const { invoke, repo, op } = setup([completed, host, message]);
+    const open = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (i: { type: string }) => (i.type === 'LoadForm'
+      ? ok([{ type: 'PropertyChanged', formId: '333', controlPath: 'server:', changes: { Bookmark: C20000 } } as BCEvent]) : i.type === 'OpenForm' || i.type === 'CloseForm' ? open(i) : ok([])));
+    const r = await op.execute({ pageId: '21', bookmark: C10000 });
+    expect(!r.ok && r.error.code).toBe('RECORD_NOT_FOUND');
+    expect(repo.listPageContextIds()).toEqual([]);
   });
 
   it('opens any record when no bookmark is given', async () => {

@@ -23,17 +23,30 @@ export interface DecodedBookmark {
 }
 
 /**
- * undefined when the string is not a url-safe bookmark or holds a key type not
+ * The bytes of a bookmark in either spelling BC reads (decompiled 28.0 `NavBookmarkHelper.Parse`):
+ * `<length, hex>_<url-safe base64>`, or the older `<length, decimal>;<standard base64>`, which old
+ * links carry. BC looks for `;` first. Undefined when it is neither, or longer than its length.
+ */
+function bookmarkBytes(bookmark: string): Buffer | undefined {
+  const old = /^(\d+);([A-Za-z0-9+/]+={0,2})$/.exec(bookmark);
+  const m = old ?? /^([0-9A-Fa-f]+)_([A-Za-z0-9_-]+={0,2})$/.exec(bookmark);
+  if (!m) return undefined;
+  const length = parseInt(m[1]!, old ? 10 : 16);
+  // Node's 'base64' reads the url-safe alphabet too.
+  const data = Buffer.from(m[2]!, 'base64');
+  // The largest record key is far below this; BC would reject the rest anyway.
+  if (data.length > length || length > 0xffff) return undefined;
+  return Buffer.concat([data], length); // zero-filled: BC trims trailing zero bytes
+}
+
+/**
+ * undefined when the string is not a bookmark or holds a key type not
  * decoded here (Date, Time, DateTime, Duration, Decimal, Byte, OEM text, nested RecordId, ...).
  */
 // ponytail: only the key types seen in standard tables; add a type here when a page's key needs it.
 export function decodeBookmark(bookmark: string): DecodedBookmark | undefined {
-  const m = /^([0-9A-Fa-f]+)_([A-Za-z0-9_-]+)$/.exec(bookmark);
-  if (!m) return undefined;
-  const bytes = Buffer.alloc(parseInt(m[1]!, 16));
-  const data = Buffer.from(m[2]!, 'base64url');
-  if (data.length > bytes.length || bytes.length < 6) return undefined;
-  data.copy(bytes);
+  const bytes = bookmarkBytes(bookmark);
+  if (!bytes || bytes.length < 6) return undefined;
 
   const tableNo = bytes.readInt32LE(0);
   const values: string[] = [];
@@ -91,12 +104,13 @@ export function decodeBookmark(bookmark: string): DecodedBookmark | undefined {
 
 /**
  * Whether two bookmarks name the same record. BC writes one spelling, but also opens the record
- * for others (live BC 29.0): base64 with its `=` padding or trailing zero bytes, or a Code key
- * with another alpha-index byte.
+ * for others: the older `;` form (`bookmarkBytes`), base64 with its `=` padding or trailing zero
+ * bytes, or a Code key with another alpha-index byte (the last three live BC 29.0).
  */
 export function sameRecord(a: string, b: string): boolean {
-  const bytes = (s: string) => Buffer.from(s.slice(s.indexOf('_') + 1), 'base64url').toString('hex').replace(/(00)+$/, '');
-  if (a === b || bytes(a) === bytes(b)) return true;
+  if (a === b) return true;
+  const [x, y] = [a, b].map(s => bookmarkBytes(s)?.toString('hex').replace(/(00)+$/, ''));
+  if (x !== undefined && x === y) return true;
   const [p, q] = [decodeBookmark(a), decodeBookmark(b)];
   return p !== undefined && q !== undefined && p.tableNo === q.tableNo
     && p.values.length === q.values.length && p.values.every((v, i) => v === q.values[i]);
