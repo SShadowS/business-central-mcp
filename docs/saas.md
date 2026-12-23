@@ -42,9 +42,9 @@ How it connects: the cluster comes from `https://businesscentral.dynamics.com/<t
 
 Known limits:
 
-- **BC gets no authorization code.** The portal passes one along, and BC redeems it to call other Microsoft services as you. Features that need this (Open in Excel or OneDrive, Power BI, Copilot, sending email from your account) may not work in this mode. None of them has been tested.
+- **BC gets no authorization code.** The portal passes one along, and BC redeems it to call other Microsoft services as you. Features that need this (OneDrive, Power BI, Copilot, sending email from your account) may not work in this mode; they have not been tested. "Open in Excel" and "Edit in Excel" return their file.
 - **One account.** `bc_query` and BC's MCP tools use the same `oauth-tokens.json`, in this mode and in the default mode, so they run as the account that signed in last. Switching modes with the same `BC_CLIENT_ID` and `STATE_DIR` keeps that sign-in.
-- **Tested so far** on one BC Online 29.2 demo tenant. Conditional Access policies, guest users and sessions that outlive their token have not been tested.
+- **Tested** on BC Online 29.2 with a sandbox and a production environment, MFA required by policy, a user without an admin role who accepted the app on the consent page (Entra's default consent setting), and a reconnect after the token had expired. Not tested: guest users, an app registered in another organization's tenant, policies that require a managed device.
 
 ### Config snippets
 
