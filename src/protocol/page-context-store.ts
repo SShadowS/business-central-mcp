@@ -3,6 +3,7 @@
 // Pure storage layer for page contexts: owns the `pages` Map and the
 // formId → pageContextId index. Contains no event logic, no state reduction,
 // and no BC protocol knowledge.
+import { isLookupContext } from './lookup-context.js';
 import type { PageContext } from './page-context.js';
 
 export class PageContextStore {
@@ -55,6 +56,13 @@ export class PageContextStore {
       }
     }
     this.pages.delete(pageContextId);
+    // Its lookups (hidden for reuse, or left open under a dialog) belong to the page's fields.
+    for (const id of this.lookupsOf(pageContextId)) this.removePage(id);
+  }
+
+  /** The lookup contexts a page's fields opened that are still kept. */
+  lookupsOf(pageContextId: string): string[] {
+    return [...this.pages.values()].filter(p => p.ownerPageContextId === pageContextId && isLookupContext(p.pageContextId)).map(p => p.pageContextId);
   }
 
   clear(): void {
@@ -62,8 +70,9 @@ export class PageContextStore {
     this.formIdIndex.clear();
   }
 
+  /** The pages and dialogs a caller has open. Kept lookups are our bookkeeping, not theirs. */
   listPageContextIds(): string[] {
-    return Array.from(this.pages.keys());
+    return Array.from(this.pages.keys()).filter(id => !isLookupContext(id));
   }
 
   listPageContextSummaries(): Array<{ id: string; caption: string }> {

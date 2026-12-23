@@ -100,6 +100,7 @@ Worked examples: opening a record from a Business Central link, and reading a pa
 | `bc_execute_action` | Run a page, row or cue action (New, Delete, Post, Release, ...). Multi-row selection where the page allows it |
 | `bc_navigate` | Select rows and drill down |
 | `bc_lookup` | List the valid values for a lookup field |
+| `bc_lookup_select` | Set a lookup field by choosing one of the rows `bc_lookup` returned, as a user picks it in BC |
 | `bc_respond_dialog` | Answer confirms, messages and request pages |
 | `bc_wizard_navigate` | Back / Next / Finish through a wizard |
 | `bc_close_page` | Close a page |

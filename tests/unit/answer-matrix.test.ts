@@ -31,6 +31,7 @@ import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
 import { WizardNavigateOperation } from '../../src/operations/wizard-navigate.js';
 import { LookupOperation } from '../../src/operations/lookup.js';
+import { LookupSelectOperation } from '../../src/operations/lookup-select.js';
 import { UploadFileOperation } from '../../src/operations/upload-file.js';
 import { buildToolRegistry, type Operations } from '../../src/mcp/tool-registry.js';
 import { MCPHandler } from '../../src/mcp/handler.js';
@@ -108,6 +109,15 @@ const filteredRows = { handlerType: 'DN.LogicalClientChangeHandler', parameters:
   { t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[0]/co[0]', formId: 'LIST' }, Changes: { IsFiltered: true } },
   { t: 'DataRefreshChange', ControlReference: { controlPath: 'server:c[0]', formId: 'LIST' }, RowChanges: [{ DataRowInserted: [0, rows[0]] }] },
 ]] };
+// Edit makes the field editable; the row's default action (SystemAction 0) closes the lookup and sets the field.
+const READ_ONLY_CARD = { ...CARD, Children: [{ t: 'gc', Children: [{ ...CARD.Children[0]!.Children[0]!, Editable: false }] }] };
+const lookupSelectReply = (closes: boolean) => (i: { interactionName: string; namedParameters?: string }) => {
+  if (i.interactionName !== 'InvokeAction') return [];
+  const action = (JSON.parse(i.namedParameters ?? '{}') as { systemAction?: number }).systemAction;
+  if (action === 40) return [change('CARD', 'server:c[0]/c[0]', { Editable: true })];
+  if (action === 110) return [raise('LookupFormReady', LOOKUP)];
+  return action === 0 && closes ? [formClosed('LKP'), change('CARD', 'server:c[0]/c[0]', { StringValue: '2' })] : [];
+};
 
 let uploadFile = '';
 const TOOLS: Record<string, ToolCase> = {
@@ -149,6 +159,12 @@ const TOOLS: Record<string, ToolCase> = {
     reply: i => (i.namedParameters?.includes('110') ? [raise('LookupFormReady', LOOKUP)] : []),
   },
   'lookup that opens nothing': { tool: 'bc_lookup', args: { pageContextId: 'pc', field: 'Name' }, setup: page('pc', CARD) },
+  'lookup_select': {
+    tool: 'bc_lookup_select', args: { pageContextId: 'pc', field: 'Name', bookmark: 'B2', search: '2' }, setup: page('pc', READ_ONLY_CARD), reply: lookupSelectReply(true),
+  },
+  'lookup_select that BC leaves open': {
+    tool: 'bc_lookup_select', args: { pageContextId: 'pc', field: 'Name', bookmark: 'B2' }, setup: page('pc', CARD), reply: lookupSelectReply(false),
+  },
   'upload_file': {
     tool: 'bc_upload_file', args: { pageContextId: 'pc', path: '<file>' },
     setup: (repo) => { page('pc', CARD)(repo); repo.applyToPage('pc', [{ ...opened(UPLOAD, 'DialogOpened'), ownerFormId: 'CARD' } as BCEvent]); },
@@ -210,6 +226,7 @@ function run(c: ToolCase, inject?: { at: number; answer: unknown }) {
     runReport: new RunReportOperation(session, repo, downloads),
     wizardNavigate: new WizardNavigateOperation(actions, repo, downloads),
     lookup: new LookupOperation(new LookupService(session, repo, logger)),
+    lookupSelect: new LookupSelectOperation(new LookupService(session, repo, logger), repo),
     uploadFile: new UploadFileOperation(new UploadService(session, repo, http, logger), repo),
   } as unknown as Operations;
   const handler = new MCPHandler(buildToolRegistry(ops), logger as never, []);

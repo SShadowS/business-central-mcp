@@ -41,6 +41,7 @@ import { UploadService } from './services/upload-service.js';
 import { UploadFileOperation } from './operations/upload-file.js';
 import { LookupService } from './services/lookup-service.js';
 import { LookupOperation } from './operations/lookup.js';
+import { LookupSelectOperation } from './operations/lookup-select.js';
 import { createQueryOperation } from './operations/query.js';
 import { DataQueryOperation } from './operations/data-query.js';
 import { ApiActionsOperation } from './operations/api-actions.js';
@@ -162,6 +163,7 @@ async function main() {
       runReport: new RunReportOperation(s, pageContextRepo, downloadService),
       wizardNavigate: new WizardNavigateOperation(actionService, pageContextRepo, downloadService),
       lookup: new LookupOperation(lookupService),
+      lookupSelect: new LookupSelectOperation(lookupService, pageContextRepo),
       query: queryOperation,
       uploadFile: new UploadFileOperation(uploadService, pageContextRepo),
       getOperation: new GetOperationOperation(ledger, pageService, () => s.companyName, () => s.modalStackSnapshot().length > 0),
