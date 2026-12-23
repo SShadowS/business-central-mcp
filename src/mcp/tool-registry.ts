@@ -70,6 +70,12 @@ export interface ToolDefinition {
    */
   sessionIndependent?: boolean;
   /**
+   * For the session-bound tools that still run when a reconnect could not go back to the lost
+   * session's company (every other one is refused with COMPANY_NOT_RESTORED): `runs`, or
+   * `chooses` when its success settles the company.
+   */
+  companyNotRestored?: 'runs' | 'chooses';
+  /**
    * MCP tool annotations (spec 2025-03-26+). Hints only — clients use them to
    * decide when to ask the user before a call. Every tool talks to one closed
    * BC instance, so openWorldHint is always false. destructive/idempotent are

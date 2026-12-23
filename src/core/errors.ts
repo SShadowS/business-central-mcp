@@ -106,10 +106,16 @@ export class ProtocolError extends BCError {
 export class SessionLostError extends BCError {
   public readonly impactedPageContextIds: string[];
   public readonly reconnectFailed: boolean;
-  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; context?: Record<string, unknown> }) {
-    super(message, 'SESSION_LOST', options?.context);
+  /** The company the new session is in, when known. */
+  public readonly company: string | undefined;
+  /** The company of the lost session, set only when switching back to it failed. */
+  public readonly previousCompany: string | undefined;
+  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; company?: string; previousCompany?: string }) {
+    super(message, 'SESSION_LOST');
     this.impactedPageContextIds = impactedPageContextIds;
     this.reconnectFailed = options?.reconnectFailed ?? false;
+    this.company = options?.company;
+    this.previousCompany = options?.previousCompany;
   }
 }
 /**
@@ -348,6 +354,19 @@ export class StaleContextError extends BCError {
   }
 }
 
+/** Next step for a SESSION_LOST whose new session could not be put back in its company. */
+export const OTHER_COMPANY_HINT = 'The session was reconnected in another company. Switch back with bc_switch_company, then re-open any pages with bc_open_page.';
+
+/** Refused locally: a reconnect could not go back to the lost session's company, and no company was chosen since. */
+export class CompanyNotRestoredError extends BCError {
+  constructor(public readonly company: string, public readonly previousCompany: string) {
+    super(
+      `Nothing was sent: after a reconnect the session is in company "${company}", not in "${previousCompany}" as before. Call bc_switch_company first, with "${previousCompany}" to go back or "${company}" to stay.`,
+      'COMPANY_NOT_RESTORED',
+    );
+  }
+}
+
 /** Next step for a bookmark refused locally (`sent: false`): nothing reached BC, so the session and page are intact. */
 export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open. Take a bookmark from the section\'s current rows (bc_read_data), or address the row by rowIndex, then call again.';
 
@@ -482,6 +501,7 @@ const ERROR_HINTS: Record<string, string> = {
   AMBIGUOUS_FIELD: 'Several controls share this name. Use a controlPath from candidates where the tool accepts one (fields do), or repeat the call without keyBy and name the control by its caption.',
   BUSINESS_ERROR: 'BC rejected the operation. Read the message, adjust inputs, and retry.',
   SESSION_LOST: 'The session was reconnected. Re-open any pages with bc_open_page, then retry.',
+  COMPANY_NOT_RESTORED: 'Call bc_switch_company (names: bc_list_companies), re-open any pages with bc_open_page, then call again.',
   MODAL_RECONCILE_ERROR: 'A stuck modal was cleared by resetting the session. Re-open the page and retry.',
   TIMEOUT_ERROR: 'BC did not respond in time. Retry; if it persists the operation may be too heavy.',
   OPERATION_ID_REUSED: 'Generate a new operationId for a call with different arguments.',
