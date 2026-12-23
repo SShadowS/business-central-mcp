@@ -103,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+- A changed header field could land in a FactBox instead: when a FactBox had a field at the same
+  control path, it took the header's new value, so the open page kept reading the old one (seen on
+  a sales order's "Shipment Date") and the FactBox showed the header's. BC names the form a change
+  belongs to; that now decides.
 - A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
   unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
   fails and lists the accepted values.
