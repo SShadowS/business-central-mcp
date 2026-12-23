@@ -85,6 +85,7 @@ function makeSortService(overrides?: Record<string, unknown>) {
 function makeDataService(overrides?: Record<string, unknown>) {
   return {
     readRows: vi.fn(() => ok([] as RepeaterRow[])),
+    refreshPart: vi.fn(async () => ok(undefined)),
     getTabs: vi.fn(() => ok(null)),
     scrollRepeater: vi.fn(async () => ok([] as RepeaterRow[])),
     ...overrides,

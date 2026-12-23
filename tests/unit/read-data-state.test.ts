@@ -27,6 +27,7 @@ function listRepo(loaded: number): PageContextRepository {
 function dataService(repo: PageContextRepository, total: number, perScroll = 2) {
   let loaded = repo.get('pc:list')!.forms.get('L')!.rows.get('server:c[0]')!.length;
   return {
+    refreshPart: vi.fn(async () => ok(undefined)),
     readRows: vi.fn(() => ok(rowsOf(loaded))),
     getTabs: vi.fn(() => ok(null)),
     scrollRepeater: vi.fn(async () => {
@@ -86,7 +87,7 @@ describe('bc_read_data actions', () => {
     } as BCEvent]);
     return repo;
   }
-  const op = (repo: PageContextRepository) => new ReadDataOperation({ readRows: vi.fn(), getTabs: vi.fn(() => ok(null)) } as never, filters(), sorts(), repo);
+  const op = (repo: PageContextRepository) => new ReadDataOperation({ refreshPart: vi.fn(async () => ok(undefined)), readRows: vi.fn(), getTabs: vi.fn(() => ok(null)) } as never, filters(), sorts(), repo);
 
   it('are left out unless includeActions is true', async () => {
     const r = await op(cardRepo()).execute({ pageContextId: 'pc:card' });
