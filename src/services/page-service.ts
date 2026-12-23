@@ -238,9 +238,7 @@ export class PageService {
     }
     // The reply also carries changes to the pages still open, e.g. the list behind a card that
     // BC refreshes on close. Never to this page: it is gone, or kept as it was for its dialog.
-    // What BC opened is the caller's to register.
-    this.repo.applyEvents(allEvents.filter(e => e.type !== 'DialogOpened' && e.type !== 'FormCreated'
-      && 'formId' in e && this.repo.getByFormId(e.formId)?.pageContextId !== pageContextId));
+    this.repo.applyToOtherPages(allEvents, pageContextId);
     if (closeError) return err(closeError);
     return ok({ events: allEvents });
   }

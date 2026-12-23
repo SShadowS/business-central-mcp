@@ -50,7 +50,7 @@ describe('Workflow Smoke Tests (all 7 MCP tools)', () => {
     actionService = new ActionService(session, repo, logger);
     filterService = new FilterService(session, repo, logger);
     navigationService = new NavigationService(session, repo, logger);
-    searchService = new SearchService(session, logger);
+    searchService = new SearchService(session, repo, logger);
   }
 
   beforeAll(async () => {

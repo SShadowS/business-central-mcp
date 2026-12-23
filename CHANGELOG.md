@@ -102,6 +102,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previous record's content, without a warning. BC refills FactBoxes a little after the row change;
   a read of a FactBox, or of another part such as `lines`, now has BC finish that first. It costs
   one request per read of a part.
+- A FactBox stayed on the previous record when another call (`bc_run_report`, `bc_open_page`,
+  `bc_search_pages`, `bc_close_page` of another page) came right after the row change: BC sent the
+  new content with that call, and it was dropped. It now reaches the page it belongs to.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
   the session on the next call. A failed `search` returned unfiltered rows, and a
   lookup BC closed as it opened it an empty list; both are now errors.

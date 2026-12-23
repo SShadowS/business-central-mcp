@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createNullLogger } from '../../src/core/logger.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import { SearchService } from '../../src/services/search-service.js';
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { SearchPagesOperation } from '../../src/operations/search-pages.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 
@@ -20,7 +21,7 @@ describe('bc_search_pages live extraction (BC28)', () => {
     beforeAll(async () => {
       lease = await integrationPool.checkOut({ profile: 'BUSINESS MANAGER' });
       session = lease.session;
-      const searchService = new SearchService(session, createNullLogger());
+      const searchService = new SearchService(session, new PageContextRepository(), createNullLogger());
       op = new SearchPagesOperation(searchService);
     }, 60_000);
 
@@ -60,7 +61,7 @@ describe('bc_search_pages live extraction (BC28)', () => {
     beforeAll(async () => {
       lease = await integrationPool.checkOut({ profile: '' });
       session = lease.session;
-      const searchService = new SearchService(session, createNullLogger());
+      const searchService = new SearchService(session, new PageContextRepository(), createNullLogger());
       op = new SearchPagesOperation(searchService);
     }, 60_000);
 

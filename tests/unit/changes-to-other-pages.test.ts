@@ -67,6 +67,17 @@ describe('changes BC sends for another open page', () => {
     expect(names(repo)).toEqual(['old', 'new']);
   });
 
+  it('a row a close brings is inserted once, also when the reply is applied again', async () => {
+    const repo = listAndCard();
+    const reply = [{ type: 'RowDelta', formId: 'LIST', controlPath: 'server:c[0]', op: 'insert', index: 1, bookmark: 'B-new', cells: row('B-new', 'new').cells } as unknown as BCEvent,
+      { type: 'FormClosed', formId: 'CARD' } as BCEvent, done];
+    const service = new PageService(sessionAnswering(reply), repo, createNullLogger());
+    expect(isOk(await service.closePage('card'))).toBe(true);
+    repo.applyEvents(reply);
+    repo.applyToPage('list', reply);
+    expect(names(repo)).toEqual(['old', 'new']);
+  });
+
   it('a response replayed onto a page it opened does not put older rows back', () => {
     const repo = listAndCard();
     const reply = [refresh('first')];

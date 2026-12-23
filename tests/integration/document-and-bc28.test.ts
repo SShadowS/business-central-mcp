@@ -384,7 +384,7 @@ describe('BC28 Cross-Version Tests', () => {
     dataService = new DataService(session, repo, logger);
     filterService = new FilterService(session, repo, logger);
     navigationService = new NavigationService(session, repo, logger);
-    searchService = new SearchService(session, logger);
+    searchService = new SearchService(session, repo, logger);
   }
 
   async function recreateSession(): Promise<boolean> {

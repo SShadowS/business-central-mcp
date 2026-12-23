@@ -123,7 +123,7 @@ async function main() {
     const filterService = new FilterService(s, pageContextRepo, logger);
     const sortService = new SortService(s, pageContextRepo, logger);
     const navigationService = new NavigationService(s, pageContextRepo, logger);
-    const searchService = new SearchService(s, logger);
+    const searchService = new SearchService(s, pageContextRepo, logger);
     const lookupService = new LookupService(s, pageContextRepo, logger);
     const httpClient = connectionFactory.createHttpClient();
     // Same-origin download guard must use the session's HTTP base (the tab
