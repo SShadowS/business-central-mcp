@@ -67,7 +67,11 @@ describe('advertised output schemas fit real payloads, and nothing else', () => 
 
   it('write results and warnings have a fixed shape', () => {
     const ok = {
-      results: [{ fieldName: 'City', success: true, newValue: 'London', echoed: true }],
+      results: [
+        { fieldName: 'City', status: 'confirmed', success: true, newValue: 'London', previousValue: 'Paris', echoed: true },
+        { fieldName: 'Name', status: 'reverted', success: false, newValue: 'Old', previousValue: 'Old', echoed: true, warning: 'BC put the previous value back' },
+        { fieldName: 'No.', status: 'notSent', success: false, error: 'not editable' },
+      ],
       allSucceeded: true, changedSections: [], dialogsOpened: [], requiresDialogResponse: false,
       validationWarnings: [{ field: 'City', message: 'Check the post code', severity: 'Warning' }],
       messages: [], replaySafe: true,
@@ -75,5 +79,7 @@ describe('advertised output schemas fit real payloads, and nothing else', () => 
     expect(WriteDataOutputSchema.safeParse(ok).success).toBe(true);
     const leaky = { ...ok, results: [{ ...ok.results[0], events: [] }] };
     expect(WriteDataOutputSchema.safeParse(leaky).success).toBe(false);
+    const unknownStatus = { ...ok, results: [{ ...ok.results[0], status: 'saved' }] };
+    expect(WriteDataOutputSchema.safeParse(unknownStatus).success).toBe(false);
   });
 });

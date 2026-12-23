@@ -19,6 +19,16 @@ import type { Operations } from '../../src/mcp/tool-registry.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 import { createFakeBCSocket, invokeCompleted, type FakeScript } from '../helpers/fake-bc-socket.js';
 
+/** BC's answer to a SaveValue that stored the value: the echo (wire `PropertyChanges`) and the completion. */
+const stored = (req: { interactions: Array<{ callbackId?: string; controlPath?: unknown; namedParameters?: unknown }> }) => {
+  const i = req.interactions[0]!;
+  const { newValue } = JSON.parse(i.namedParameters as string) as { newValue: string };
+  return [
+    { handlerType: 'DN.LogicalClientChangeHandler', parameters: ['CARD', [{ t: 'PropertyChanges', ControlReference: { controlPath: i.controlPath, formId: 'CARD' }, Changes: { StringValue: newValue, ObjectValue: newValue } }]] },
+    invokeCompleted(i.callbackId!),
+  ];
+};
+
 const logger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean; structuredContent?: Record<string, unknown> };
 
@@ -64,7 +74,7 @@ describe('bc_write_data on a failed invoke', () => {
   });
 
   it('still reports an unknown field per field, next to the fields BC stored', async () => {
-    const { server, write } = harness((req, s) => s.reply(req.id, [invokeCompleted(req.interactions[0]!.callbackId!)]), dir);
+    const { server, write } = harness((req, s) => s.reply(req.id, stored(req)), dir);
 
     const result = await write({ Nmae: 'Contoso', City: 'London' });
     expect(result.isError).toBeUndefined();
@@ -72,14 +82,26 @@ describe('bc_write_data on a failed invoke', () => {
     expect(out.allSucceeded).toBe(false);
     expect(out.results).toMatchObject([
       { fieldName: 'Nmae', success: false, error: expect.stringContaining('Field not found') },
-      { fieldName: 'City', success: true },
+      { fieldName: 'City', status: 'confirmed', success: true, newValue: 'London', previousValue: '' },
     ]);
     expect(server.sent).toHaveLength(1);
+    // The frame on the wire: the value, and AlwaysCommitChange so BC saves the record at once.
+    expect(JSON.parse(server.sent[0]!.interactions[0]!.namedParameters as string)).toEqual({ newValue: 'London', AlwaysCommitChange: true });
+  });
+
+  it('a value BC does not echo is unconfirmed: allSucceeded false, newValue the value the field still holds', async () => {
+    const { write } = harness((req, s) => s.reply(req.id, [invokeCompleted(req.interactions[0]!.callbackId!)]), dir);
+    const result = await write({ City: 'London' });
+    const out = result.structuredContent as { allSucceeded: boolean; replaySafe: boolean; results: Array<Record<string, unknown>> };
+    expect(out.allSucceeded).toBe(false);
+    expect(out.replaySafe).toBe(false);
+    expect(out.results[0]).toMatchObject({ fieldName: 'City', status: 'unconfirmed', success: false, echoed: false, newValue: '', previousValue: '' });
+    expect(out.results[0]!.warning).toContain('not confirmed');
   });
 
   // Each successful result carried BC's whole raw event array and the controlPath.
   it('returns per-field results without raw BC events or control paths', async () => {
-    const { write } = harness((req, s) => s.reply(req.id, [invokeCompleted(req.interactions[0]!.callbackId!)]), dir);
+    const { write } = harness((req, s) => s.reply(req.id, stored(req)), dir);
     const result = await write({ City: 'London' });
     const out = result.structuredContent as { results: Array<Record<string, unknown>> };
     expect(out.results[0]).toMatchObject({ fieldName: 'City', success: true });

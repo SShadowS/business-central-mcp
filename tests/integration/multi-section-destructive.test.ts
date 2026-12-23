@@ -13,7 +13,7 @@ import { bookmarkTableId } from '../../src/protocol/form-state.js';
 import type { PageContext } from '../../src/protocol/page-context.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 import { stubDownloadService } from './helpers/download-service.js';
-import { restoreField } from './helpers/restore.js';
+import { restoreField, valueLanded } from './helpers/restore.js';
 
 /*
  * DESTRUCTIVE: writes line cells and a header field on the first Sales Order, and
@@ -200,10 +200,8 @@ describe.sequential('Multi-Section: Sales Order (page 42)', () => {
 
         // The write succeeded -- verify the FieldWriteResult
         if (isOk(writeResult)) {
-          expect(writeResult.value.success).toBe(true);
+          expect(valueLanded(writeResult.value), `status ${writeResult.value.status}`).toBe(true);
           expect(writeResult.value.fieldName).toBe('Line Discount %');
-          // success alone also covers a write BC ignored; the echo proves it landed.
-          expect(writeResult.value.echoed).toBe(true);
         }
       } finally {
         await restoreField(dataService, editPc, 'Line Discount %', restoreValue, { sectionId: 'lines', bookmark: firstRow.bookmark });
@@ -343,9 +341,8 @@ describe.sequential('Multi-Section: Sales Order (page 42)', () => {
         expect(isOk(writeResult)).toBe(true);
 
         if (isOk(writeResult)) {
-          expect(writeResult.value.success).toBe(true);
+          expect(valueLanded(writeResult.value), `status ${writeResult.value.status}`).toBe(true);
           expect(writeResult.value.fieldName).toBe('External Document No.');
-          expect(writeResult.value.echoed).toBe(true);
         }
       } finally {
         await restoreField(dataService, editPc, 'External Document No.', original);
@@ -471,7 +468,7 @@ describe.sequential('Multi-Section: Sales Order on BC28', () => {
     try {
       console.error('BC28 - Line write result:', isOk(writeResult) ? 'SUCCESS' : writeResult.error.message);
       expect(isOk(writeResult)).toBe(true);
-      if (isOk(writeResult)) expect(writeResult.value.echoed).toBe(true);
+      if (isOk(writeResult)) expect(valueLanded(writeResult.value), `status ${writeResult.value.status}`).toBe(true);
     } finally {
       await restoreField(dataService, pageContextId, 'Line Discount %', original, { sectionId: linesSectionId, bookmark });
       console.error(`BC28 - Restored to ${original}`);
