@@ -135,7 +135,7 @@ describe('filling a dialog field with bc_write_data against its pageContextId', 
       { type: 'PropertyChanged', formId: 'DLG1', controlPath: docNo.controlPath, changes: { StringValue: '101001' } },
       { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] },
     ] as BCEvent[]));
-    const write = new WriteDataOperation(new DataService({ invoke } as never, repo, logger), repo);
+    const write = new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo);
 
     const result = await write.execute({ pageContextId: dialogPcId, fields: { 'Document No.': '101001' } });
     expect(result.ok).toBe(true);
@@ -155,7 +155,7 @@ describe('filling a dialog field with bc_write_data against its pageContextId', 
   it('does not send anything for a field the dialog does not have and lists the candidates', async () => {
     const { repo, dialogPcId } = await openDialog();
     const invoke = vi.fn();
-    const write = new WriteDataOperation(new DataService({ invoke } as never, repo, logger), repo);
+    const write = new WriteDataOperation(new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger), repo);
 
     const result = await write.execute({ pageContextId: dialogPcId, fields: { 'No Such Field': 'x' } });
     expect(result.ok).toBe(true);

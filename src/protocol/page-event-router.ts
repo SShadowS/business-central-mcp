@@ -209,9 +209,10 @@ export class PageEventRouter {
     // formId; ControlReference.formId (`refFormId`) names the part, and the path
     // is relative to the part's form. Live cronus28: Edit on Sales Order 42 sends
     // formId=root refFormId=lines `server:c[1]/co[N] {Editable:true}`. `server:`
-    // is the part's form-level state, which isHostedPartChange keeps off the host.
+    // is the part's form-level state, which isHostedPartChange keeps off the host; of it the part
+    // keeps its record's Bookmark only.
     if ((event.type === 'PropertyChanged' || event.type === 'AddInCalled') && event.refFormId && event.refFormId !== formId
-        && controlPath !== 'server:' && page.forms.has(event.refFormId)) {
+        && (controlPath !== 'server:' || (event.type === 'PropertyChanged' && 'Bookmark' in event.changes)) && page.forms.has(event.refFormId)) {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
