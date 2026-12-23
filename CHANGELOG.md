@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read the file.
 - The request page of a processing-only report, left open, ended the session on the next call that
   opened a page.
+- `bc_read_data` on a Copilot prompt dialog returned no fields, only rows without cells, and
+  reported every field name in `columns` as not found. BC adds a version history list to such a
+  dialog, and the dialog was read as that list. It now returns the dialog's fields.
 
 - `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
