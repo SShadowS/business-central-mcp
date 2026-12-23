@@ -21,6 +21,7 @@ import { SystemAction } from '../protocol/types.js';
 import { resolveSection, sectionIdFor } from '../protocol/section-resolver.js';
 import type { FormState } from '../protocol/form-state.js';
 import type { ActionNode, RepeaterNode, RepeaterColumnNode, FieldActionKind } from '../protocol/form-node.js';
+import { currentRowCellPath } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, resolveField, resolveColumn, unresolvedName, columnName, fieldName, type KeyBy, type NameMatch } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
@@ -392,10 +393,8 @@ export class ActionService {
       if (!rowTargeted) {
         return err(new InputValidationError([{ path: 'bookmark', message: `'${field}' is a column of a list of rows: pass bookmark or rowIndex to say which row's cell to ${kind === 'drillDown' ? 'drill down on' : 'assist-edit'}.` }]));
       }
-      const index = /co\[(\d+)\]$/.exec(col.controlPath)?.[1];
-      if (index === undefined) return err(new ProtocolError(`Cannot determine column index from ${col.controlPath}`));
       return ok({
-        formId: form.formId, controlPath: `${repeater.controlPath}/cr/c[${index}]`, systemAction, kind, field,
+        formId: form.formId, controlPath: currentRowCellPath(repeater, col), systemAction, kind, field,
         column: { repeaterPath: repeater.controlPath, columnPath: col.controlPath },
       });
     }
