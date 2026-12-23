@@ -9,6 +9,7 @@ import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
+import { SystemAction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
@@ -130,13 +131,30 @@ export class PageService {
     const allEvents: BCEvent[] = [];
     let closeRefused = false;
     let closeError: ProtocolError | undefined;
+    // False when the form is still open as far as we know: it then stays in openFormIds, or
+    // bc_respond_dialog would refuse to answer a dialog BC still shows. FormNotFoundException: BC
+    // already closed the form (InteractionParameterHelper.GetLogicalControl). Any other failure
+    // means the close did not happen: report it, never closed:true.
+    const gone = (result: Result<unknown, ProtocolError>): boolean => {
+      if (isOk(result) || result.error.message.includes('FormNotFoundException')) return true;
+      closeError ??= result.error;
+      return false;
+    };
     try {
+      // BC closes the lookups it hides for reuse with the page (LookupCachePattern), but not one
+      // still on the screen (left open under a dialog), so cancel that one first.
+      for (const { formId, hidden } of this.repo.lookupFormsOf(pageContextId)) {
+        if (hidden) continue;
+        const cancelled = await this.session.invoke(
+          { type: 'InvokeAction', formId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
+          (event) => event.type === 'InvokeCompleted',
+        );
+        if (isOk(cancelled)) allEvents.push(...cancelled.value);
+      }
       for (const formId of ctx.ownedFormIds) {
         const closeInteraction: CloseFormInteraction = { type: 'CloseForm', formId };
         const result = await this.session.invoke(closeInteraction, (event) => event.type === 'InvokeCompleted');
-        // FormNotFoundException: BC already closed the form (InteractionParameterHelper.GetLogicalControl).
-        // Any other failure means the close did not happen as far as we know: report it, never closed:true.
-        if (!isOk(result) && !result.error.message.includes('FormNotFoundException')) closeError ??= result.error;
+        let closed = gone(result);
         if (isOk(result)) {
           allEvents.push(...result.value);
 
@@ -156,7 +174,8 @@ export class PageService {
                 if (isOk(dismissResult)) {
                   allEvents.push(...dismissResult.value);
                 }
-                this.session.removeOpenForm(event.formId);
+                if (gone(dismissResult)) this.session.removeOpenForm(event.formId);
+                else closed = false; // the dialog still blocks the close
               }
             }
           } else if (result.value.some(e => e.type === 'DialogOpened' && e.formId)) {
@@ -171,7 +190,7 @@ export class PageService {
             break;
           }
         }
-        this.session.removeOpenForm(formId);
+        if (closed) this.session.removeOpenForm(formId);
       }
     } finally {
       // Remove the page context unless a save-changes dialog is now awaiting the
@@ -179,6 +198,7 @@ export class PageService {
       // On a throw, closeRefused stays false so a context dangling on a dead
       // form is still cleaned up (avoids stale-context errors on later calls).
       if (!closeRefused) {
+        for (const { formId } of this.repo.lookupFormsOf(pageContextId)) this.session.removeOpenForm(formId);
         this.repo.remove(pageContextId);
         this.logger.info(`Page closed: ${pageContextId}`);
       } else {

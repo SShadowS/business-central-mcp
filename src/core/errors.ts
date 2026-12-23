@@ -195,6 +195,21 @@ export class DialogNotOnTopError extends ProtocolError {
   }
 }
 
+/**
+ * The dialog to answer is not open: it was answered already, BC closed it with its page, or the
+ * id is wrong. Refused here because BC does not just reject it: after InvokeAction on a form it
+ * no longer has, it opens later lookups of the session already closed (live BC 29.0). `close` is
+ * not refused: BC ignores a CloseForm on such a form.
+ */
+export class DialogNotOpenError extends ProtocolError {
+  constructor(public readonly dialogFormId: string) {
+    super(
+      `Dialog ${dialogFormId} is not open: it was already answered or closed, or the id is wrong. Nothing was sent.`,
+      undefined, 'DIALOG_NOT_OPEN',
+    );
+  }
+}
+
 export class SectionNotFoundError extends ProtocolError {
   constructor(message: string, public readonly availableSections: string[]) {
     super(message, undefined, 'SECTION_NOT_FOUND');
@@ -324,18 +339,22 @@ export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open.
 
 export class InvalidBookmarkError extends BCError {
   public readonly bookmark: string;
-  /** False when the bookmark was refused locally and nothing reached BC: the session and its pages are intact. */
+  /** False when we refused the bookmark and it never reached BC: the session and its pages are intact. */
   public readonly sent: boolean;
-  constructor(bookmark: string, context?: Record<string, unknown>, sent = true) {
+  /** The next step for a local refusal, when LOCAL_BOOKMARK_HINT (a page section's rows) does not fit. */
+  public readonly hint?: string;
+  /** `local` replaces the message and hint of a local refusal (`sent` false) for rows that are not a page section's. */
+  constructor(bookmark: string, context?: Record<string, unknown>, sent = true, local?: { message: string; hint: string }) {
     super(
       sent
         ? `Bookmark "${bookmark}" is no longer in BC's loaded rows. BC ends the session on this error, so the next call starts a new one and every open page closes. Reopen the page with bc_open_page, read it with bc_read_data to get current bookmarks, then retry.`
-        : `Bookmark "${bookmark}" is not among the rows this server holds for the section, so nothing was sent and the session and its pages are intact. A filter or sort replaces the rows, and a new line's DraftRecord bookmark is replaced once BC inserts the line. Use a bookmark from the section's current rows (bc_read_data), or address the row by rowIndex.`,
+        : local?.message ?? `Bookmark "${bookmark}" is not among the rows this server holds for the section, so nothing was sent and the session and its pages are intact. A filter or sort replaces the rows, and a new line's DraftRecord bookmark is replaced once BC inserts the line. Use a bookmark from the section's current rows (bc_read_data), or address the row by rowIndex.`,
       'INVALID_BOOKMARK',
       context,
     );
     this.bookmark = bookmark;
     this.sent = sent;
+    if (!sent && local) this.hint = local.hint;
   }
 }
 
@@ -440,6 +459,7 @@ const ERROR_HINTS: Record<string, string> = {
   ACTION_NOT_FOUND: 'Use one of availableActions (or availableCues), or pass the section named in foundInSection.',
   ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record or row. The same call will be refused again; change that first (bc_read_data shows the page), then call it once more.',
   DIALOG_NOT_ON_TOP: 'Answer the dialog named in topDialogFormId first (bc_respond_dialog with its formId), then retry this one.',
+  DIALOG_NOT_OPEN: 'Do not retry. Use the formId of an open dialog from the dialogsOpened of your last call; if there was none, carry on, and read the page to see what the earlier answer did.',
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',

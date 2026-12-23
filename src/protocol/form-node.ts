@@ -232,6 +232,14 @@ export interface RepeaterColumnNode extends NodeBase<'rcc'> {
   readonly cell?: { readonly type: string; readonly options?: NodeProperties['options'] };
 }
 
+/**
+ * The column's cell in the current row: `{repeater}/co[N]` -> `{repeater}/cr/c[N]`, and
+ * `co[N]/c[M]` (a field inside a tree column) -> `cr/c[N]/c[M]`.
+ */
+export function currentRowCellPath(repeater: RepeaterNode, col: RepeaterColumnNode): string {
+  return `${repeater.controlPath}/cr/${col.controlPath.slice(repeater.controlPath.length + 1).replace(/^co\[/, 'c[')}`;
+}
+
 export interface FormHostNode extends NodeBase<'fhc'> {
   /** ServerId of the hosted child form. The child form is its own FormState. */
   readonly hostedFormServerId: string;

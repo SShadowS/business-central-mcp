@@ -23,6 +23,7 @@ import {
   ActionNotFoundError,
   ActionDisabledError,
   DialogNotOnTopError,
+  DialogNotOpenError,
   SectionNotFoundError,
   TabNotFoundError,
   PageNotFoundError,
@@ -59,6 +60,7 @@ export const BC_EXTENSION_CODES = [
   'ACTION_NOT_FOUND',
   'ACTION_DISABLED',
   'DIALOG_NOT_ON_TOP',
+  'DIALOG_NOT_OPEN',
   'SECTION_NOT_FOUND',
   'TAB_NOT_FOUND',
   'PAGE_NOT_FOUND',
@@ -95,6 +97,7 @@ const RULES: Record<string, Rule> = {
   ACTION_NOT_FOUND: { code: 'ACTION_NOT_FOUND', category: 'validation', retryable: false },
   ACTION_DISABLED: { code: 'ACTION_DISABLED', category: 'state', retryable: false },
   DIALOG_NOT_ON_TOP: { code: 'DIALOG_NOT_ON_TOP', category: 'state', retryable: false },
+  DIALOG_NOT_OPEN: { code: 'DIALOG_NOT_OPEN', category: 'state', retryable: false },
   SECTION_NOT_FOUND: { code: 'SECTION_NOT_FOUND', category: 'validation', retryable: false },
   TAB_NOT_FOUND: { code: 'TAB_NOT_FOUND', category: 'validation', retryable: false },
   PAGE_NOT_FOUND: { code: 'PAGE_NOT_FOUND', category: 'validation', retryable: false },
@@ -184,6 +187,8 @@ function detailsFor(e: unknown): ErrorDetails {
   } else if (e instanceof DialogNotOnTopError) {
     d.dialogFormId = e.dialogFormId;
     d.topDialogFormId = e.topDialogFormId;
+  } else if (e instanceof DialogNotOpenError) {
+    d.dialogFormId = e.dialogFormId;
   } else if (e instanceof SectionNotFoundError) {
     d.availableSections = e.availableSections;
   } else if (e instanceof TabNotFoundError) {
@@ -221,7 +226,7 @@ export function toBcErrorBody(
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
       : localBookmark
-        ? LOCAL_BOOKMARK_HINT
+        ? like.hint ?? LOCAL_BOOKMARK_HINT
         : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };

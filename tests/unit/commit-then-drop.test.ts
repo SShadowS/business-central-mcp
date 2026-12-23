@@ -27,6 +27,7 @@ function harness(script: FakeScript, ledgerDir: string) {
   const session = new BCSession(bcws, new EventDecoder(), new InteractionEncoder('28.0.0.0'), logger() as never, 'default', 5_000, '',
     { pollIntervalMs: 60_000, maxDurationMs: 600_000 });
   Object.assign(session as unknown as Record<string, unknown>, { sessionId: 's', sessionKey: 'k', company: 'CRONUS', _initialized: true });
+  session.addOpenForm('dlg-1');
   const repo = new PageContextRepository();
   repo.create('pc:so:1', 'root-1');
   const op = new RespondDialogOperation(session, repo, { capture: async () => ({ downloads: [], externalUris: [] }) } as never);

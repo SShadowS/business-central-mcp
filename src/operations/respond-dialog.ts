@@ -1,5 +1,5 @@
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, type BCError } from '../core/errors.js';
+import { InputValidationError, PageContextNotFoundError, DialogNotOnTopError, DialogNotOpenError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -7,6 +7,7 @@ import { SystemAction } from '../protocol/types.js';
 import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import { formClosed } from '../protocol/replay-safety.js';
+import { isLookupContext, lookupDismissed } from '../protocol/lookup-context.js';
 import { actions as treeActions } from '../protocol/form-views.js';
 import type { Download, DownloadService } from '../services/download-service.js';
 import type { BCEvent } from '../protocol/types.js';
@@ -33,7 +34,7 @@ export interface RespondDialogOutput {
   downloads: Download[];
   /** Links BC would open externally (not fetched by the server); empty when none. */
   externalUris: Array<{ uri: string; style: string }>;
-  /** True when BC closed the dialog form: a re-run against that dialogFormId is rejected (FormNotFoundException). */
+  /** True when BC closed the dialog form: a re-run against that dialogFormId is refused (DIALOG_NOT_OPEN), or does nothing for `close`. */
   replaySafe: boolean;
 }
 
@@ -73,6 +74,23 @@ export class RespondDialogOperation {
     if (top !== undefined && top !== input.dialogFormId && stack.includes(input.dialogFormId)) {
       return err(new DialogNotOnTopError(input.dialogFormId, top));
     }
+    // A lookup a choice left open under its dialog (bc_lookup_select's lookupOpen). Only its own
+    // cancel: CloseForm or an OK would take the row. Its dialog goes first, as above; the lookup
+    // is not on the modal stack.
+    const lookupCtx = this.repo.getByFormId(input.dialogFormId);
+    const isLookup = lookupCtx !== undefined && isLookupContext(lookupCtx.pageContextId);
+    if (isLookup && top !== undefined && top !== input.dialogFormId) return err(new DialogNotOnTopError(input.dialogFormId, top));
+    if (isLookup && input.response !== 'cancel') {
+      return err(new InputValidationError([{ path: 'response', message: `Form ${input.dialogFormId} is the lookup bc_lookup_select left open. It can only be cancelled (response "cancel"); nothing was sent.` }]));
+    }
+    // Never sent: BC answers FormNotFoundException, and from then on opens the session's lookups
+    // already closed, without rows (live BC 29.0; only a new OpenSession ends it). CloseForm is
+    // sent: BC ignores it on a form it does not have (CloseFormInteractionExecutionStrategy; live,
+    // lookups keep working), and it is the way out should our tracking be wrong.
+    const tracked = this.session.openFormIds.has(input.dialogFormId);
+    if (!tracked && input.response !== 'close') {
+      return err(new DialogNotOpenError(input.dialogFormId));
+    }
     // closedPages: the pages this answer closed. The page behind the dialog (discard confirm
     // "yes" on a card, a posting closing its document) or any other one (a card a Delete had
     // opened). A dialog registered as its own page context is reported by `closed`, not here.
@@ -101,8 +119,11 @@ export class RespondDialogOperation {
       const changedSections = updatedCtx ? detectChangedSections(updatedCtx, closeResult.value) : [];
       const newDialogs = await registerDialogs(this.repo, closeReportPcId, closeResult.value);
       const closeCaptured = await this.downloadService.capture(closeResult.value);
+      // On a form BC does not have, CloseForm answers nothing: the dialog was closed before.
+      const closed = formClosed(closeResult.value, input.dialogFormId)
+        || (!tracked && !closeResult.value.some(e => e.type === 'DialogOpened' || e.type === 'MessageToShow'));
       return ok({
-        closed: formClosed(closeResult.value, input.dialogFormId),
+        closed,
         closedPages: closedPages(closeResult.value),
         changedSections,
         dialogsOpened: newDialogs,
@@ -111,11 +132,11 @@ export class RespondDialogOperation {
         messages: collectMessages(closeResult.value),
         downloads: closeCaptured.downloads,
         externalUris: closeCaptured.externalUris,
-        replaySafe: formClosed(closeResult.value, input.dialogFormId),
+        replaySafe: closed,
       });
     }
 
-    const candidates = RESPONSE_MAP[input.response];
+    const candidates = isLookup ? [SystemAction.LookupCancel] : RESPONSE_MAP[input.response];
     if (candidates === undefined) {
       return err(new InputValidationError([{ path: 'response', message: `Invalid dialog response: ${input.response}. Use: ok, cancel, yes, no, abort, close, print, preview` }]));
     }
@@ -133,7 +154,7 @@ export class RespondDialogOperation {
       {
         type: 'InvokeAction' as const,
         formId: input.dialogFormId,
-        controlPath: button?.controlPath ?? 'server:c[0]',
+        controlPath: button?.controlPath ?? (isLookup ? 'server:' : 'server:c[0]'),
         systemAction,
       },
       (event) => event.type === 'InvokeCompleted' || event.type === 'FormCreated' || event.type === 'DialogOpened',
@@ -160,6 +181,7 @@ export class RespondDialogOperation {
     const reportPcId = this.reportPcId(ctx, input);
     const updatedCtx = this.repo.get(reportPcId);
     const changedSections = updatedCtx ? detectChangedSections(updatedCtx, events) : [];
+    const closed = isLookup ? lookupDismissed(events, input.dialogFormId) : formClosed(events, input.dialogFormId);
     const newDialogs = await registerDialogs(this.repo, reportPcId, events);
 
     // Check for new pages opened (e.g., posting creates a Posted Invoice)
@@ -175,7 +197,7 @@ export class RespondDialogOperation {
 
     const captured = await this.downloadService.capture(events);
     return ok({
-      closed: formClosed(events, input.dialogFormId),
+      closed,
       closedPages: closedPages(events),
       changedSections,
       dialogsOpened: newDialogs,
