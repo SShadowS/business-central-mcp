@@ -18,7 +18,7 @@ Every result from those tools (and its ledger entry) carries `replaySafe`. `true
 
 | Tool | `replaySafe: true` when |
 |------|-------------------------|
-| `bc_write_data` | BC echoed every written value (it echoes only a value that changed, and a write to a read-only field is silently dropped), and no dialog is pending |
+| `bc_write_data` | BC echoed every written value back as written (every field `status: confirmed`; it echoes only a value that changed, and a write to a read-only field is silently dropped), and no dialog is pending |
 | `bc_execute_action` | the action was Refresh, or BC closed the form the action ran on (a re-run on a closed form is rejected with `FormNotFoundException`) |
 | `bc_respond_dialog` | BC closed the dialog form |
 | `bc_wizard_navigate` | BC closed the wizard form (finish/cancel); next/back never |
@@ -50,7 +50,7 @@ It refuses rather than guess:
 | `NO_TARGET` | no recorded record bookmark; it never opens a page unkeyed |
 | `RECORD_NOT_OPENED` | BC could not open the record, or landed on a different one (a deleted record, or one the page leaves out, opens the nearest one) |
 
-A card in edit mode keeps a written value until the page closes or leaves the record, so a read-back taken while the original page is still open can show the old value.
+On an existing record of a regular page, `bc_write_data` asks BC to save at the end of the call. Where BC saves later (a new record, a dialog, a page that saves a row only when you leave it), a read-back taken while the original page is still open can show the old value.
 
 ## REST transport
 

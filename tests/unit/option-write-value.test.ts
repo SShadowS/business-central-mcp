@@ -52,7 +52,7 @@ describe('DataService.writeField on an option field', () => {
     } as BCEvent]);
     const invoke = vi.fn(async (_i: { type: string; newValue?: string }) => ok([] as BCEvent[]));
     const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
-    const data = new DataService({ invoke } as never, repo, logger as never);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, repo, logger as never);
     await data.writeField('pc:item', 'Type', '1');
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke.mock.calls[0]![0]).toMatchObject({ type: 'SaveValue', newValue: 'Service' });
@@ -81,7 +81,7 @@ describe('DataService line cell and boolean writes', () => {
 
   it('sends the caption for a line cell written by value', async () => {
     const invoke = vi.fn(async (_i: { type: string; newValue?: string }) => ok([] as BCEvent[]));
-    const data = new DataService({ invoke } as never, lines('sec'), logger as never);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, lines('sec'), logger as never);
     await data.writeField('pc:l', 'Type', '1', { bookmark: 'B1' });
     expect(invoke.mock.calls.map(c => c[0])).toEqual([
       expect.objectContaining({ type: 'SetCurrentRow' }),
@@ -91,7 +91,7 @@ describe('DataService line cell and boolean writes', () => {
 
   it('leaves a boolean column\'s value alone (BC converts it before matching captions)', async () => {
     const invoke = vi.fn(async (_i: { type: string; newValue?: string }) => ok([] as BCEvent[]));
-    const data = new DataService({ invoke } as never, lines('bc'), logger as never);
+    const data = new DataService({ invoke, validationErrorsOn: () => [] } as never, lines('bc'), logger as never);
     await data.writeField('pc:l', 'Type', '1', { bookmark: 'B1' });
     expect(invoke.mock.calls[1]![0]).toMatchObject({ type: 'SaveValue', newValue: '1' });
   });

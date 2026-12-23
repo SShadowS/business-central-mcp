@@ -182,7 +182,9 @@ export class InteractionEncoder {
       case 'InvokeAction':
         return { interactionName: 'InvokeAction', formId: interaction.formId, controlPath: interaction.controlPath, namedParameters: JSON.stringify({ systemAction: interaction.systemAction ?? 0, key: null, repeaterControlTarget: null, ...interaction.namedParameters }), callbackId };
       case 'SaveValue':
-        return { interactionName: 'SaveValue', formId: interaction.formId, controlPath: interaction.controlPath, namedParameters: JSON.stringify({ newValue: interaction.newValue }), callbackId };
+        // AlwaysCommitChange: SaveValueInteractionExecutionStrategy.Initialize reads it (optional,
+        // default false); sent only when set, so every other SaveValue stays byte-identical.
+        return { interactionName: 'SaveValue', formId: interaction.formId, controlPath: interaction.controlPath, namedParameters: JSON.stringify({ newValue: interaction.newValue, ...(interaction.alwaysCommitChange ? { AlwaysCommitChange: true } : {}) }), callbackId };
       case 'Filter': {
         const filterParams: Record<string, unknown> = { filterOperation: interaction.filterOperation, filterColumnId: interaction.filterColumnId };
         if (interaction.filterValue !== undefined) filterParams['FilterValue'] = interaction.filterValue;

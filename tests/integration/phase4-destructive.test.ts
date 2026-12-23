@@ -30,6 +30,7 @@ function dialogFieldPath(events: BCEvent[], formId: string, name: string): strin
 import { isOk, isErr, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 import { stubDownloadService } from './helpers/download-service.js';
+import { valueLanded } from './helpers/restore.js';
 
 // =============================================================================
 // Shared test harness (same pattern as phase3-workflows.test.ts)
@@ -137,7 +138,7 @@ function createTestHarness() {
     }
 
     const cust = await dataService.writeField(pcId, 'Customer No.', '10000');
-    if (!isOk(cust) || !cust.value.echoed) throw new Error(`Customer No. write did not take: ${isOk(cust) ? 'no echo' : cust.error.message}`);
+    if (!isOk(cust) || !valueLanded(cust.value)) throw new Error(`Customer No. write did not take: ${isOk(cust) ? cust.value.status : cust.error.message}`);
     if (cust.value.events) await dismissDialogs(pcId, cust.value.events, 'ok');
     const orderNo = headerValue(pcId, 'No.');
     if (orderNo === '') throw new Error('order got no number after the customer was entered');
@@ -207,7 +208,7 @@ describe.sequential('Destructive: Post Sales Order end-to-end', () => {
         { sectionId: linesSectionId, rowIndex: 0 },
       );
       if (!isOk(w)) throw new Error(`write ${field}=${value} failed: ${w.error.message}`);
-      if (mustEcho && !w.value.echoed) throw new Error(`write ${field}=${value} was not echoed (silent no-op?)`);
+      if (mustEcho && !valueLanded(w.value)) throw new Error(`write ${field}=${value} did not take: ${w.value.status}`);
       console.error(`[Post] ${field} set: "${w.value.newValue}"`);
       if (w.value.events) await h.dismissDialogs(orderPageContextId, w.value.events, 'ok');
     }
