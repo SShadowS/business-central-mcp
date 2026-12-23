@@ -37,7 +37,7 @@ function open(pcId: string, formId: string, lf: Record<string, unknown>, rows?: 
   if (rows) repo.seedRepeaterRows(pcId, formId, rows.path, rows.rows);
   return repo;
 }
-const stub = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn() });
+const stub = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn(), validationErrorsOn: () => [] });
 const echo = (formId: string, controlPath: string, value: string): BCEvent =>
   ({ type: 'PropertyChanged', formId, controlPath, changes: { StringValue: value } }) as BCEvent;
 
@@ -128,7 +128,8 @@ describe('DataService writes', () => {
 
   it('writeFields: caption mode, and a control that cannot be written, stay per-field failures', async () => {
     const run = async (fields: Record<string, string>, keyBy?: 'designName') => {
-      const s = stub();
+      // Both name spaces resolve the writable field to c[0]; BC echoes it.
+      const s = stub([echo('F1', 'server:c[0]', 'x'), completed]);
       const r = await new DataService(s as never, open('pc', 'F1', CARD), logger).writeFields('pc', fields, { keyBy });
       expect(s.invoke).toHaveBeenCalledTimes(1);
       return r.ok && r.value.results.map(x => x.success);
@@ -139,10 +140,10 @@ describe('DataService writes', () => {
 
   it('a line cell is written by column design name; keyBy survives the bookmark -> row index re-key', async () => {
     const repo = open('pc', 'F1', LIST, ROWS);
-    const s = stub();
+    const s = stub([echo('F1', 'server:c[1]/cr/c[0]', 'AFD'), completed]);
     const r = await new DataService(s as never, repo, logger)
       .writeFields('pc', { 'Shortcut Dimension 1 Code': 'AFD' }, { keyBy: 'designName', bookmark: 'B1' });
-    expect(r.ok && r.value.results[0]).toMatchObject({ success: true, fieldName: 'Shortcut Dimension 1 Code' });
+    expect(r.ok && r.value.results[0]).toMatchObject({ status: 'confirmed', success: true, fieldName: 'Shortcut Dimension 1 Code', newValue: 'AFD', previousValue: 'SALG' });
     expect(s.invoke.mock.calls.map(c => [c[0]!['type'], c[0]!['controlPath']])).toEqual([
       ['SetCurrentRow', 'server:c[1]'], ['SaveValue', 'server:c[1]/cr/c[0]'],
     ]);
@@ -381,9 +382,9 @@ describe('schemas, REST and replay', () => {
   const noop = { execute: async () => ({}) };
   const tools = buildToolRegistry(new Proxy({}, { get: () => noop }) as never);
 
-  it('tools/list advertises keyBy on exactly the six page tools, bc_open_page\'s safe schema included', () => {
+  it('tools/list advertises keyBy on exactly the seven page tools, bc_open_page\'s safe schema included', () => {
     const withKeyBy = tools.filter(t => 'keyBy' in ((t.inputSchema as { properties?: object }).properties ?? {})).map(t => t.name).sort();
-    expect(withKeyBy).toEqual(['bc_execute_action', 'bc_lookup', 'bc_navigate', 'bc_open_page', 'bc_read_data', 'bc_write_data']);
+    expect(withKeyBy).toEqual(['bc_execute_action', 'bc_lookup', 'bc_lookup_select', 'bc_navigate', 'bc_open_page', 'bc_read_data', 'bc_write_data']);
     const open = tools.find(t => t.name === 'bc_open_page')!.inputSchema as { properties: { keyBy: { enum: string[] } } };
     expect(open.properties.keyBy.enum).toEqual(['caption', 'designName']);
   });

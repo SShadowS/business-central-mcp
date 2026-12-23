@@ -9,6 +9,7 @@ import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
+import { SystemAction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
@@ -140,6 +141,16 @@ export class PageService {
       return false;
     };
     try {
+      // BC closes the lookups it hides for reuse with the page (LookupCachePattern), but not one
+      // still on the screen (left open under a dialog), so cancel that one first.
+      for (const { formId, hidden } of this.repo.lookupFormsOf(pageContextId)) {
+        if (hidden) continue;
+        const cancelled = await this.session.invoke(
+          { type: 'InvokeAction', formId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
+          (event) => event.type === 'InvokeCompleted',
+        );
+        if (isOk(cancelled)) allEvents.push(...cancelled.value);
+      }
       for (const formId of ctx.ownedFormIds) {
         const closeInteraction: CloseFormInteraction = { type: 'CloseForm', formId };
         const result = await this.session.invoke(closeInteraction, (event) => event.type === 'InvokeCompleted');
@@ -187,6 +198,7 @@ export class PageService {
       // On a throw, closeRefused stays false so a context dangling on a dead
       // form is still cleaned up (avoids stale-context errors on later calls).
       if (!closeRefused) {
+        for (const { formId } of this.repo.lookupFormsOf(pageContextId)) this.session.removeOpenForm(formId);
         this.repo.remove(pageContextId);
         this.logger.info(`Page closed: ${pageContextId}`);
       } else {

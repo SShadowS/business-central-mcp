@@ -226,7 +226,7 @@ export function toBcErrorBody(
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
       : localBookmark
-        ? LOCAL_BOOKMARK_HINT
+        ? like.hint ?? LOCAL_BOOKMARK_HINT
         : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };

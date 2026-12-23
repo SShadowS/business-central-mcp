@@ -151,6 +151,15 @@ export const LookupSchema = z.object({
   keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. The returned row cells are keyed by column caption either way.'),
 });
 
+export const LookupSelectSchema = z.object({
+  pageContextId: z.string().min(1).describe('Page context ID of the open page that holds the field (from bc_open_page).'),
+  field: z.string().min(1).describe('The lookup field to set: the same name you gave bc_lookup (its caption, or its design name with keyBy).'),
+  bookmark: z.string().min(1).describe('The bookmark of the row to choose, from the rows bc_lookup returned for this field.'),
+  search: z.string().optional().describe('The search you gave bc_lookup when it returned this row. BC loads only part of a lookup, so a row found by a search is chosen with the same search; without it only the rows of the unfiltered lookup can be chosen.'),
+  expectedStateVersion: z.number().optional().describe('Opt-in staleness guard. Pass the stateVersion from a prior bc_read_data or bc_open_page response. If the page state has changed since that read, the call is rejected with code STALE_CONTEXT before touching BC. Omit to skip the check.'),
+  keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name. The chosen row\'s cells are keyed by column caption either way.'),
+});
+
 export const QuerySchema = z.object({
   entity: z.string().min(1).regex(/^[a-zA-Z][a-zA-Z0-9_]*$/, 'Entity must be a valid API identifier, e.g. "salesOrders", "items"').describe('BC Standard API v2.0 entity name (camelCase). Examples: customers, vendors, items, salesOrders, salesInvoices, purchaseOrders, generalLedgerEntries, accounts, companies, employees. See BC Standard API docs for the full list.'),
   filter: z.string().optional().describe('OData $filter expression for server-side filtering. Examples: "city eq \'London\'", "amount gt 1000", "postingDate ge 2024-01-01 and postingDate le 2024-12-31", "contains(displayName, \'Contoso\')". Applied by BC before returning data.'),
@@ -356,8 +365,10 @@ const FieldMessage = z.strictObject({
 });
 const WriteResult = z.strictObject({
   fieldName: z.string(),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'awaitingDialog', 'notSaved', 'notSent']),
   success: z.boolean(),
   newValue: z.string().optional(),
+  previousValue: z.string().optional(),
   echoed: z.boolean().optional(),
   error: z.string().optional(),
   warning: z.string().optional(),
@@ -520,6 +531,24 @@ export const LookupOutputSchema = z.object({
   returned: z.number(),
   truncated: z.boolean(),
   messages: z.array(ShownMessage).optional(),
+});
+
+export const LookupSelectOutputSchema = z.object({
+  field: z.string(),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unconfirmed', 'awaitingDialog', 'notSaved']),
+  success: z.boolean(),
+  newValue: z.string().optional(),
+  previousValue: z.string().optional(),
+  echoed: z.boolean(),
+  warning: z.string().optional(),
+  selected: SectionRow,
+  lookupOpen: z.object({ pageContextId: z.string(), formId: z.string() }).optional(),
+  changedSections: z.array(z.string()),
+  dialogsOpened: z.array(OpenedDialog),
+  requiresDialogResponse: z.boolean(),
+  validationWarnings: z.array(FieldMessage),
+  messages: z.array(ShownMessage),
+  replaySafe: z.literal(false),
 });
 
 export const QueryOutputSchema = z.object({

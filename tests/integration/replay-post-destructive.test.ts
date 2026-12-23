@@ -47,6 +47,7 @@ import type { BCEvent } from '../../src/protocol/types.js';
 import { isOk, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 import { stubDownloadService } from './helpers/download-service.js';
+import { valueLanded } from './helpers/restore.js';
 import { errorBody } from '../helpers/error-body.js';
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean; structuredContent?: Record<string, unknown> };
@@ -130,7 +131,7 @@ async function createHalfShippableOrder(r: Rig): Promise<{ pcId: string; bookmar
   if (header('Customer No.') !== '') throw new Error(`New did not give a blank order (No. ${orderNo()}, customer ${header('Customer No.')}); refusing to continue`);
 
   const cust = await r.dataService.writeField(pcId, 'Customer No.', '10000');
-  if (!isOk(cust) || !cust.value.echoed) throw new Error(`Customer No. write did not take: ${isOk(cust) ? 'no echo' : cust.error.message}`);
+  if (!isOk(cust) || !valueLanded(cust.value)) throw new Error(`Customer No. write did not take: ${isOk(cust) ? cust.value.status : cust.error.message}`);
   await settleDialogs(r, pcId, dialogsIn(cust.value.events), 'ok');
   const no = orderNo();
   if (no === '') throw new Error('order got no number after the customer was entered');
@@ -141,7 +142,7 @@ async function createHalfShippableOrder(r: Rig): Promise<{ pcId: string; bookmar
   for (const [field, value, mustEcho] of [['Type', '2', false], ['No.', '1996-S', true], ['Quantity', '2', true], ['Qty. to Ship', '1', true]] as const) {
     const w = await r.dataService.writeField(pcId, field, value, { sectionId: lines, rowIndex: 0 });
     if (!isOk(w)) throw new Error(`write ${field}=${value} failed: ${w.error.message}`);
-    if (mustEcho && !w.value.echoed) throw new Error(`write ${field}=${value} was not echoed (silent no-op?)`);
+    if (mustEcho && !valueLanded(w.value)) throw new Error(`write ${field}=${value} did not take: ${w.value.status}`);
     await settleDialogs(r, pcId, dialogsIn(w.value.events), 'ok');
   }
   if (orderNo() !== no) throw new Error(`order No. changed from ${no} to ${orderNo()}`);

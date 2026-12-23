@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
+  `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
+  the field from that record. Use it when typing the code with `bc_write_data` does not take.
+  The result reports the field like `bc_write_data` (`status`, `newValue`, `previousValue`) plus
+  the chosen row; a bookmark the lookup has not loaded is refused with `INVALID_BOOKMARK` before
+  any row is chosen. A lookup a dialog keeps open is returned as `lookupOpen` and can be cancelled
+  with `bc_respond_dialog`. `bc_lookup` itself still never changes the field.
 - `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
   while opening, as `bc_execute_action` does (#105). They were dropped.
 - `messages` also on `bc_navigate`, `bc_close_page`, `bc_run_report`, `bc_wizard_navigate` and
@@ -23,6 +30,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
+- `bc_lookup` answers `FIELD_NOT_FOUND` for an unknown field (its names are in
+  `availableFields`, were in `lookupableFields`), and `INPUT_VALIDATION_ERROR` for a field without a
+  lookup or with an AL OnLookup trigger. They were `PROTOCOL_ERROR`, though nothing had been sent.
+- `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
+  a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
+  already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded
+  amount), `reverted` (BC put the previous value back: the page's validation refused it without
+  an error), `unconfirmed` (no error and no new value: the field still holds the previous one),
+  `awaitingDialog` (the write, or saving it, opened a dialog; whether the value is kept depends on
+  the answer, and the call's later fields are not sent), `notSaved` (the page holds the value, but BC saves nothing while
+  another field of the same record holds a rejected value) or `notSent` (the value was not sent). `success` and `allSucceeded` are true only for `confirmed`
+  and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
+  answer with an error was `success: true`, a write BC answered with the previous value was
+  `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,
+  options, booleans, GUIDs and Code upper-casing are compared by meaning; a number or date BC
+  could read two ways ("1,000", "1.125", "01-02-2026") is only confirmed when it equals BC's display.
+- On regular pages (card, list, document, worksheet and their parts) BC now saves the record with
+  the last field of a `bc_write_data` call (`AlwaysCommitChange`, as the web client sends when "save
+  values promptly" is on), so the table's OnModify sees all fields of the call. When that
+  last one is or becomes read-only or hidden, BC is asked to save the record itself. Before, a card kept the written values until it closed, so a second
+  page on the same record showed the old values, and a session that ended first lost them. A save
+  error now answers the write itself. Pages that save a row only when you leave it (DelayedInsert), new records not yet
+  inserted, the Notes and Links cards, unbound and temporary-table forms, and dialogs (modal
+  pages, request pages, wizards, whose Cancel still discards) keep BC's save-on-leave behaviour.
+- `bc_write_data` refused a cell as "not editable on this row" when only the row not being selected
+  made it so, e.g. "Type" on every sales line but the current one, new lines included. The row is
+  now selected before the cell is judged.
 
 ### Fixed
 
@@ -38,7 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
 - `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
-  the session on the next call. A failed `search` returned unfiltered rows; it is now an error.
+  the session on the next call. A failed `search` returned unfiltered rows, and a
+  lookup BC closed as it opened it an empty list; both are now errors.
 - `bc_close_page` said `closed: true` when the page's `OnQueryClosePage` refused with an error. It
   now says `closed: false`, with the error in `messages`, and the page stays usable.
 - `bc_run_report` and `bc_upload_file` returned success when the report or the upload raised an
@@ -52,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+- `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
+  always on list lines, even when BC kept the old value or stored another one. It is now always
+  the value BC holds after the call.
 
 ## [3.5.2] - 2026-12-19
 

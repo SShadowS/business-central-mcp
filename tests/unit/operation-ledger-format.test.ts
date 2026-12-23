@@ -44,6 +44,25 @@ describe('OperationLedger entry format version (#37)', () => {
     expect((replayed.downloads[0] as unknown as { error: { code: string } }).error.code).toBe('NOT_REPLAYED');
   });
 
+  it('gives a version 2 bc_write_data result the per-field status its schema now requires', async () => {
+    const field = (fieldName: string, extra: object) => ({ fieldName, success: true, echoed: true, newValue: '', ...extra });
+    writeRaw('v2', {
+      v: 2, tool: 'bc_write_data', status: 'completed', replaySafe: true, target: { args: { fields: { A: 'x', B: 'Con', C: 'c', D: 'd' } } },
+      result: { allSucceeded: true, replaySafe: true, results: [
+        field('A', { newValue: 'x' }), field('B', { newValue: 'Contoso' }), field('C', { echoed: false, newValue: 'c' }), { fieldName: 'D', success: false, error: 'hidden' },
+      ] },
+    });
+    const e = await new OperationLedger(dir).get('v2');
+    expect(e).toMatchObject({ v: LEDGER_FORMAT_VERSION, status: 'completed' });
+    const out = e!.result as { allSucceeded: boolean; results: Array<{ status: string; success: boolean; newValue?: string }> };
+    expect(out.results.map(r => [r.status, r.success, r.newValue])).toEqual([
+      ['confirmed', true, 'x'], ['adjusted', false, 'Contoso'], ['unconfirmed', false, undefined], ['notSent', false, undefined],
+    ]);
+    expect(out.allSucceeded).toBe(false);
+    // An adjusted value is not proof any more.
+    expect(e).toMatchObject({ replaySafe: false, result: { replaySafe: false } });
+  });
+
   it('replays an unversioned #30-era raw result as-is instead of marking it in doubt', async () => {
     const value = { fields: [{ name: 'Name', value: 'A' }], replaySafe: true, downloads: [{ fileName: 'a.xlsx', sizeBytes: 3, bytes: 'QUJD' }] };
     writeRaw('raw-ok', { status: 'completed', replaySafe: true, result: value });

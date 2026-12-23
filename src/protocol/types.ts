@@ -349,6 +349,16 @@ export interface SaveValueInteraction extends BaseInteraction {
   readonly formId: string;
   readonly controlPath: string;
   readonly newValue: string;
+  /**
+   * Save the record right after the value validates (wire `AlwaysCommitChange`):
+   * `SaveValueInteraction.InvokeCore` then calls `BindingManager.CommitChanges`, which saves the
+   * dirty record when the page allows it (`NavBindingManager.AutoCommitEnabled`: not on a
+   * DelayedInsert page, not on a new record the page has yet to insert). Without it the record
+   * is saved only when the page closes, moves to another record, refreshes or runs an action.
+   * The web client sends it when "SaveValueToDatabasePromptly" is on (decompiled BC 28.0
+   * `client.js` / `logicalclient.js`). Omitted: false.
+   */
+  readonly alwaysCommitChange?: boolean;
 }
 
 export interface FilterInteraction extends BaseInteraction {
