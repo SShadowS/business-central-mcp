@@ -95,6 +95,8 @@ interface ToolCase {
   reply?: (i: { interactionName: string; formId?: string; namedParameters?: string }) => unknown[];
 }
 
+const PART = { t: 'lf', ServerId: 'PART', Caption: 'Details', IsPart: true, IsSubForm: false, Children: LIST.Children };
+
 const page = (id: string, tree: { ServerId: string }, opts?: { isModal?: boolean }) => (repo: PageContextRepository) => {
   repo.create(id, tree.ServerId, opts);
   repo.applyToPage(id, [opened(tree, opts?.isModal ? 'DialogOpened' : 'FormCreated')]);
@@ -131,6 +133,13 @@ const TOOLS: Record<string, ToolCase> = {
     setup: page('pc', LIST), reply: i => (i.interactionName === 'Filter' ? [filterLine] : []),
   },
   'read_data clearFilters': { tool: 'bc_read_data', args: { pageContextId: 'pc', clearFilters: true }, setup: page('pc', LIST) },
+  'read_data of a FactBox': {
+    tool: 'bc_read_data', args: { pageContextId: 'pc', section: 'factbox:Details' },
+    setup: (repo) => {
+      page('pc', CARD)(repo);
+      repo.registerDiscoveredChildForm('pc', { serverId: 'PART', caption: 'Details', controlTree: PART, isSubForm: false, isPart: true });
+    },
+  },
   'write_data': { tool: 'bc_write_data', args: { pageContextId: 'pc', fields: { Name: 'y' } }, setup: page('pc', CARD) },
   'write_data on a row': { tool: 'bc_write_data', args: { pageContextId: 'pc', bookmark: 'B2', fields: { 'No.': '3' } }, setup: page('pc', LIST) },
   'execute_action': { tool: 'bc_execute_action', args: { pageContextId: 'pc', action: 'Run' }, setup: page('pc', LIST) },
