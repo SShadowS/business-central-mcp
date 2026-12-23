@@ -14,6 +14,7 @@ Example: { "companyName": "CRONUS International Ltd." }`,
     inputSchema: toMcpJsonSchema(SwitchCompanySchema),
     outputSchema: toMcpJsonSchema(SwitchCompanyOutputSchema),
     zodSchema: SwitchCompanySchema,
+    companyNotRestored: 'chooses',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     execute: (input) => ops.switchCompany.execute(input as Parameters<typeof ops.switchCompany.execute>[0]),
   };

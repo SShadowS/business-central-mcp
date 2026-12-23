@@ -8,12 +8,14 @@ import {
 import {
   errorHint,
   SessionLostError,
+  CompanyNotRestoredError,
   BusinessValidationError,
   BusinessError,
   CardPartStubError,
   StaleContextError,
   InvalidBookmarkError,
   LOCAL_BOOKMARK_HINT,
+  OTHER_COMPANY_HINT,
   MultiRowActionUnavailableError,
   SignInRequiredError,
   DeviceLoginRequiredError,
@@ -42,6 +44,7 @@ export const BC_EXTENSION_CODES = [
   'VALIDATION_ERROR',
   'BUSINESS_ERROR',
   'SESSION_LOST',
+  'COMPANY_NOT_RESTORED',
   'MODAL_RECONCILE_ERROR',
   'CARDPART_STUB',
   'STALE_CONTEXT',
@@ -95,6 +98,7 @@ const RULES: Record<string, Rule> = {
   VALIDATION_ERROR: { code: 'VALIDATION_ERROR', category: 'validation', retryable: false },
   BUSINESS_ERROR: { code: 'BUSINESS_ERROR', category: 'server', retryable: false },
   SESSION_LOST: { code: 'SESSION_LOST', category: 'state', retryable: true },
+  COMPANY_NOT_RESTORED: { code: 'COMPANY_NOT_RESTORED', category: 'state', retryable: false },
   PAGE_CONTEXT_NOT_FOUND: { code: 'PAGE_CONTEXT_NOT_FOUND', category: 'state', retryable: false },
   ACTION_NOT_FOUND: { code: 'ACTION_NOT_FOUND', category: 'validation', retryable: false },
   ACTION_DISABLED: { code: 'ACTION_DISABLED', category: 'state', retryable: false },
@@ -147,6 +151,11 @@ function detailsFor(e: unknown): ErrorDetails {
   if (e instanceof SessionLostError) {
     d.impactedPageContextIds = [...e.impactedPageContextIds];
     d.reconnectFailed = e.reconnectFailed;
+    if (e.company !== undefined) d.company = e.company;
+    if (e.previousCompany !== undefined) d.previousCompany = e.previousCompany;
+  } else if (e instanceof CompanyNotRestoredError) {
+    d.company = e.company;
+    d.previousCompany = e.previousCompany;
   } else if (e instanceof BusinessValidationError) {
     d.fieldErrors = e.fieldErrors.map(f => ({
       ...(f.field ? { field: f.field } : {}),
@@ -229,17 +238,21 @@ export function toBcErrorBody(
   // A bookmark refused locally (nothing sent): the session is intact, and the same call is
   // refused again, so it is not retryable and the hint must not say BC ended the session.
   const localBookmark = like instanceof InvalidBookmarkError && !like.sent;
+  // A session in another company than before: a client that retries on the flag would run there.
+  const otherCompany = like instanceof SessionLostError && like.previousCompany !== undefined;
   const nextSteps = [
     like instanceof SessionLostError && like.reconnectFailed
       ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable, then retry; re-open any pages with bc_open_page.'
-      : localBookmark
-        ? like.hint ?? LOCAL_BOOKMARK_HINT
-        : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
+      : otherCompany
+        ? OTHER_COMPANY_HINT
+        : localBookmark
+          ? like.hint ?? LOCAL_BOOKMARK_HINT
+          : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };
   return errorBody(
     tool,
-    new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, localBookmark ? false : rule.retryable, details),
+    new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, !localBookmark && !otherCompany && rule.retryable, details),
     nextSteps,
   );
 }
