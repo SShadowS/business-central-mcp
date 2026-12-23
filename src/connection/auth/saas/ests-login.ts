@@ -16,6 +16,7 @@ import type { CodeInput } from './otp-gate.js';
 
 const ESTS_ORIGIN = 'https://login.microsoftonline.com';
 const MAX_REDIRECTS = 8;
+const PROOF_UP_PGID = 'ConvergedProofUpRedirect';
 const MFA_POLL_MS = 2000;
 const MFA_TIMEOUT_MS = 90_000;
 /** Codes tried per challenge before the user starts over (Entra locks accounts on repeated misses). */
@@ -229,6 +230,7 @@ export class EstsLoginClient {
     codeInput?: CodeInput,
   ): Promise<Page> {
     let page = start;
+    let proofUpSkipped = false;
     for (let i = 0; i < 10; i++) {
       const form = extractForm(page.html);
       if (form && isRemoteSignIn(form)) {
@@ -236,6 +238,11 @@ export class EstsLoginClient {
       }
       const info = pageInfo(page.html);
       if (info.err) throw new Error(info.err);
+      if (info.pgid === PROOF_UP_PGID) {
+        page = await this.skipProofUp(page, proofUpSkipped);
+        proofUpSkipped = true;
+        continue;
+      }
       if (looksLikeKmsi(page.html)) {
         page = await this.postKmsi(page);
         continue;
@@ -247,6 +254,30 @@ export class EstsLoginClient {
       return page;
     }
     throw new Error('too many Entra interrupts');
+  }
+
+  /**
+   * "More information required": Entra asks the user to register security info.
+   * Presses its "Not now" when the page offers one (`urlSkipMfaRegistration`).
+   * Otherwise registering is compulsory and only the user can do it, in a browser.
+   */
+  private async skipProofUp(page: Page, alreadySkipped: boolean): Promise<Page> {
+    const cfg = parseConfig(page.html) ?? {};
+    const skip = str(cfg, 'urlSkipMfaRegistration');
+    const url = skip ? new URL(skip, ESTS_ORIGIN) : undefined;
+    // The form carries the flow token, so it goes to Entra only.
+    if (alreadySkipped || url?.origin !== ESTS_ORIGIN) {
+      throw new Error('Microsoft asks this account to review or add security info before it can sign in. Open https://mysignins.microsoft.com/security-info in a browser, sign in with this account and finish what it asks, then sign in here again.');
+    }
+    this.log.info('saas-web: ESTS security info prompt postponed', {
+      remainingDays: cfg['iRemainingDaysToSkipMfaRegistration'],
+    });
+    const next = await this.postForm(url.toString(), {
+      flowtoken: str(cfg, 'sFT'),
+      ctx: str(cfg, 'sCtx'),
+      canary: str(cfg, 'canary'),
+    }, page.url);
+    return this.followRedirects(next);
   }
 
   private async postKmsi(page: Page): Promise<Page> {
@@ -366,11 +397,22 @@ export class EstsLoginClient {
     });
     try {
       const deadline = this.now() + MFA_TIMEOUT_MS;
+      let lost: ConnectionError | undefined;
       while (this.now() < deadline) {
         await (typed ? Promise.race([this.sleep(MFA_POLL_MS), typed]) : this.sleep(MFA_POLL_MS));
         if (inputError) throw inputError;
         if (code !== undefined) return { code };
-        const last = await this.endAuth(sas, method, { SessionId: began.CorrelationId });
+        let last: SasJson;
+        try {
+          last = await this.endAuth(sas, method, { SessionId: began.CorrelationId });
+          lost = undefined;
+        } catch (e) {
+          // One lost poll says nothing about the approval: ask again.
+          if (!(e instanceof ConnectionError)) throw e;
+          lost = e;
+          this.log.warn('saas-web: ESTS push poll failed, polling on', { error: e.message });
+          continue;
+        }
         const result = last.ResultValue ?? '';
         if (last.Success === true || result === 'Success') return 'approved';
         if (result && result !== 'PendingAuthentication' && !last.Retry) {
@@ -383,6 +425,7 @@ export class EstsLoginClient {
         }
       }
       if (code !== undefined) return { code };
+      if (lost) throw lost;
       throw new Error('MFA push timed out (90s)');
     } finally {
       codeInput?.reset();

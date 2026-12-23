@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   denied or could not be sent. A wrong, expired or reused code is asked for again (3 tries) instead
   of ending the sign-in, a code nobody waits for is refused with a message, and the code request
   carries the challenge's `SessionId`.
+- BC Online sign-in window: a single failed request while the window waits for the push approval
+  ended the sign-in. It now keeps waiting, and a network error names its cause (`ECONNRESET`).
+- BC Online sign-in window: Microsoft's "More information required" page ended the sign-in with
+  "still on Entra (ConvergedProofUpRedirect)". It is now postponed when Microsoft allows that;
+  otherwise the error says where to complete the security info.
 - A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
   selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
   and the FactBoxes showed it. The page now stays on the record it was opened on.

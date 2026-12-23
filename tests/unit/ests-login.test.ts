@@ -804,5 +804,62 @@ describe('EstsLoginClient', () => {
       const r1 = await login(other.ests, answers(code, code));
       expect(isErr(r1) && r1.error.message).toBe('MFA rejected: InvalidSession');
     });
+
+    const netFail = (urlMatch: string): Step => ({
+      urlMatch,
+      status: 200,
+      onCall: () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); },
+    });
+
+    it('one failed poll does not end the wait for the push', async () => {
+      const { ests } = client(scriptedFetch([
+        ...toMfa, push(), netFail('EndAuth'), pending(), netFail('EndAuth'),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
+      ]));
+      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
+    });
+
+    it('polls that fail until the deadline report the network error, retryable', async () => {
+      let now = 0;
+      const { ests } = client(scriptedFetch([...toMfa, push(), ...Array.from({ length: 45 }, () => netFail('EndAuth'))]), {
+        sleep: async (ms) => { now += ms; },
+        now: () => now,
+      });
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toBe('SaaS request failed: fetch failed (ECONNRESET)');
+      expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
+    });
+
+    const proofUp = (over: Record<string, unknown> = {}) =>
+      $config({ pgid: 'ConvergedProofUpRedirect', sFT: 'pft', sCtx: 'pctx', urlPost: 'https://mysignins.microsoft.com/api/post/registerMfaMethods', ...over });
+    const skipUrl = `https://login.microsoftonline.com/${TENANT}/resume?skipmfaregistration=1`;
+    const approved = [push(), sas('EndAuth', { Success: true, ResultValue: 'Success' })];
+    const processTo = (body: string): Step => ({ urlMatch: 'ProcessAuth', method: 'POST', status: 200, body });
+
+    it('postpones the security info page when Microsoft offers it', async () => {
+      let skipBody = new URLSearchParams();
+      const { ests } = client(scriptedFetch([
+        ...toMfa, ...approved,
+        processTo(proofUp({ urlSkipMfaRegistration: skipUrl, iRemainingDaysToSkipMfaRegistration: 14 })),
+        { urlMatch: 'skipmfaregistration=1', method: 'POST', status: 200, body: kmsiHtml(), onCall: (_u, init) => { skipBody = new URLSearchParams(String(init?.body)); } },
+        { urlMatch: '/kmsi', method: 'POST', status: 200, body: formPostHtml() },
+        ...finish.slice(1),
+      ]));
+      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
+      expect(Object.fromEntries(skipBody)).toEqual({ flowtoken: 'pft', ctx: 'pctx', canary: 'can' });
+    });
+
+    it.each([
+      ['has no way to skip', [processTo(proofUp())]],
+      ['points elsewhere', [processTo(proofUp({ urlSkipMfaRegistration: 'https://evil.example/skip' }))]],
+      ['comes back after skipping', [
+        processTo(proofUp({ urlSkipMfaRegistration: skipUrl })),
+        { urlMatch: 'skipmfaregistration=1', status: 200, body: proofUp({ urlSkipMfaRegistration: skipUrl }) },
+      ]],
+    ] as Array<[string, Step[]]>)('names the security info page when it %s', async (_name, steps) => {
+      const { ests } = client(scriptedFetch([...toMfa, ...approved, ...steps]));
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toContain('mysignins.microsoft.com/security-info');
+    });
   });
 });
