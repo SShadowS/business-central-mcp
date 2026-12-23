@@ -12,7 +12,7 @@ import {
 import { redactingLogger } from './redact.js';
 import { fetchWithJar } from './saas-http.js';
 import { type EstsStatus, type SasJson } from './ests-types.js';
-import type { MfaInput } from './otp-gate.js';
+import type { CodeInput } from './otp-gate.js';
 
 const ESTS_ORIGIN = 'https://login.microsoftonline.com';
 const MAX_REDIRECTS = 8;
@@ -36,6 +36,12 @@ interface SasChallenge {
   endUrl: string;
   flowToken: string;
   ctx: string;
+}
+
+/** How the code step starts: with a code already typed, or with why the push is off. */
+interface CodeStart {
+  code?: string;
+  notice?: string;
 }
 
 /** What to tell the user when Entra refused the code itself; undefined for any other failure. */
@@ -88,7 +94,7 @@ export class EstsLoginClient {
     username: string;
     password: string;
     portalUrl: string;
-    mfaInput?: MfaInput;
+    codeInput?: CodeInput;
   }): Promise<Result<void, AuthenticationError>> {
     const saas = parseSaasUrl(opts.portalUrl.replace(/\/+$/, ''));
     if (!saas) {
@@ -97,7 +103,7 @@ export class EstsLoginClient {
     this.log.info('saas-web: ESTS phase=signing-in');
     this.onStatus({ phase: 'signing-in', message: 'Contacting Microsoft sign-in…' });
     try {
-      await this.loginInner(opts.username, opts.password, saas.portalUrl, saas.aadTenantId, opts.mfaInput);
+      await this.loginInner(opts.username, opts.password, saas.portalUrl, saas.aadTenantId, opts.codeInput);
       if (!this.jar.hasPortalAuth()) {
         return err(new AuthenticationError('ESTS finished without a portal session cookie', { nonRetryable: true }));
       }
@@ -125,7 +131,7 @@ export class EstsLoginClient {
     password: string,
     portalUrl: string,
     _aadTenantId: string,
-    mfaInput?: MfaInput,
+    codeInput?: CodeInput,
   ): Promise<void> {
     let page = await this.request(portalUrl);
     page = await this.followRedirects(page);
@@ -133,7 +139,7 @@ export class EstsLoginClient {
     // past the password, #67): authorize answers the form_post to /remote-sign-in, not
     // the login page. Skip the password flow; the finish below posts it.
     const sso = extractForm(page.html);
-    if (!sso || !isRemoteSignIn(sso)) page = await this.signInWithPassword(page, username, password, mfaInput);
+    if (!sso || !isRemoteSignIn(sso)) page = await this.signInWithPassword(page, username, password, codeInput);
 
     const signed = extractForm(page.html);
     if (signed && isRemoteSignIn(signed)) {
@@ -154,7 +160,7 @@ export class EstsLoginClient {
     page: Page,
     username: string,
     password: string,
-    mfaInput?: MfaInput,
+    codeInput?: CodeInput,
   ): Promise<Page> {
     if (!page.url.includes('login.microsoftonline.com') && !parseConfig(page.html)) {
       throw new Error('portal did not redirect to Entra authorize');
@@ -214,13 +220,13 @@ export class EstsLoginClient {
       }).toString(),
     });
     page = await this.followRedirects(page);
-    return this.drainInterrupts(page, username, mfaInput);
+    return this.drainInterrupts(page, username, codeInput);
   }
 
   private async drainInterrupts(
     start: Page,
     username: string,
-    mfaInput?: MfaInput,
+    codeInput?: CodeInput,
   ): Promise<Page> {
     let page = start;
     for (let i = 0; i < 10; i++) {
@@ -235,7 +241,7 @@ export class EstsLoginClient {
         continue;
       }
       if (looksLikeMfa(page.html)) {
-        page = await this.completeMfa(page, username, mfaInput);
+        page = await this.completeMfa(page, username, codeInput);
         continue;
       }
       return page;
@@ -262,7 +268,7 @@ export class EstsLoginClient {
   private async completeMfa(
     page: Page,
     username: string,
-    mfaInput?: MfaInput,
+    codeInput?: CodeInput,
   ): Promise<Page> {
     const cfg = parseConfig(page.html);
     if (!cfg) throw new Error('MFA page has no $Config');
@@ -277,28 +283,18 @@ export class EstsLoginClient {
 
     const hasPush = info.proofs.includes('PhoneAppNotification');
     const hasOtp = info.proofs.includes('PhoneAppOTP');
-    let method: string;
-    if (hasPush && hasOtp && mfaInput) {
-      // Ask before BeginAuth: it is what sends the push, and on a shared
-      // account the phone may belong to somebody else.
-      const answer = mfaInput.wait({ push: true });
-      this.onStatus({
-        phase: 'mfa',
-        codeInput: true,
-        pushChoice: true,
-        message: 'No request has been sent to a phone yet.',
-      });
-      const first = await answer;
-      const code = first.kind === 'code' ? first.code : await this.approvePush(sas, mfaInput);
-      method = code === undefined ? 'PhoneAppNotification' : 'PhoneAppOTP';
-      if (code !== undefined) await this.verifyCode(sas, method, mfaInput, code);
-    } else if (hasPush || info.proofs.length === 0) {
-      method = 'PhoneAppNotification';
-      await this.approvePush(sas);
+    let method = hasPush || info.proofs.length === 0
+      ? 'PhoneAppNotification'
+      : hasOtp ? 'PhoneAppOTP' : info.proofs[0]!;
+    if (method === 'PhoneAppNotification') {
+      const push = await this.approvePush(sas, hasOtp ? codeInput : undefined);
+      if (push !== 'approved') {
+        method = 'PhoneAppOTP';
+        await this.verifyCode(sas, method, codeInput!, push);
+      }
     } else {
-      method = hasOtp ? 'PhoneAppOTP' : info.proofs[0]!;
-      if (!mfaInput) throw new Error('MFA code required but no mfaInput was provided');
-      await this.verifyCode(sas, method, mfaInput);
+      if (!codeInput) throw new Error('MFA code required but no codeInput was provided');
+      await this.verifyCode(sas, method, codeInput);
     }
 
     const processed = await this.postForm(processUrl, {
@@ -315,10 +311,12 @@ export class EstsLoginClient {
   }
 
   /**
-   * Sends the push and polls until it is approved. With `codeInput`, a code the
-   * user types meanwhile ends the wait and is returned instead.
+   * Sends the push and polls until it is approved. With `codeInput` the user can
+   * type a code instead: it ends the wait and is returned. A push that could not
+   * be sent or was denied (a shared account's phone may be somebody else's) then
+   * leaves the code field open instead of ending the sign-in.
    */
-  private async approvePush(sas: SasChallenge, codeInput?: MfaInput): Promise<string | undefined> {
+  private async approvePush(sas: SasChallenge, codeInput?: CodeInput): Promise<'approved' | CodeStart> {
     const method = 'PhoneAppNotification';
     this.onStatus({ phase: 'mfa', message: 'Sending the request to Microsoft Authenticator…' });
     // Push needs an auth session to poll (EndAuth's SessionId is
@@ -339,6 +337,7 @@ export class EstsLoginClient {
       await this.sleep(MFA_POLL_MS);
     }
     if (began.Success === false && !began.CorrelationId) {
+      if (codeInput) return { notice: 'The request could not be sent to the phone. Enter a code instead.' };
       if (began.Retry) {
         // A throttle clears in seconds — keep it retryable (no
         // nonRetryable flag), not a terminal auth failure. Today the
@@ -353,8 +352,8 @@ export class EstsLoginClient {
     let code: string | undefined;
     let inputError: Error | undefined;
     // Outlives the push deadline, so that one decides when nobody answers.
-    const typed = codeInput?.wait({ timeoutMs: MFA_TIMEOUT_MS * 2 }).then(
-      (answer) => { if (answer.kind === 'code') code = answer.code; },
+    const typed = codeInput?.wait(MFA_TIMEOUT_MS * 2).then(
+      (given) => { code = given; },
       (e: unknown) => { inputError = e instanceof Error ? e : new Error(String(e)); },
     );
     const entropy = began.Entropy !== undefined && began.Entropy !== '' ? String(began.Entropy) : '';
@@ -370,15 +369,20 @@ export class EstsLoginClient {
       while (this.now() < deadline) {
         await (typed ? Promise.race([this.sleep(MFA_POLL_MS), typed]) : this.sleep(MFA_POLL_MS));
         if (inputError) throw inputError;
-        if (code !== undefined) return code;
+        if (code !== undefined) return { code };
         const last = await this.endAuth(sas, method, { SessionId: began.CorrelationId });
         const result = last.ResultValue ?? '';
-        if (last.Success === true || result === 'Success') return undefined;
+        if (last.Success === true || result === 'Success') return 'approved';
         if (result && result !== 'PendingAuthentication' && !last.Retry) {
+          if (codeInput) {
+            return code !== undefined
+              ? { code }
+              : { notice: `The request was not approved (${result}). Enter a code instead.` };
+          }
           throw new Error(`MFA EndAuth: ${result} ${last.Message ?? ''}`);
         }
       }
-      if (code !== undefined) return code;
+      if (code !== undefined) return { code };
       throw new Error('MFA push timed out (90s)');
     } finally {
       codeInput?.reset();
@@ -389,8 +393,8 @@ export class EstsLoginClient {
   private async verifyCode(
     sas: SasChallenge,
     method: string,
-    mfaInput: MfaInput,
-    firstCode?: string,
+    codeInput: CodeInput,
+    start: CodeStart = {},
   ): Promise<void> {
     // A single ungated BeginAuth: a failed or throttled one must not dead-end
     // the flow; the code prompt plus EndAuth judge the sign-in.
@@ -398,14 +402,13 @@ export class EstsLoginClient {
     const prompt = method === 'OneWaySMS'
       ? 'Enter the code sent to your phone'
       : 'Enter the current code from your authenticator app or password manager';
-    let code = firstCode;
-    let codeError: string | undefined;
+    let code = start.code;
+    let codeError = start.notice;
     for (let attempt = 1; ; attempt++) {
       if (code === undefined) {
-        const answer = mfaInput.wait();
+        const answer = codeInput.wait();
         this.onStatus({ phase: 'mfa', codeInput: true, codeError, message: prompt });
-        const given = await answer;
-        code = given.kind === 'code' ? given.code : '';
+        code = await answer;
       }
       if (!code) throw new Error('empty MFA code');
       this.onStatus({ phase: 'mfa', message: 'Checking the code…' });

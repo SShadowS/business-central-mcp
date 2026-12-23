@@ -401,8 +401,8 @@ describe('LoginWindow', () => {
       timeoutMs: 8_000,
       closeDelayMs: 8_000,
       logger: createNullLogger(),
-      loginFn: async ({ mfaInput }) => {
-        otpWait = mfaInput!.wait();
+      loginFn: async ({ codeInput }) => {
+        otpWait = codeInput!.wait();
         try {
           await otpWait;
           return ok(undefined);
@@ -427,7 +427,7 @@ describe('LoginWindow', () => {
     await expect(otpWait).rejects.toThrow();
   });
 
-  it('takes a code or a push only while one is awaited, and says so otherwise', async () => {
+  it('takes a code only while one is awaited, and says so otherwise', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-login-mfa-'));
     dirs.push(dir);
     let opened = '';
@@ -442,9 +442,9 @@ describe('LoginWindow', () => {
       timeoutMs: 8_000,
       closeDelayMs: 100,
       logger: createNullLogger(),
-      loginFn: async ({ mfaInput }) => {
-        got.push(await mfaInput!.wait({ push: true }));
-        got.push(await mfaInput!.wait());
+      loginFn: async ({ codeInput }) => {
+        got.push(await codeInput!.wait());
+        got.push(await codeInput!.wait());
         await new Promise<void>((resolve) => { release = resolve; });
         return ok(undefined);
       },
@@ -465,11 +465,10 @@ describe('LoginWindow', () => {
     expect(await post('/mfa-code', { code: '123456' })).toMatchObject({ status: 409, body: { message: expect.stringContaining('not used') as string } });
     await post('/login', { username: 'u@t.com', password: 'x' });
     expect((await post('/mfa-code', { code: 'abc' })).status).toBe(400);
-    expect((await post('/mfa-push', {})).status).toBe(202);
-    expect((await post('/mfa-push', {})).status).toBe(409);
+    expect((await post('/mfa-code', { code: '654321' })).status).toBe(202);
     expect((await post('/mfa-code', { code: '123 456' })).status).toBe(202);
     expect((await post('/mfa-code', { code: '123456' })).status).toBe(409);
-    expect(got).toEqual([{ kind: 'push' }, { kind: 'code', code: '123456' }]);
+    expect(got).toEqual(['654321', '123456']);
     release();
     expect(isOk(await runP)).toBe(true);
   });

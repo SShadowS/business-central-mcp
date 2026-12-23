@@ -4,8 +4,6 @@ export type EstsStatus = {
   message?: string;
   /** phase 'mfa': a typed code is accepted now. */
   codeInput?: boolean;
-  /** phase 'mfa': the user may ask for a push; none has been sent yet. */
-  pushChoice?: boolean;
   /** phase 'mfa': a push is out and waits for approval. */
   pushWaiting?: boolean;
   /** phase 'mfa': why the last code was refused. */

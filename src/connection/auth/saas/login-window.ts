@@ -12,7 +12,7 @@ import { CookieJar } from './cookie-jar.js';
 import { FileCookieStore, saasCookieStorePath } from './cookie-store.js';
 import { EstsLoginClient } from './ests-login.js';
 import { renderLoginPage } from './login-page.js';
-import { OtpGate, type MfaAnswer, type MfaInput } from './otp-gate.js';
+import { OtpGate, type CodeInput } from './otp-gate.js';
 import type { BrowserOpener } from './browser-opener.js';
 import type { EstsStatus } from './ests-types.js';
 
@@ -36,7 +36,7 @@ export type LoginWindowResult = Result<
 export type LoginFn = (opts: {
   username: string;
   password: string;
-  mfaInput?: MfaInput;
+  codeInput?: CodeInput;
 }) => Promise<Result<void, AuthenticationError>>;
 
 export interface LoginWindowOptions {
@@ -101,7 +101,7 @@ export class LoginWindow {
         username: loginOpts.username,
         password: loginOpts.password,
         portalUrl: opts.portalUrl,
-        mfaInput: loginOpts.mfaInput,
+        codeInput: loginOpts.codeInput,
       });
     });
   }
@@ -284,7 +284,6 @@ export class LoginWindow {
         entropy: this.status.entropy,
         message: this.status.message,
         codeInput: this.status.codeInput === true,
-        pushChoice: this.status.pushChoice === true,
         pushWaiting: this.status.pushWaiting === true,
         codeError: this.status.codeError,
         busy: this.status.busy === true,
@@ -308,11 +307,6 @@ export class LoginWindow {
 
     if (req.method === 'POST' && url.pathname === '/mfa-code') {
       await this.handleMfaCode(req, res);
-      return;
-    }
-
-    if (req.method === 'POST' && url.pathname === '/mfa-push') {
-      this.answerMfa(res, { kind: 'push' }, 'A request cannot be sent right now.');
       return;
     }
 
@@ -346,7 +340,7 @@ export class LoginWindow {
     const result = await this.loginFn({
       username,
       password,
-      mfaInput: gate,
+      codeInput: gate,
     });
     password = '';
     body.password = '';
@@ -380,13 +374,9 @@ export class LoginWindow {
       this.json(res, 400, { message: 'Enter the 6 digits of the code.' });
       return;
     }
-    this.answerMfa(res, { kind: 'code', code }, 'The code was not used: no code is expected right now.');
-  }
-
-  /** An answer nobody waits for is refused out loud, never dropped. */
-  private answerMfa(res: ServerResponse, answer: MfaAnswer, refusal: string): void {
-    if (this.otp.provide(answer)) this.json(res, 202, { ok: true });
-    else this.json(res, 409, { message: refusal });
+    // A code nobody waits for is refused out loud, never dropped.
+    if (this.otp.provide(code)) this.json(res, 202, { ok: true });
+    else this.json(res, 409, { message: 'The code was not used: no code is expected right now.' });
   }
 
   private json(res: ServerResponse, code: number, body: unknown): void {

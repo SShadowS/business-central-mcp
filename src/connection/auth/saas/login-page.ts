@@ -57,7 +57,6 @@ export function renderLoginPage(usernamePrefill: string): string {
     }
     .hint { color: #605e5c; }
     #err, #codeErr { color: #a4262c; }
-    button.link { background: none; color: #0078d4; font-weight: 400; margin-top: 8px; }
     #totp { text-align: center; font-size: 20px; letter-spacing: 3px; }
   </style>
 </head>
@@ -86,7 +85,6 @@ export function renderLoginPage(usernamePrefill: string): string {
         <input id="totp" name="code" type="text" inputmode="numeric" autocomplete="one-time-code">
         <button type="submit" id="codeGo">Submit code</button>
       </form>
-      <button type="button" class="link" id="pushGo">Send a request to Microsoft Authenticator instead</button>
       <p id="codeErr" role="alert"></p>
       <p class="hint" id="mfaMsg">Waiting…</p>
     </div>
@@ -114,7 +112,6 @@ export function renderLoginPage(usernamePrefill: string): string {
     const totp = document.getElementById('totp');
     const totpHint = document.getElementById('totpHint');
     const codeGo = document.getElementById('codeGo');
-    const pushGo = document.getElementById('pushGo');
     const codeErr = document.getElementById('codeErr');
     const go = document.getElementById('go');
 
@@ -151,14 +148,14 @@ export function renderLoginPage(usernamePrefill: string): string {
       entropy.textContent = s.entropy || '';
       entropy.style.display = entropyHint.style.display = s.entropy ? 'block' : 'none';
       totpBox.style.display = s.codeInput ? 'block' : 'none';
-      pushGo.style.display = s.pushChoice ? 'block' : 'none';
       mfaMsg.textContent = s.message || '';
       codeErr.textContent = answerError || s.codeError || '';
       mfaTitle.textContent = s.pushWaiting ? 'Approve in Authenticator' : 'Verify your identity';
       totpHint.textContent = s.pushWaiting
-        ? 'Or enter a code from your authenticator app or password manager'
+        ? 'Or enter a 6-digit code from an app or password manager'
         : 'Enter the 6-digit code';
-      if (s.codeInput && !codeShown) totp.focus();
+      // Not beside a push number, which would invite typing it here.
+      if (s.codeInput && !codeShown && (!s.pushWaiting || answerError)) totp.focus();
       codeShown = s.codeInput;
     }
 
@@ -237,20 +234,14 @@ export function renderLoginPage(usernamePrefill: string): string {
       e.preventDefault();
       const code = totp.value;
       totp.value = '';
-      await answerMfa('/mfa-code', { code });
-    });
-
-    pushGo.addEventListener('click', () => answerMfa('/mfa-push', {}));
-
-    async function answerMfa(path, body) {
       answerError = '';
       codeErr.textContent = '';
-      codeGo.disabled = pushGo.disabled = true;
+      codeGo.disabled = true;
       try {
-        const r = await fetch(path + q, {
+        const r = await fetch('/mfa-code' + q, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ code }),
         });
         if (!r.ok) {
           const s = await r.json().catch(() => ({}));
@@ -260,11 +251,11 @@ export function renderLoginPage(usernamePrefill: string): string {
       } catch {
         serverGone();
       } finally {
-        codeGo.disabled = pushGo.disabled = false;
+        codeGo.disabled = false;
       }
       codeShown = false; // refocus the code field for the next try
       if (polling) poll();
-    }
+    });
   </script>
 </body>
 </html>`;
