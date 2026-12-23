@@ -133,7 +133,7 @@ async function main() {
 
     const readData = new ReadDataOperation(dataService, filterService, sortService, pageContextRepo, new AddInScriptScanner(httpClient, connectionFactory.httpBaseUrl, logger));
     const operations: Operations = {
-      openPage: new OpenPageOperation(pageService, { readData, filters: filterService }),
+      openPage: new OpenPageOperation(pageService, { readData, filters: filterService, logger }),
       readData,
       writeData: new WriteDataOperation(dataService, pageContextRepo),
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),

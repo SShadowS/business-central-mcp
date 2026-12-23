@@ -25,7 +25,8 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import type { Section } from '../../src/protocol/section-dto.js';
 import { loadConfig } from '../../src/core/config.js';
@@ -59,7 +60,7 @@ describe('Role Center cues live (BC28 BUSINESS MANAGER)', () => {
     const pageService = new PageService(session, repo, logger);
     const actionService = new ActionService(session, repo, logger);
     const navigationService = new NavigationService(session, repo, logger);
-    openPage = new OpenPageOperation(pageService);
+    openPage = makeOpenPage(session, repo, pageService);
     const cfg = loadConfig();
     executeAction = new ExecuteActionOperation(actionService, repo, navigationService, stubDownloadService(logger), cfg.bc.maxSelection);
   }, 60_000);

@@ -10,7 +10,8 @@ import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { createNullLogger } from '../../src/core/logger.js';
-import { ok } from '../../src/core/result.js';
+import { err, ok } from '../../src/core/result.js';
+import { ProtocolError } from '../../src/core/errors.js';
 import { OpenPageSchema, OpenPageOutputSchema } from '../../src/mcp/schemas.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -38,11 +39,11 @@ function setup(filterAnswer: BCEvent[], opened: BCEvent | BCEvent[] = list) {
     }),
   };
   const repo = new PageContextRepository();
-  const logger = createNullLogger();
+  const logger = { ...createNullLogger(), warn: vi.fn() };
   const pages = new PageService(session as never, repo, logger);
   const filters = new FilterService(session as never, repo, logger);
   const readData = new ReadDataOperation(new DataService(session as never, repo, logger), filters, new SortService(session as never, repo, logger), repo);
-  return { op: new OpenPageOperation(pages, { readData, filters }), repo, sent };
+  return { op: new OpenPageOperation(pages, { readData, filters, logger }), repo, sent, session, filters, logger };
 }
 const isFiltered: BCEvent = { type: 'PropertyChanged', formId: 'L1', controlPath: 'server:c[0]/co[0]', changes: { IsFiltered: true } } as BCEvent;
 const EH = [{ column: 'No.', value: 'EH' }];
@@ -125,6 +126,28 @@ describe('bc_open_page with filters and columns', () => {
     const plain = setup([line('EH'), isFiltered, loaded([row('EH', 'Esther')])]);
     await plain.op.execute({ pageId: '5201', filters: EH });
     expect(filterCalls(plain.sent)).toEqual(['Filter1']);
+  });
+
+  // LogicalForm.HasFiltersApplied is also true for a page that is no List and has one row.
+  it('a card with HasFiltersApplied gets the error about its filters, not about clearing them', async () => {
+    const card = { type: 'FormCreated', formId: 'L1', isReload: false, controlTree: { t: 'lf', ServerId: 'L1', PageType: 0, Caption: 'Employee Card', HasFiltersApplied: true, Children: [{ t: 'sc', Caption: 'No.', StringValue: 'AH' }] } } as BCEvent;
+    const { op, sent } = setup([], card);
+    const r = await op.execute({ pageId: '5200', filters: EH });
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining('no rows to filter') } });
+    expect(sent.filter(x => x.startsWith('Filter'))).toEqual([]);
+  });
+
+  it('logs a cleanup that fails, returns the filter error, and forgets the closed page', async () => {
+    const { op, session, filters, logger, repo } = setup([]);
+    const answer = session.invoke.getMockImplementation()!;
+    session.invoke.mockImplementation(async (i) => (i.type === 'Filter' && i.filterOperation !== 1 || i.type === 'CloseForm'
+      ? err(new ProtocolError(`${i.type} failed`)) as never : answer(i)));
+    const r = await op.execute({ pageId: '5201', filters: EH });
+    expect(r).toMatchObject({ ok: false, error: { message: expect.stringContaining('no filter line') } });
+    expect(logger.warn.mock.calls.flat().filter(m => /Page 5201/.test(String(m)))).toEqual([
+      expect.stringContaining('Filter failed'), expect.stringContaining('CloseForm failed')]);
+    expect((filters as unknown as { filtered: Set<string> }).filtered.size).toBe(0);
+    expect(repo.listPageContextIds()).toEqual([]);
   });
 
   it('an Error elsewhere (a FactBox failing on the new row) does not fail a filter that ran', async () => {

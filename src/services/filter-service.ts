@@ -133,9 +133,10 @@ const refilled = (events: readonly BCEvent[], repeaterPath: string, formId: stri
   events.some(e => e.type === 'DataLoaded' && !e.currentRowOnly && e.controlPath === repeaterPath && ownForm(e) === formId);
 
 /**
- * BC says the list is filtered: the column's `IsFiltered`, or a new `UserFilter` on the form (a
- * second filter on a filtered column changes only that). A refill alone does not prove it (see
- * `dropped`).
+ * BC says the list is filtered: the column's `IsFiltered`, or a new `UserFilter` on the form. A
+ * refill alone does not prove it (see `dropped`). `UserFilter` is BC 29 only (live BC Online 29.x: a
+ * second filter on a filtered column changes only that); BC 28's LogicalFormObserver has no such
+ * property (decompiled 28.0), so there the column's `IsFiltered` is the only proof (not run live).
  */
 const reportsFilter = (events: readonly BCEvent[], columnPath: string, formId: string) =>
   events.some(e => e.type === 'PropertyChanged' && ownForm(e) === formId
@@ -169,7 +170,9 @@ export class FilterService {
    * `mustNarrow`: fail unless BC shows it filtered the list. A value BC cannot use is a warning on
    * the filter otherwise, and BC skips the filter without a word when the current row cannot be
    * left (`OnFilterLineValueChangedCore` -> `CanExecuteFilter`), so the rows stay unfiltered. For
-   * a caller that must not pass unfiltered rows on (bc_open_page).
+   * a caller that must not pass unfiltered rows on (bc_open_page). bc_read_data leaves it off on
+   * purpose: its caller holds an open page and gets BC's own answer, 0 rows with the warning in
+   * `validationWarnings`; bc_open_page has no page to hand back, so there the value is an error.
    */
   async applyFilters(pageContextId: string, filters: Filter[], sectionId?: string, keyBy?: KeyBy, answers: BCEvent[] = [], mustNarrow = false): Promise<Result<PageContext, BCError>> {
     const ctx = this.repo.get(pageContextId);
@@ -306,6 +309,12 @@ export class FilterService {
   /** True when this session added a filter to the page context that clearFilters has not removed. */
   hasFilters(pageContextId: string): boolean {
     return this.filtered.has(pageContextId);
+  }
+
+  /** Drops what is kept for a page context that is gone, also when its filters could not be cleared. */
+  forget(pageContextId: string): void {
+    this.filtered.delete(pageContextId);
+    for (const key of this.active.keys()) if (key.startsWith(`${pageContextId}|`)) this.active.delete(key);
   }
 
   /** The filters this session applied to the section that clearFilters has not removed, in order. */

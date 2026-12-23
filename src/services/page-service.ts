@@ -24,6 +24,9 @@ export interface OpenedPageContext extends PageContext, Answers {}
 // re-exported here for existing importers.
 export { DEFAULT_AUTO_LOAD_SECTIONS };
 
+/** BC's own range for a page id ("Parameter id must be a valid number between 1 and 2147483647"). */
+const isPageIdInRange = (pageId: string): boolean => /^\d+$/.test(pageId) && Number(pageId) >= 1 && Number(pageId) <= 2147483647;
+
 export class PageService {
   private readonly autoLoadSections: readonly SectionKind[];
   private readonly childFormHydration: ChildFormHydrationStrategy;
@@ -63,9 +66,12 @@ export class PageService {
       if (m.includes('NavPageBuildErrorException') && /was not found/i.test(m)) {
         return err(new PageNotFoundError(pageId));
       }
-      // Text that is no bookmark at all (live BC Online 29.x); BC's own message says nothing.
-      if (options?.bookmark && m.includes('ExtendedUriFormatException')) {
-        return err(new InputValidationError([{ path: 'bookmark', message: `BC cannot read '${options.bookmark}' as a bookmark, so no page was opened. Take a bookmark from a row bc_open_page or bc_read_data returned, or URL-decode the one from a Business Central link` }]));
+      // Text that is no bookmark at all (live BC Online 29.x; BC 28 answers with an error dialog,
+      // below). BC wraps every FormActivatorException in this one (decompiled 28.0
+      // NavPropertyBagInvokedActionBase), a page id out of range included, so that is left to BC's
+      // own message, and BC's text is kept here.
+      if (options?.bookmark && isPageIdInRange(pageId) && m.includes('ExtendedUriFormatException')) {
+        return err(new InputValidationError([{ path: 'bookmark', message: `BC could not open page ${pageId} with the bookmark '${options.bookmark}', most likely because it is no bookmark. Take one from a row bc_open_page or bc_read_data returned, or URL-decode the one from a Business Central link. BC says: ${m}` }]));
       }
       return result;
     }

@@ -27,7 +27,7 @@ describe('bc_open_page with filters and columns (integration)', () => {
     const filters = new FilterService(session, repo, logger);
     const readData = new ReadDataOperation(new DataService(session, repo, logger), filters, new SortService(session, repo, logger), repo);
     close = new ClosePageOperation(pages, repo, filters);
-    open = new OpenPageOperation(pages, { readData, filters });
+    open = new OpenPageOperation(pages, { readData, filters, logger });
   }, 60_000);
   afterAll(async () => { if (lease) await integrationPool.checkIn(lease, { poisoned: !lease.session.isAlive }); });
 
@@ -50,7 +50,8 @@ describe('bc_open_page with filters and columns (integration)', () => {
   it('an error while opening is BC\'s error, and leaves no dialog behind (#105)', async () => {
     const r = await open.execute({ pageId: '21', bookmark: 'not-a-bookmark' });
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error.code, r.ok ? '' : r.error.message).toBe('BUSINESS_ERROR');
+    // BC 28 answers with an error dialog, BC 29 (live, BC Online) with ExtendedUriFormatException.
+    expect(['BUSINESS_ERROR', 'INPUT_VALIDATION_ERROR'], r.ok ? '' : r.error.message).toContain(!r.ok && r.error.code);
     expect(lease.session.modalStackSnapshot()).toEqual([]);
     expect(repo.listPageContextIds()).toEqual([]);
   }, 60_000);

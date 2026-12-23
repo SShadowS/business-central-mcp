@@ -2,7 +2,8 @@ import { isOk, ok, err, type Result } from '../core/result.js';
 import { CardPartStubError, ProtocolError, type BCError } from '../core/errors.js';
 import type { ReadDataOperation } from './read-data.js';
 import type { FilterService } from '../services/filter-service.js';
-import { sectionIdFor } from '../protocol/section-resolver.js';
+import type { Logger } from '../core/logger.js';
+import { resolveSection, sectionIdFor } from '../protocol/section-resolver.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type { Answers, OpenedDialog, ShownMessage } from '../protocol/mutation-result.js';
 import type { OpenedPageContext, PageService } from '../services/page-service.js';
@@ -69,13 +70,12 @@ export interface OpenPageOutput {
 export class OpenPageOperation {
   constructor(
     private readonly pageService: PageService,
-    /** Needed for `filters` / `columns`; without it a call that passes them is refused. */
-    private readonly narrowing?: { readData: ReadDataOperation; filters: FilterService },
+    /** For `filters` / `columns`. */
+    private readonly narrowing: { readData: ReadDataOperation; filters: FilterService; logger: Logger },
   ) {}
 
   async execute(input: OpenPageInput): Promise<Result<OpenPageOutput, BCError>> {
     const narrowed = input.filters !== undefined || input.columns !== undefined;
-    if (narrowed && !this.narrowing) return err(new ProtocolError('filters and columns are not available here. Nothing was opened.'));
     const result = await this.pageService.openPage(input.pageId, {
       bookmark: input.bookmark,
       tenantId: input.tenantId,
@@ -107,7 +107,7 @@ export class OpenPageOperation {
       }
     }
 
-    if (narrowed) return this.narrow(ctx, input, this.narrowing!);
+    if (narrowed) return this.narrow(ctx, input);
 
     return ok({
       pageContextId: ctx.pageContextId,
@@ -134,16 +134,18 @@ export class OpenPageOperation {
   private async narrow(
     opened: OpenedPageContext,
     input: OpenPageInput,
-    { readData, filters }: { readData: ReadDataOperation; filters: FilterService },
   ): Promise<Result<OpenPageOutput, BCError>> {
     const { pageContextId } = opened;
+    const { readData, filters, logger } = this.narrowing;
     // BC waits for an answer: filtering now would make the modal recovery close the dialog.
-    if (opened.dialogsOpened.length > 0) return ok(this.withheld(opened, opened));
+    if (opened.dialogsOpened.length > 0) return ok(this.withheld(opened, input.pageId, opened));
     // BC opens a page with the filters this session last left on it (#57). They would narrow the
     // result unasked, and adding one of them again to an Option or Boolean column reports nothing
-    // that proves it (live BC Online 29.x: a second line, no refill), so start from none.
-    const root = this.pageService.getPageContext(pageContextId);
-    const inherited = root?.forms.get(root.rootFormId)?.root.properties.hasFiltersApplied === true;
+    // that proves it (live BC Online 29.x: a second line, no refill), so start from none. Only with
+    // a list in the header: HasFiltersApplied is also true for any page that is no List and has
+    // exactly one row (LogicalForm.HasFiltersApplied), so for a card.
+    const list = resolveSection(opened);
+    const inherited = !('error' in list) && !!list.repeater && list.form.root.properties.hasFiltersApplied === true;
     const read = await readData.execute({
       pageContextId, clearFilters: input.filters !== undefined && inherited, filters: input.filters, columns: input.columns, keyBy: input.keyBy, includeActions: true, requireFilterRefill: true,
     });
@@ -153,16 +155,24 @@ export class OpenPageOperation {
       // active at close for the next open of the page (#57). The caller gets no id for this page,
       // so a dialog on close is answered, not left behind.
       try {
-        if (filters.hasFilters(pageContextId)) await filters.clearFilters(pageContextId);
-        await this.pageService.closePage(pageContextId, { discardChanges: true });
-      } catch { /* the session is gone, and the page with it */ }
+        if (filters.hasFilters(pageContextId)) {
+          const cleared = await filters.clearFilters(pageContextId);
+          if (!isOk(cleared)) logger.warn(`Page ${input.pageId}: clearing its filters failed, so its next open may start filtered: ${cleared.error.message}`);
+        }
+        const closed = await this.pageService.closePage(pageContextId, { discardChanges: true });
+        if (!isOk(closed)) logger.warn(`Page ${input.pageId}: closing it after a failed filter failed: ${closed.error.message}`);
+      } catch (e) {
+        logger.warn(`Page ${input.pageId}: cleanup after a failed filter failed: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        filters.forget(pageContextId);
+      }
       return isOk(read) ? err(new ProtocolError(`Page ${input.pageId} closed while it was being filtered.`)) : read;
     }
     const { section, stateVersion, columnsNotFound } = read.value;
     const answers = { dialogsOpened: read.value.dialogsOpened ?? [], messages: [...opened.messages, ...(read.value.messages ?? [])] };
     // A dialog stopped the filters that were still to come.
-    if (answers.dialogsOpened.length > 0) return ok(this.withheld(ctx, answers));
-    const name = pageName(ctx, ctx.rootFormId) ?? String(ctx.pageType);
+    if (answers.dialogsOpened.length > 0) return ok(this.withheld(ctx, input.pageId, answers));
+    const name = pageName(ctx, ctx.rootFormId) ?? `Page ${input.pageId}`;
     const { cues: _cues, addIns: _addIns, ...header } = section;
     return ok({
       pageContextId,
@@ -178,11 +188,11 @@ export class OpenPageOperation {
   }
 
   /** The page without any rows or fields, when a dialog has to be answered before it can be narrowed. */
-  private withheld(ctx: PageContext, { dialogsOpened, messages }: Answers): OpenPageOutput {
+  private withheld(ctx: PageContext, pageId: string, { dialogsOpened, messages }: Answers): OpenPageOutput {
     return {
       pageContextId: ctx.pageContextId,
       pageType: ctx.pageType,
-      caption: pageName(ctx, ctx.rootFormId) ?? String(ctx.pageType),
+      caption: pageName(ctx, ctx.rootFormId) ?? `Page ${pageId}`,
       isModal: ctx.isModal,
       sections: [],
       otherSections: otherSections(ctx),

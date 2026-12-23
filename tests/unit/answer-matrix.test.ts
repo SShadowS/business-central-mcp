@@ -199,7 +199,7 @@ function run(c: ToolCase, inject?: { at: number; answer: unknown }) {
   const filters = new FilterService(session, repo, logger);
   const readData = new ReadDataOperation(data, filters, new SortService(session, repo, logger), repo);
   const ops = {
-    openPage: new OpenPageOperation(pages, { readData, filters }),
+    openPage: new OpenPageOperation(pages, { readData, filters, logger }),
     readData,
     writeData: new WriteDataOperation(data, repo),
     executeAction: new ExecuteActionOperation(actions, repo, nav, downloads, 100),
