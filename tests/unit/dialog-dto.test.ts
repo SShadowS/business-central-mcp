@@ -124,19 +124,37 @@ describe('PageService.closePage on a failed CloseForm', () => {
     const repo = new PageContextRepository();
     repo.create('pc:card', 'CARD');
     const session = { invoke: vi.fn(async () => answer), removeOpenForm: vi.fn(), modalStackSnapshot: () => [] };
-    return { repo, service: new PageService(session as never, repo, { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never) };
+    return { repo, session, service: new PageService(session as never, repo, { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never) };
   }
 
   it('surfaces the error instead of reporting a close', async () => {
-    const { service } = svc(err(new ProtocolError('WebSocket closed')));
+    const { service, session } = svc(err(new ProtocolError('WebSocket closed')));
     const r = await service.closePage('pc:card');
     expect(r.ok).toBe(false);
+    // Still open as far as we know: untracked, bc_respond_dialog would refuse to answer it.
+    expect(session.removeOpenForm).not.toHaveBeenCalled();
+  });
+
+  it('keeps the confirm and the page tracked when the No on the confirm fails', async () => {
+    const { service, session } = svc(ok([{ type: 'DialogOpened', formId: 'ASK' }]));
+    session.invoke.mockResolvedValueOnce(ok([{ type: 'DialogOpened', formId: 'ASK' }])).mockResolvedValueOnce(err(new ProtocolError('timed out')));
+    const r = await service.closePage('pc:card', { discardChanges: true });
+    expect(r).toMatchObject({ ok: false, error: { message: 'timed out' } });
+    expect(session.removeOpenForm).not.toHaveBeenCalled();
+  });
+
+  it('drops both once the No is answered', async () => {
+    const { service, session } = svc(ok([]));
+    session.invoke.mockResolvedValueOnce(ok([{ type: 'DialogOpened', formId: 'ASK' }]));
+    expect((await service.closePage('pc:card', { discardChanges: true })).ok).toBe(true);
+    expect(session.removeOpenForm.mock.calls.flat()).toEqual(['ASK', 'CARD']);
   });
 
   it('treats FormNotFoundException as already closed', async () => {
-    const { service, repo } = svc(err(new ProtocolError('JSON-RPC error: {"errorType":"Microsoft.Dynamics.Framework.UI.FormNotFoundException"}')));
+    const { service, repo, session } = svc(err(new ProtocolError('JSON-RPC error: {"errorType":"Microsoft.Dynamics.Framework.UI.FormNotFoundException"}')));
     const r = await service.closePage('pc:card');
     expect(r.ok).toBe(true);
+    expect(session.removeOpenForm).toHaveBeenCalledWith('CARD');
     expect(repo.get('pc:card')).toBeUndefined();
   });
 });

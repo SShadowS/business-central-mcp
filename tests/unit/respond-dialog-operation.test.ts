@@ -86,14 +86,31 @@ describe('RespondDialogOperation — dialog not on top', () => {
 
 describe('RespondDialogOperation — dialog no longer open', () => {
   // Live BC 29.0: sending the answer broke every later lookup of the session.
-  it.each(['cancel', 'close'] as const)('refuses "%s", sending nothing', async (response) => {
+  it('refuses an answer, sending nothing', async () => {
     const session = makeSession({ openFormIds: new Set(['root-form-1']) });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
-    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response });
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'cancel' });
     expect(session.invoke).not.toHaveBeenCalled();
     if (result.ok) throw new Error('answered a closed dialog');
     const { error } = toBcErrorBody('bc_respond_dialog', result.error);
     expect(error).toMatchObject({ code: 'DIALOG_NOT_OPEN', category: 'state', retryable: false, details: { dialogFormId: 'dlg1' } });
+  });
+
+  // BC ignores CloseForm on a form it does not have, and our tracking may be wrong.
+  it('still sends "close", and reports the dialog as closed when BC answers nothing', async () => {
+    const session = makeSession({ openFormIds: new Set(['root-form-1']) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'close' });
+    expect(session.invoke.mock.calls.map((c: unknown[]) => c[0])).toEqual([{ type: 'CloseForm', formId: 'dlg1' }]);
+    expect(result).toMatchObject({ ok: true, value: { closed: true, replaySafe: true } });
+  });
+
+  it('does not report a close that a new dialog blocked', async () => {
+    const ask = { type: 'DialogOpened', formId: 'ask', ownerFormId: 'dlg1', controlTree: { t: 'lmd', ServerId: 'ask', MappingHint: 'ConfirmDialog', Message: 'Discard?' } } as BCEvent;
+    const session = makeSession({ openFormIds: new Set(['root-form-1']), invoke: vi.fn(async () => ok([ask])) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'dlg1', response: 'close' });
+    expect(result).toMatchObject({ ok: true, value: { closed: false, requiresDialogResponse: true } });
   });
 });
 

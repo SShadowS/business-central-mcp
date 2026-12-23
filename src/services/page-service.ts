@@ -130,13 +130,20 @@ export class PageService {
     const allEvents: BCEvent[] = [];
     let closeRefused = false;
     let closeError: ProtocolError | undefined;
+    // False when the form is still open as far as we know: it then stays in openFormIds, or
+    // bc_respond_dialog would refuse to answer a dialog BC still shows. FormNotFoundException: BC
+    // already closed the form (InteractionParameterHelper.GetLogicalControl). Any other failure
+    // means the close did not happen: report it, never closed:true.
+    const gone = (result: Result<unknown, ProtocolError>): boolean => {
+      if (isOk(result) || result.error.message.includes('FormNotFoundException')) return true;
+      closeError ??= result.error;
+      return false;
+    };
     try {
       for (const formId of ctx.ownedFormIds) {
         const closeInteraction: CloseFormInteraction = { type: 'CloseForm', formId };
         const result = await this.session.invoke(closeInteraction, (event) => event.type === 'InvokeCompleted');
-        // FormNotFoundException: BC already closed the form (InteractionParameterHelper.GetLogicalControl).
-        // Any other failure means the close did not happen as far as we know: report it, never closed:true.
-        if (!isOk(result) && !result.error.message.includes('FormNotFoundException')) closeError ??= result.error;
+        let closed = gone(result);
         if (isOk(result)) {
           allEvents.push(...result.value);
 
@@ -156,7 +163,8 @@ export class PageService {
                 if (isOk(dismissResult)) {
                   allEvents.push(...dismissResult.value);
                 }
-                this.session.removeOpenForm(event.formId);
+                if (gone(dismissResult)) this.session.removeOpenForm(event.formId);
+                else closed = false; // the dialog still blocks the close
               }
             }
           } else if (result.value.some(e => e.type === 'DialogOpened' && e.formId)) {
@@ -171,7 +179,7 @@ export class PageService {
             break;
           }
         }
-        this.session.removeOpenForm(formId);
+        if (closed) this.session.removeOpenForm(formId);
       }
     } finally {
       // Remove the page context unless a save-changes dialog is now awaiting the

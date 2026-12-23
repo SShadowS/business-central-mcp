@@ -198,7 +198,8 @@ export class DialogNotOnTopError extends ProtocolError {
 /**
  * The dialog to answer is not open: it was answered already, BC closed it with its page, or the
  * id is wrong. Refused here because BC does not just reject it: after InvokeAction on a form it
- * no longer has, it opens later lookups of the session already closed (live BC 29.0).
+ * no longer has, it opens later lookups of the session already closed (live BC 29.0). `close` is
+ * not refused: BC ignores a CloseForm on such a form.
  */
 export class DialogNotOpenError extends ProtocolError {
   constructor(public readonly dialogFormId: string) {
