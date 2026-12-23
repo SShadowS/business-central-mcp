@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_navigate` returned success for a row whose selection raised an error, and lost the text when
   the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
 - `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
+- `bc_read_data` on a FactBox right after `bc_navigate` selected another row could return the
+  previous record's content, without a warning. BC refills FactBoxes a little after the row change;
+  a read of a FactBox, or of another part such as `lines`, now has BC finish that first. It costs
+  one request per read of a part.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
   the session on the next call. A failed `search` returned unfiltered rows, and a
   lookup BC closed as it opened it an empty list; both are now errors.

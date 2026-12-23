@@ -215,6 +215,9 @@ After drill-down opens a card page (FormCreated event), field values are empty. 
 
 Reference: `EditLogicalControl.ObjectValue` reads from `ColumnBinder[RowEntry]` -- empty until `LoadData()` fills the BindingManager.
 
+### Parts Follow a Row Change Later
+A row change on a host only queues a message per linked part (`BindingManagerProviderPort.Send`; the web session's channels are `Async`), and `IdleMessageHandler` works them off after the reply, one part per Idle interaction and `Message` push. Until a part's turn it holds the previous record, so with several FactBoxes the 150 ms quiescence window may not cover them all (BC Online 29: `bc_read_data` on a FactBox right after `bc_navigate` returned the previous record's rows). `FlushChannelsInteractionInvokedHandler` handles what is pending for the root form and the targeted form before and after every interaction and puts it into that reply, so `DataService.refreshPart` sends a `LoadForm` to the part before `bc_read_data` reads it: a no-op on a loaded form, no modality check. `delayed: true` skips the flush (`LoadFormInteractionInput.CanFlushPendingMessages`). Not covered: a part whose provider is another part that is itself still pending, and page background tasks. Decompiled 29.2. Tests: `tests/unit/read-part-after-row-change.test.ts`.
+
 ### SaveValue Echo Behavior and Write Status
 BC DOES echo back validated/formatted field values as `PropertyChanged` events after `SaveValue`. No client-intent patches needed. What the echo means (decompiled BC 28.0 `Microsoft.Dynamics.Framework.UI`):
 - `LogicalControlObserver.BeforeGetChanges` compares the control's value with the value it last reported and registers `StringValue`/`ObjectValue` only when it differs: a changed value is echoed, rewriting the current value is not.

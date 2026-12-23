@@ -2,7 +2,7 @@ import { ok, err, isErr, type Result } from '../core/result.js';
 import { BusinessError, InvalidBookmarkError, InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction } from '../protocol/types.js';
+import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction, LoadFormInteraction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import { resolveSection, type ResolvedSection } from '../protocol/section-resolver.js';
 import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVisibility as treeGroupVisibility, resolveField, resolveColumn, unresolvedName, columnName, findField, fieldName as nameOf, type KeyBy } from '../protocol/form-views.js';
@@ -401,6 +401,31 @@ export class DataService {
       caption: t.caption,
       fields: t.fields.map(f => fieldNodeToControlField(resolved.form.root, f, keyBy)),
     })));
+  }
+
+  /**
+   * Bring a hosted part (FactBox, lines, subpage) up to date with its host before it is read.
+   * After a row change on the host BC refills each linked part on its own idle time, one part
+   * per push, so for a while the part still holds the previous record. BC handles what is
+   * pending for a form as part of any request aimed at it and answers with the changes
+   * (decompiled FlushChannelsInteractionInvokedHandler). LoadForm is such a request, does nothing
+   * else on a loaded form and is allowed under an open dialog. Not with `delayed: true`, which
+   * skips the flush (LoadFormInteractionInput). Sends nothing for the page's own form.
+   */
+  async refreshPart(pageContextId: string, sectionId: string | undefined, answers: BCEvent[]): Promise<Result<void, BCError>> {
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    const resolved = resolveSection(ctx, sectionId);
+    // An unknown or closed section: the read itself says so.
+    if ('error' in resolved || resolved.form.formId === ctx.rootFormId) return ok(undefined);
+
+    const interaction: LoadFormInteraction = { type: 'LoadForm', formId: resolved.form.formId, loadData: true, delayed: false, openForm: true };
+    const result = await this.session.invoke(interaction, (event) => event.type === 'InvokeCompleted');
+    if (isErr(result)) return result;
+    this.repo.applyToPage(pageContextId, result.value);
+    answers.push(...result.value);
+    const raised = raisedError(result.value);
+    return raised ? err(raised) : ok(undefined);
   }
 
   /**
