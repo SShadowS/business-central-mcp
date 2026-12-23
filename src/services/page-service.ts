@@ -13,7 +13,6 @@ import type {
 import { SystemAction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
-import { repeaters as treeRepeaters } from '../protocol/form-views.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
 
 export interface ClosePageResult {
@@ -141,11 +140,8 @@ export class PageService {
     const beside = events.filter(e => e !== dialogOpened);
     if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
     // A null Bookmark is left out of the reply and reported later (LogicalFormSerializer,
-    // LogicalFormObserver), so it can come with the parts. Checked again only then, and only on a
-    // page without a list of its own: loading a list's FactBoxes selects a row, which moves the
-    // form's bookmark (live BC Online 29: pages 10 and 5201 opened on any row but the first).
-    const rootTree = this.repo.get(pageContextId)?.forms.get(formId)?.root;
-    if (!namedAtOnce && rootTree && treeRepeaters(rootTree).size === 0) {
+    // LogicalFormObserver), so it can come with the parts. Checked again only then.
+    if (!namedAtOnce) {
       const landedLater = await refuseOtherRecord();
       if (landedLater) return err(landedLater);
     }
