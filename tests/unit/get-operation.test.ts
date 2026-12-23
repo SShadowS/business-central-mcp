@@ -7,7 +7,7 @@ import { createTargetDescriber } from '../../src/operations/target-descriptor.js
 import { OperationLedger, digestInput } from '../../src/mcp/operation-ledger.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { err, ok } from '../../src/core/result.js';
-import { BusinessError } from '../../src/core/errors.js';
+import { BusinessError, RecordNotFoundError } from '../../src/core/errors.js';
 import type { PageService } from '../../src/services/page-service.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -191,13 +191,15 @@ describe('GetOperationOperation', () => {
   });
 
   it('reports a deleted card record instead of reading back the record BC landed on', async () => {
-    // Live cronus29: a fully posted order's bookmark opened the NEXT order, no error.
+    // Live cronus29: a fully posted order's bookmark opened the NEXT order, no error; openPage
+    // closes that page and returns RecordNotFoundError.
     await recordCard('deleted', 'BMC', { 'Address 2': 'X' });
     const { op, pageService } = opWith(cardRepo('BMNEXT', 'other'), 'CRONUS', false, CARD);
+    pageService.openPage.mockResolvedValueOnce(err(new RecordNotFoundError('21', 'BMC')) as never);
     const r = await op.execute({ operationId: 'deleted' });
     expect(r.ok && r.value.readBackError?.code).toBe('RECORD_NOT_OPENED');
     expect(r.ok && r.value.readBack).toBeUndefined();
-    expect(pageService.closePage).toHaveBeenCalled();
+    expect(pageService.closePage).not.toHaveBeenCalled();
   });
 
   it('reads a document target back with its lines, so a posting shows in the evidence', async () => {
