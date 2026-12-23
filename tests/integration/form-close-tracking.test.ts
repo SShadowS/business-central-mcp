@@ -14,7 +14,8 @@ import type { BCSession } from '../../src/session/bc-session.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { unwrap } from '../../src/core/result.js';
@@ -53,7 +54,7 @@ describe('form close tracking (integration)', () => {
     pageService = new PageService(session, repo, logger);
     dataService = new DataService(session, repo, logger);
     const downloads = stubDownloadService(logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     runReportOp = new RunReportOperation(session, repo, downloads);
     respondDialogOp = new RespondDialogOperation(session, repo, downloads);
   }, 60_000);
@@ -120,7 +121,7 @@ describe('form close tracking on a Role Center (integration)', () => {
     const pageService = new PageService(session, repo, createNullLogger());
     const { closes, restore } = captureFormClosed(session);
     try {
-      const rc = unwrap(await new OpenPageOperation(pageService).execute({ pageId: '9022' }));
+      const rc = unwrap(await makeOpenPage(session, repo, pageService).execute({ pageId: '9022' }));
       expect(rc.pageType).toBe('RoleCenter');
       const ctx = repo.get(rc.pageContextId)!;
       expect(ctx.forms.size).toBeGreaterThan(1);

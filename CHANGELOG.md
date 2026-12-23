@@ -24,9 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_read_data` returns `validationWarnings` when BC rejects a filter value, e.g. "abc" on a
   number column. The rows came back as if the filter had worked.
 - `dialogsOpened` on `bc_open_page`, and on `bc_read_data` when BC asked something.
+- `bc_open_page` takes `filters` and `columns`, so a list opens on the rows and columns you need
+  instead of returning everything first. The result then holds only the header section, without
+  cues, add-in data or record-based captions; the other sections are listed in `otherSections`
+  without content (a FactBox loads for the record BC had selected before the filter). If BC does not take a
+  filter, the page is closed and only the error is returned.
 
 ### Changed
 
+- `bc_read_data` refuses two filters on the same column in one call. BC keeps one filter per
+  column, so the last one won and returned rows the first excluded. Combine them in one value:
+  `1002..1005&1003`.
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
@@ -95,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+- A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
+  unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
+  fails and lists the accepted values.
+- `bc_open_page` with text that is no bookmark failed with an unspecific `PROTOCOL_ERROR`; it is
+  now refused as an invalid argument that says so.
 - `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
   always on list lines, even when BC kept the old value or stored another one. It is now always
   the value BC holds after the call.
