@@ -14,7 +14,8 @@ import { DataService } from '../../src/services/data-service.js';
 import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
 import { LookupService } from '../../src/services/lookup-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
 import { LookupOperation } from '../../src/operations/lookup.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
@@ -34,7 +35,7 @@ describe('keyBy designName live (BC28)', () => {
     const logger = createNullLogger();
     const repo = new PageContextRepository();
     pageService = new PageService(session, repo, logger);
-    openPage = new OpenPageOperation(pageService);
+    openPage = makeOpenPage(session, repo, pageService);
     readData = new ReadDataOperation(new DataService(session, repo, logger), new FilterService(session, repo, logger), new SortService(session, repo, logger), repo);
     lookup = new LookupOperation(new LookupService(session, repo, logger));
   }, 60_000);

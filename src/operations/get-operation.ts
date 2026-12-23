@@ -1,5 +1,5 @@
 import { isErr, ok, err, type Result } from '../core/result.js';
-import { BusinessError, InputValidationError, type BCError } from '../core/errors.js';
+import { BusinessError, RecordNotFoundError, InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import { buildSection } from '../protocol/section-dto.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
@@ -26,7 +26,7 @@ export interface ReadBack {
   keyFields?: Array<{ fieldNo: number; caption: string; value: string | null; source?: 'bookmark' }>;
   /** Card-shape: the written fields (plus the leading-field fallback identity on unbound forms), caption -> value (null = not on the page). */
   fields?: Record<string, string | null>;
-  /** List-shape: the targeted row's current cells; null when the row is gone (e.g. deleted). */
+  /** List-shape: the targeted row's current cells; null when the page opened without naming another record but does not show the row. */
   row?: { bookmark: string; cells: Record<string, unknown> } | null;
   /**
    * Document-shape (a header target on a page with a lines subpage): the loaded
@@ -93,6 +93,12 @@ export class GetOperationOperation {
     if (isErr(opened)) {
       // A bookmark BC cannot open (record deleted, wrong table) answers with an error dialog
       // instead of the page (live cronus28/29), which openPage returns as BusinessError.
+      // A list target too: landing on another row does not prove that this one is gone (a filter
+      // can leave it out), so no `row: null` with an evidence hash. Where a list refuses the
+      // bookmark, it answers with BusinessError below (live BC 29.0, page 22).
+      if (opened.error instanceof RecordNotFoundError) {
+        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `The recorded record (bookmark ${bookmark}) is not available on page ${pageId} any more: BC opened a different one. A posting that fully ships and invoices a document deletes it, and so does a Delete.` } });
+      }
       if (!(opened.error instanceof BusinessError)) return opened;
       return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}). BC says: ${opened.error.bcText}` } });
     }
@@ -101,12 +107,6 @@ export class GetOperationOperation {
       // Any other modal in place of the page (e.g. a confirm from OnOpenPage).
       if (ctx.isModal) {
         return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} did not open on the recorded record (bookmark ${bookmark}); it may have been deleted.` } });
-      }
-      // A deleted record does not error: BC opens the nearest record instead (live,
-      // cronus29: a fully posted Sales Order's bookmark landed on the next order).
-      const landed = ctx.forms.get(ctx.rootFormId)?.root.properties.bookmark;
-      if (bookmark === target.page!.bookmark && landed !== undefined && landed !== bookmark) {
-        return ok({ entry, readBackError: { code: 'RECORD_NOT_OPENED', message: `Page ${pageId} opened a different record (bookmark ${landed}) than the recorded one (${bookmark}); the recorded record no longer exists. A posting that fully ships and invoices a document deletes it.` } });
       }
       const named = resolveSectionId(ctx, sectionId, keyBy);
       const id = isErr(named) ? sectionId : named.value!;

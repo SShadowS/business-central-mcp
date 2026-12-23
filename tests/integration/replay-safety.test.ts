@@ -19,7 +19,8 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
@@ -48,7 +49,7 @@ describe('replaySafe verdicts (integration)', () => {
     pageService = new PageService(session, repo, logger);
     const actionService = new ActionService(session, repo, logger);
     const downloads = stubDownloadService(logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     executeActionOp = new ExecuteActionOperation(actionService, repo, new NavigationService(session, repo, logger), downloads, loadConfig().bc.maxSelection);
     runReportOp = new RunReportOperation(session, repo, downloads);
     respondDialogOp = new RespondDialogOperation(session, repo, downloads);

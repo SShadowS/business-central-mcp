@@ -22,13 +22,14 @@ import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { LookupService } from '../../src/services/lookup-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
 import { LookupSelectOperation } from '../../src/operations/lookup-select.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { SystemAction } from '../../src/protocol/types.js';
 import { fields as treeFields } from '../../src/protocol/form-views.js';
 import { isOk, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { expectRestored } from './helpers/restore.js';
 
 const FIELD = 'Salesperson Code';
@@ -55,7 +56,7 @@ describe('bc_lookup_select (DESTRUCTIVE, sets a customer\'s Salesperson Code)', 
     dataService = new DataService(session, repo, logger);
     actionService = new ActionService(session, repo, logger);
     lookupService = new LookupService(session, repo, logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     selectOp = new LookupSelectOperation(lookupService, repo);
     writeDataOp = new WriteDataOperation(dataService, repo);
   }, 60_000);
