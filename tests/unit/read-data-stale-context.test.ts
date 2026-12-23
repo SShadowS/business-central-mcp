@@ -66,6 +66,7 @@ describe('ReadDataOperation post-mutation context', () => {
 
     let scrollCalls = 0;
     const dataService = {
+      refreshPart: async () => ok(undefined),
       readRows: () => ok(rowsForFormId(formId, 5)),
       getTabs: () => ok([]),
       scrollRepeater: async () => {
