@@ -78,7 +78,7 @@ export function bcErrorToHttp(e: unknown): { status: number; body: Record<string
   } else if (e instanceof InvalidBookmarkError) {
     // Refused locally, nothing sent: the generic hint ("BC ended the session") would be wrong.
     body['sent'] = e.sent;
-    if (!e.sent) body['hint'] = LOCAL_BOOKMARK_HINT;
+    if (!e.sent) body['hint'] = e.hint ?? LOCAL_BOOKMARK_HINT;
   }
   const status = e.authRequired ? 401
     : UNAVAILABLE_CODES.has(e.code) ? 503

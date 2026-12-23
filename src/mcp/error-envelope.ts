@@ -226,7 +226,7 @@ export function toBcErrorBody(
       : like instanceof SessionLostError && like.previousCompany !== undefined
         ? OTHER_COMPANY_HINT
         : localBookmark
-          ? LOCAL_BOOKMARK_HINT
+          ? like.hint ?? LOCAL_BOOKMARK_HINT
           : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
   const details = { ...detailsFor(like), ...extraDetails };

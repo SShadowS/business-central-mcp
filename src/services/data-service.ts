@@ -240,7 +240,7 @@ const PROMPT_SAVE_PAGE_TYPES = new Set(['Card', 'List', 'Document', 'Worksheet',
  * wizard, confirmation): there Cancel discards what was written, and saving each value at once
  * would take that away. `row` is the bookmark of the list row written, when it is one.
  */
-function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?: string): boolean {
+export function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?: string): boolean {
   if (!savesByItself(formRoot, ctx)) return false;
   // A record BC has not inserted yet is saved when you leave it, as before. Whether BC would hold
   // back a prompt save there depends on the page (AutoInsertPattern, DelayedInsert); where it does
@@ -253,7 +253,7 @@ function commitsPromptly(formRoot: FormNode | undefined, ctx: PageContext, row?:
 }
 
 /** BC saves this form's record without an OK: at once, or when you leave it. Not while it holds a rejected value. */
-function savesByItself(formRoot: FormNode | undefined, ctx: PageContext): boolean {
+export function savesByItself(formRoot: FormNode | undefined, ctx: PageContext): boolean {
   if (!formRoot || !isLogicalFormNode(formRoot) || ctx.isModal || formRoot.modal) return false;
   if (formRoot.ignoreSaveValueToDatabasePromptly || formRoot.unbound || formRoot.temporary) return false;
   if (formRoot.properties.mappingHint === 'RequestPage') return false;

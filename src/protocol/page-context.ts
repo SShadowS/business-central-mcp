@@ -36,4 +36,6 @@ export interface PageContext {
    * opened it. bc_respond_dialog reports on that page; bc_close_page refuses the dialog.
    */
   readonly ownerPageContextId?: string;
+  /** A field's lookup BC hid to use again (lookup-context.ts), not one that is on the screen. */
+  readonly hidden?: boolean;
 }

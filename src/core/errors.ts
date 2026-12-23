@@ -333,18 +333,22 @@ export const LOCAL_BOOKMARK_HINT = 'Nothing was sent and the page is still open.
 
 export class InvalidBookmarkError extends BCError {
   public readonly bookmark: string;
-  /** False when the bookmark was refused locally and nothing reached BC: the session and its pages are intact. */
+  /** False when we refused the bookmark and it never reached BC: the session and its pages are intact. */
   public readonly sent: boolean;
-  constructor(bookmark: string, context?: Record<string, unknown>, sent = true) {
+  /** The next step for a local refusal, when LOCAL_BOOKMARK_HINT (a page section's rows) does not fit. */
+  public readonly hint?: string;
+  /** `local` replaces the message and hint of a local refusal (`sent` false) for rows that are not a page section's. */
+  constructor(bookmark: string, context?: Record<string, unknown>, sent = true, local?: { message: string; hint: string }) {
     super(
       sent
         ? `Bookmark "${bookmark}" is no longer in BC's loaded rows. BC ends the session on this error, so the next call starts a new one and every open page closes. Reopen the page with bc_open_page, read it with bc_read_data to get current bookmarks, then retry.`
-        : `Bookmark "${bookmark}" is not among the rows this server holds for the section, so nothing was sent and the session and its pages are intact. A filter or sort replaces the rows, and a new line's DraftRecord bookmark is replaced once BC inserts the line. Use a bookmark from the section's current rows (bc_read_data), or address the row by rowIndex.`,
+        : local?.message ?? `Bookmark "${bookmark}" is not among the rows this server holds for the section, so nothing was sent and the session and its pages are intact. A filter or sort replaces the rows, and a new line's DraftRecord bookmark is replaced once BC inserts the line. Use a bookmark from the section's current rows (bc_read_data), or address the row by rowIndex.`,
       'INVALID_BOOKMARK',
       context,
     );
     this.bookmark = bookmark;
     this.sent = sent;
+    if (!sent && local) this.hint = local.hint;
   }
 }
 
