@@ -9,7 +9,6 @@ import { isFormHostNode } from '../../protocol/form-node.js';
 import { fields as treeFields, cues as treeCues, repeaters as treeRepeaters } from '../../protocol/form-views.js';
 import type { SectionKind } from '../../protocol/section-resolver.js';
 import { RoleCenterHydrationStrategy } from './role-center-hydration.js';
-import { FactboxHydrationStrategy } from './factbox-hydration.js';
 
 /** Section kinds that are auto-loaded when a page (or a drilled/action-opened target) is hydrated. */
 export const DEFAULT_AUTO_LOAD_SECTIONS: readonly SectionKind[] = ['header', 'lines', 'subpage', 'factbox'];
@@ -24,7 +23,6 @@ export const DEFAULT_AUTO_LOAD_SECTIONS: readonly SectionKind[] = ['header', 'li
  */
 export class ChildFormHydrationStrategy {
   private readonly roleCenterHydration: RoleCenterHydrationStrategy;
-  private readonly factboxHydration: FactboxHydrationStrategy;
 
   constructor(
     private readonly session: BCSession,
@@ -33,7 +31,6 @@ export class ChildFormHydrationStrategy {
     private readonly autoLoadSections: readonly SectionKind[] = DEFAULT_AUTO_LOAD_SECTIONS,
   ) {
     this.roleCenterHydration = new RoleCenterHydrationStrategy(session, repo);
-    this.factboxHydration = new FactboxHydrationStrategy(session, repo);
   }
 
   async hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<void> {
@@ -174,17 +171,12 @@ export class ChildFormHydrationStrategy {
       }
     }
 
-    // Step 3: Trigger factbox data population by selecting the current row.
-    // BC populates factbox data server-side in response to SetCurrentRow on the
-    // parent repeater. Without this, factbox forms have field metadata but empty values.
-    // Verified from decompiled WebLogicalFormObserver.cs and live WebSocket capture.
-    const ctxForFactbox = this.repo.get(pageContextId);
-    if (ctxForFactbox) {
-      const factboxSections = Array.from(ctxForFactbox.sections.entries()).filter(([, s]) => s.kind === 'factbox');
-      await this.factboxHydration.hydrate(pageContextId, factboxSections);
-    }
+    // No SetCurrentRow for the FactBoxes: BC links each part to the host's current row when the
+    // LoadForm above loads it (cards never needed one). Selecting a row here would only move the
+    // page: selecting the first one took a list opened by bookmark off its record (live BC Online
+    // 29, page 10).
 
-    // After factbox refresh: any factbox section whose form yielded no field
+    // After loading: any factbox section whose form yielded no field
     // nodes is dead (BC returned a stub). buildFormTree already skips
     // MappingHint='PlaceholderField' nodes (form-tree-builder.ts), so a
     // genuinely populated factbox always has at least one FieldNode here.
