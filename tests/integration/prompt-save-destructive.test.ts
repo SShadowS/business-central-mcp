@@ -20,12 +20,13 @@ import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
 import { ActionService } from '../../src/services/action-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { SystemAction } from '../../src/protocol/types.js';
 import { fields as treeFields } from '../../src/protocol/form-views.js';
 import { isOk, unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { expectRestored } from './helpers/restore.js';
 
 describe('prompt save (DESTRUCTIVE, writes a customer)', () => {
@@ -47,7 +48,7 @@ describe('prompt save (DESTRUCTIVE, writes a customer)', () => {
     pageService = new PageService(session, repo, logger);
     dataService = new DataService(session, repo, logger);
     actionService = new ActionService(session, repo, logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     writeDataOp = new WriteDataOperation(dataService, repo);
   }, 60_000);
 

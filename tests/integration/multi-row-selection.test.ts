@@ -42,7 +42,8 @@ import { ActionService } from '../../src/services/action-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
 import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
@@ -92,7 +93,7 @@ describe('Multi-row selection via ExecuteActionOperation.bookmarks[] (integratio
     const filterService = new FilterService(session, repo, logger);
     const sortService = new SortService(session, repo, logger);
 
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     readDataOp = new ReadDataOperation(dataService, filterService, sortService, repo);
     // These flows never emit a download -- stubDownloadService matches the
     // constructor shape without needing real auth headers (see helper doc).

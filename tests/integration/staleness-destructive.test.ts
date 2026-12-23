@@ -20,7 +20,8 @@ import { DataService } from '../../src/services/data-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { SystemAction } from '../../src/protocol/types.js';
@@ -50,7 +51,7 @@ describe('stateVersion on real writes (DESTRUCTIVE, writes a customer)', () => {
     pageService = new PageService(session, repo, logger);
     dataService = new DataService(session, repo, logger);
     actionService = new ActionService(session, repo, logger);
-    openPageOp = new OpenPageOperation(pageService);
+    openPageOp = makeOpenPage(session, repo, pageService);
     readDataOp = new ReadDataOperation(dataService, new FilterService(session, repo, logger), new SortService(session, repo, logger), repo);
     writeDataOp = new WriteDataOperation(dataService, repo);
   }, 60_000);

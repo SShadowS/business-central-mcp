@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createNullLogger } from '../../src/core/logger.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
-import { PageService } from '../../src/services/page-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 
@@ -20,7 +19,7 @@ describe.sequential('bc_open_page: errors and messages from OnOpenPage (fixture 
   beforeAll(async () => {
     lease = await integrationPool.checkOut();
     repo = new PageContextRepository();
-    open = new OpenPageOperation(new PageService(lease.session, repo, createNullLogger()));
+    open = makeOpenPage(lease.session, repo);
   });
   afterAll(async () => { if (lease) await integrationPool.checkIn(lease, { poisoned: !lease.session.isAlive }); });
 

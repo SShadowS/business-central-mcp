@@ -1,10 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PageService } from '../../src/services/page-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { BusinessError, ProtocolError } from '../../src/core/errors.js';
 import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
-import { createNullLogger } from '../../src/core/logger.js';
 import { err, ok } from '../../src/core/result.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import type { BCEvent } from '../../src/protocol/types.js';
@@ -28,7 +26,7 @@ function setup(opened: BCEvent[], closed: unknown = ok([completed, { type: 'Form
   const invoke = vi.fn(async (i: { type: string }) => (i.type === 'OpenForm' ? ok(opened) : closed));
   const session = { invoke, boundTenantId: 'default', removeOpenForm: vi.fn() } as unknown as BCSession;
   const repo = new PageContextRepository();
-  return { invoke, repo, op: new OpenPageOperation(new PageService(session, repo, createNullLogger())) };
+  return { invoke, repo, op: makeOpenPage(session, repo) };
 }
 
 describe('bc_open_page when OnOpenPage raises an error (#105)', () => {
@@ -62,6 +60,29 @@ describe('bc_open_page when OnOpenPage raises an error (#105)', () => {
     const { op } = setup([completed, wizard]);
     const r = await op.execute({ pageId: '50993' });
     expect(r.ok && r.value).toMatchObject({ caption: 'Wizard', isModal: true, messages: [] });
+  });
+});
+
+describe('an ExtendedUriFormatException while opening with a bookmark', () => {
+  const answer = (text: string) => async () => err(new ProtocolError(`JSON-RPC error: {"errorType":"Microsoft.Dynamics.Nav.Client.ExtendedUriFormatException","message":"${text}"}`));
+
+  it('is an invalid argument, not a protocol fault, with BC\'s text (live BC Online 29.x)', async () => {
+    const { invoke, op } = setup([]);
+    invoke.mockImplementation(answer('bad action query'));
+    const r = await op.execute({ pageId: '21', bookmark: 'garbage!!' });
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining("'garbage!!'") } });
+    expect(!r.ok && r.error.message).toContain('bad action query');
+    expect(await op.execute({ pageId: '21' })).toMatchObject({ ok: false, error: { code: 'PROTOCOL_ERROR' } });
+  });
+
+  // BC wraps every FormActivatorException in it (NavPropertyBagInvokedActionBase).
+  it.each(['0', '2147483648'])('does not blame the bookmark for page id %s, which is out of range', async (pageId) => {
+    const { invoke, op } = setup([]);
+    const text = 'Parameter id must be a valid number between 1 and 2147483647';
+    invoke.mockImplementation(answer(text));
+    const r = await op.execute({ pageId, bookmark: '15_EgAAAAJ7BTEAMAAwADAAMA' });
+    expect(r).toMatchObject({ ok: false, error: { code: 'PROTOCOL_ERROR', message: expect.stringContaining(text) } });
+    expect(!r.ok && r.error.message).not.toContain('bookmark');
   });
 });
 

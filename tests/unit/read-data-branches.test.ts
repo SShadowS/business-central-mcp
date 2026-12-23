@@ -91,6 +91,47 @@ function makeDataService(overrides?: Record<string, unknown>) {
   } as any;
 }
 
+// BC keeps one filter per column, so a second one replaced the first and widened the rows.
+describe('ReadDataOperation: two filters on the same column', () => {
+  const col = (path: string, props: Record<string, unknown>) => ({ t: 'rcc', ColumnBinder: { Name: path }, ColumnBinderPath: path, ...props });
+  function setup() {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1');
+    repo.applyToPage('pc:1', [{
+      type: 'FormCreated', formId: 'F1', isReload: false,
+      controlTree: { t: 'lf', ServerId: 'F1', PageType: 1, Caption: 'Employees', Children: [{ t: 'rc', Columns: [
+        col('5200.1', { Caption: 'Nr.', DesignName: 'No.' }),
+        col('5200.2', { Caption: 'Vorname', DesignName: 'First Name' }),
+        col('5200.1', { Caption: 'Personalnr.', DesignName: 'Employee No.' }), // the same table field again
+        col('5200.3', { Caption: 'Ort' }),
+      ] }] },
+    } as BCEvent]);
+    const filterService = makeFilterService();
+    return { filterService, op: new ReadDataOperation(makeDataService(), filterService, makeSortService(), repo) };
+  }
+  const f = (...columns: string[]) => columns.map((column, i) => ({ column, value: `${i}` }));
+
+  it.each([
+    ['the same caption', f('Nr.', 'Nr.'), undefined],
+    ['captions that differ in case, not adjacent', f('Nr.', 'Vorname', 'nr.'), undefined],
+    ['the same design name', f('No.', 'NO.'), 'designName' as const],
+    ['a column without a design name', f('Ort', 'ort'), 'designName' as const],
+    ['two columns on the same table field', f('Nr.', 'Personalnr.'), undefined],
+  ])('refuses %s, before clearFilters is sent', async (_l, filters, keyBy) => {
+    const { op, filterService } = setup();
+    const r = await op.execute({ pageContextId: 'pc:1', clearFilters: true, filters, keyBy });
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining('one filter per column') } });
+    expect(filterService.clearFilters).not.toHaveBeenCalled();
+    expect(filterService.applyFilters).not.toHaveBeenCalled();
+  });
+
+  it('takes filters on different columns', async () => {
+    const { op, filterService } = setup();
+    expect((await op.execute({ pageContextId: 'pc:1', filters: f('Nr.', 'Vorname') })).ok).toBe(true);
+    expect(filterService.applyFilters).toHaveBeenCalledOnce();
+  });
+});
+
 describe('ReadDataOperation — filter application (uncovered)', () => {
   it('calls filterService.applyFilters when filters are provided', async () => {
     const repo = new PageContextRepository();
@@ -104,7 +145,7 @@ describe('ReadDataOperation — filter application (uncovered)', () => {
       filters: [{ column: 'Name', value: 'Contoso' }],
     });
 
-    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined, []);
+    expect(filterService.applyFilters).toHaveBeenCalledWith('pc:1', [{ column: 'Name', value: 'Contoso' }], undefined, undefined, [], undefined);
   });
 
   it('propagates filterService error', async () => {

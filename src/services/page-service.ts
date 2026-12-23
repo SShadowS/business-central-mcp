@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
+import { InputValidationError, ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import { awaitsAnswer, collectAnswers, collectMessages, type Answers } from '../protocol/mutation-result.js';
 import { sameRecord } from '../protocol/record-bookmark.js';
@@ -26,6 +26,9 @@ export interface OpenedPageContext extends PageContext, Answers {}
 // DEFAULT_AUTO_LOAD_SECTIONS now lives with the ChildFormHydrationStrategy;
 // re-exported here for existing importers.
 export { DEFAULT_AUTO_LOAD_SECTIONS };
+
+/** BC's own range for a page id ("Parameter id must be a valid number between 1 and 2147483647"). */
+const isPageIdInRange = (pageId: string): boolean => /^\d+$/.test(pageId) && Number(pageId) >= 1 && Number(pageId) <= 2147483647;
 
 export class PageService {
   private readonly autoLoadSections: readonly SectionKind[];
@@ -65,6 +68,13 @@ export class PageService {
       const m = result.error.message;
       if (m.includes('NavPageBuildErrorException') && /was not found/i.test(m)) {
         return err(new PageNotFoundError(pageId));
+      }
+      // Text that is no bookmark at all (live BC Online 29.x; BC 28 answers with an error dialog,
+      // below). BC wraps every FormActivatorException in this one (decompiled 28.0
+      // NavPropertyBagInvokedActionBase), a page id out of range included, so that is left to BC's
+      // own message, and BC's text is kept here.
+      if (options?.bookmark && isPageIdInRange(pageId) && m.includes('ExtendedUriFormatException')) {
+        return err(new InputValidationError([{ path: 'bookmark', message: `BC could not open page ${pageId} with the bookmark '${options.bookmark}', most likely because it is no bookmark. Take one from a row bc_open_page or bc_read_data returned, or URL-decode the one from a Business Central link. BC says: ${m}` }]));
       }
       return result;
     }

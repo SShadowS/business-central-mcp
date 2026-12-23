@@ -21,6 +21,11 @@ export const OpenPageSchema = z.object({
   pageId: NumericId.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
   bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data, or from the bookmark= parameter of a Business Central link (URL-decoded; the session must be in the link\'s company).'),
   tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
+  filters: z.array(z.object({
+    column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "No.").'),
+    value: z.string().min(1).describe('Filter value, as in bc_read_data: "10000", "10000..20000", "*consulting*", ">1000".'),
+  })).min(1).optional().describe('List pages: filter the list before anything is returned, so other rows never appear in the result. Filters on different columns combine with AND; put two conditions on one column in one value ("1002..1005&1003"). If BC does not take a filter, the page is closed and only the error is returned.'),
+  columns: z.array(z.string()).min(1).optional().describe('Return only these columns (list) or fields (card) of the header section. Names it does not have come back in columnsNotFound.'),
   keyBy: keyBySchema,
 });
 
@@ -32,7 +37,7 @@ export const ReadDataSchema = z.object({
   filters: z.array(z.object({
     column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "City", "No.").'),
     value: z.string().describe('Filter value. Supports exact match ("London"), ranges ("10000..20000"), wildcards ("*consulting*"), expressions (">1000").'),
-  })).optional().describe('Server-side filters to apply before reading. Multiple filters combine with AND logic.'),
+  })).optional().describe('Server-side filters to apply before reading. Filters on different columns combine with AND; put two conditions on one column in one value ("1002..1005&1003").'),
   sort: z.object({
     column: z.string().describe('Column name to sort by: its caption, or its design name with keyBy (e.g., "Name", "No."). Must match a repeater column on the section.'),
     direction: z.enum(['asc', 'desc']).describe('"asc" for ascending (A-Z, 0-9), "desc" for descending (Z-A, 9-0).'),
@@ -382,6 +387,8 @@ export const OpenPageOutputSchema = z.object({
   caption: z.string(),
   isModal: z.boolean(),
   sections: z.array(Section),
+  otherSections: z.array(z.strictObject({ sectionId: z.string().optional(), kind: z.string() })).optional(),
+  columnsNotFound: z.array(z.string()).optional(),
   stateVersion: z.number(),
   dialogsOpened: z.array(OpenedDialog),
   messages: z.array(ShownMessage),

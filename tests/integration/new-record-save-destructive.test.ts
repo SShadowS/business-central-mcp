@@ -21,12 +21,13 @@ import { PageService } from '../../src/services/page-service.js';
 import { DataService } from '../../src/services/data-service.js';
 import { ActionService } from '../../src/services/action-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
-import { OpenPageOperation } from '../../src/operations/open-page.js';
+import type { OpenPageOperation } from '../../src/operations/open-page.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
+import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { stubDownloadService } from './helpers/download-service.js';
 
 const CODE = 'ZZPSAVE';
@@ -49,7 +50,7 @@ describe('a new record is not saved half-filled (DESTRUCTIVE, creates and delete
     const repo = new PageContextRepository();
     pages = new PageService(session, repo, logger);
     data = new DataService(session, repo, logger);
-    open = new OpenPageOperation(pages);
+    open = makeOpenPage(session, repo, pages);
     write = new WriteDataOperation(data, repo);
     act = new ExecuteActionOperation(new ActionService(session, repo, logger), repo, new NavigationService(session, repo, logger), stubDownloadService(logger), 100);
     respond = new RespondDialogOperation(session, repo, stubDownloadService(logger));
