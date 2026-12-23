@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
+  selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
+  and the FactBoxes showed it. The page now stays on the record it was opened on.
 - The indented column of a list ("Description" on the lines of Sales Order 42, "Name" in the Chart
   of Accounts 16) could not be written: `bc_write_data` returned success with `echoed: false` and
   BC stored nothing. It could not be filtered either, and rows named it by an internal id such as

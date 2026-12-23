@@ -3,7 +3,7 @@
 // Unit tests for FactboxHydrationStrategy.
 //
 // Verified invoke sequence (from factbox-hydration.ts):
-//   1. SetCurrentRow { formId:rootFormId, controlPath:repPath, key:firstRow.bookmark }
+//   1. SetCurrentRow { formId:rootFormId, controlPath:repPath, key:current row's bookmark }
 //      -- wait for InvokeCompleted
 //   2. For each factbox section:
 //        LoadForm { formId:sec.formId, loadData:true, delayed:true, openForm:true }
@@ -240,6 +240,31 @@ describe('FactboxHydrationStrategy — single factbox (happy path)', () => {
     expect(firstCall.formId).toBe('root-h2');
     expect(firstCall.controlPath).toBe('server:c[0]');
     expect(firstCall.key).toBe('bk-row-0');
+  });
+
+  // Live BC Online 29: page 10 opened by bookmark came back on row 1, because this select moved it.
+  it.each([
+    ['is named by the form', { Bookmark: 'bk-row-1' }, 'bk-row-1'],
+    ['is named by the repeater', { repeater: 'bk-row-1' }, 'bk-row-1'],
+    ['is not loaded', { Bookmark: 'bk-elsewhere' }, undefined],
+  ] as const)('keeps the page on the current row, when it %s', async (_, current, key) => {
+    const repo = makePageWithRepeater('pc:cur', 'root-cur');
+    repo.applyToPage('pc:cur', [
+      { type: 'DataLoaded', formId: 'root-cur', controlPath: 'server:c[0]', currentRowOnly: false, rows: [
+        { DataRowInserted: [0, { bookmark: 'bk-row-0', cells: {} }] }, { DataRowInserted: [1, { bookmark: 'bk-row-1', cells: {} }] },
+      ] },
+      'repeater' in current
+        ? { type: 'PropertyChanged', formId: 'root-cur', controlPath: 'server:c[0]', changes: { 'Data.CurrentBookmark': current.repeater } }
+        : { type: 'PropertyChanged', formId: 'root-cur', controlPath: 'server:', changes: { Bookmark: current.Bookmark } },
+    ] as unknown as BCEvent[]);
+    addFactboxChild(repo, 'pc:cur', 'fb-cur', 'Details');
+
+    const session = makeSession();
+    await new FactboxHydrationStrategy(session as any, repo).hydrate('pc:cur', factboxEntries(repo, 'pc:cur'));
+
+    const sent = session.invoke.mock.calls.map(c => c[0]);
+    expect(sent.find(i => i.type === 'SetCurrentRow')?.key).toBe(key);
+    expect(sent.at(-1)).toMatchObject({ type: 'LoadForm', formId: 'fb-cur' });
   });
 
   it('first invoke predicate accepts InvokeCompleted only', async () => {

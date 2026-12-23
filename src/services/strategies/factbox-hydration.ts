@@ -15,7 +15,7 @@
  * OpenForm resets form state, allowing LoadData() to repopulate values.
  *
  * Invoke sequence (per factbox session):
- *   1. SetCurrentRow { formId:rootFormId, controlPath:repPath, key:bookmark }
+ *   1. SetCurrentRow { formId:rootFormId, controlPath:repPath, key:bookmark of the current row }
  *      -- wait for InvokeCompleted
  *   2. For each factbox section:
  *        LoadForm { formId:sec.formId, loadData:true, delayed:true, openForm:true }
@@ -46,7 +46,7 @@ export class FactboxHydrationStrategy {
 
   /**
    * Trigger factbox data population by selecting the current row on the root
-   * repeater, then re-loading each factbox with openForm+loadData.
+   * repeater again, then re-loading each factbox with openForm+loadData.
    *
    * @param pageContextId   - The owning page context (events applied here).
    * @param factboxSections - Entries from ctx.sections where kind === 'factbox'.
@@ -63,25 +63,32 @@ export class FactboxHydrationStrategy {
     const rootForm = ctx.forms.get(ctx.rootFormId);
     if (!rootForm) return;
 
-    for (const [repPath] of treeRepeaters(rootForm.root)) {
+    for (const [repPath, repeater] of treeRepeaters(rootForm.root)) {
       const repRows = rootForm.rows.get(repPath) ?? [];
-      const firstRow = repRows[0];
-      if (!firstRow?.bookmark) continue;
+      if (!repRows[0]?.bookmark) continue;
+      // The row the page is on: the form's own bookmark, else the repeater's. Selecting another
+      // one moves the page off the record it was opened on (live BC Online 29: page 10 opened by
+      // bookmark), and a Delete without a bookmark would then hit that row.
+      const current = [rootForm.root.properties.bookmark, repeater.properties.bookmark].filter(b => b !== undefined);
+      const key = current.find(b => repRows.some(r => r.bookmark === b)) ?? (current.length === 0 ? repRows[0].bookmark : undefined);
 
-      // Step 1: Select the first row to trigger factbox Query property change
+      // Step 1: Select that row to trigger factbox Query property change
       // on the server. The server-side WebLogicalFormObserver registers a
-      // "Query" change on child forms.
-      const selectResult = await this.session.invoke(
-        {
-          type: 'SetCurrentRow',
-          formId: ctx.rootFormId,
-          controlPath: repPath,
-          key: firstRow.bookmark,
-        } as SetCurrentRowInteraction,
-        (event) => event.type === 'InvokeCompleted',
-      );
-      if (isOk(selectResult)) {
-        this.repo.applyToPage(pageContextId, selectResult.value);
+      // "Query" change on child forms. Not when the current row is not loaded:
+      // BC refuses a SetCurrentRow on such a bookmark, and any other row is wrong.
+      if (key !== undefined) {
+        const selectResult = await this.session.invoke(
+          {
+            type: 'SetCurrentRow',
+            formId: ctx.rootFormId,
+            controlPath: repPath,
+            key,
+          } as SetCurrentRowInteraction,
+          (event) => event.type === 'InvokeCompleted',
+        );
+        if (isOk(selectResult)) {
+          this.repo.applyToPage(pageContextId, selectResult.value);
+        }
       }
 
       // Step 2: Re-load each factbox with openForm+loadData to force data
