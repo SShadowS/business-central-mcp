@@ -34,11 +34,17 @@ export class ShellUnclassifiableError extends ConnectionError {}
  */
 export class DeadTabError extends ConnectionError {}
 
-/**
- * BC answered AUTHENTICATETOKEN and refused the token (401/403 or a JSON-RPC error), as opposed to
- * an outage, a throttle or an unreadable answer, which say nothing about the token.
- */
+/** BC answered AUTHENTICATETOKEN with a verdict on the account (TOKEN_REFUSED_CODES): sign in again. */
 export class TokenRefusedError extends ConnectionError {}
+
+/**
+ * The JSON-RPC error codes of `/auth` that judge the account (decompiled 28.3
+ * `AuthenticateServiceController.AuthenticateToken`): invalid credentials, no entitlement or licence,
+ * user disabled. The others say nothing certain about the token: -32000 is everything else, an
+ * internal server error included, and -32002 also covers a tenant that is only not accessible
+ * (`UserValidator.ResolveException`, `NavTenantNotAccessibleException`).
+ */
+const TOKEN_REFUSED_CODES: ReadonlySet<unknown> = new Set([-32001, -32004, -32005]);
 
 /** Non-empty reason when a tab response means the session is dead. */
 function deadTabReason(res: Response, tabBaseUrl: string): string | undefined {
@@ -262,15 +268,17 @@ export class SaasClusterSession {
         id,
       }),
     });
-    if (page.res.status === 401 || page.res.status === 403) {
-      return err(new TokenRefusedError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
-    }
+    // 401 and 403 included: BC gives its verdict as JSON-RPC over HTTP 200 (`JsonRpcController.Error`)
+    // and `/auth` allows anonymous calls, so these come from something in front of BC.
     if (page.res.status >= 400) {
       return err(new ConnectionError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
     }
     try {
-      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { message?: string } };
-      if (rpc.error) return err(new TokenRefusedError(`AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`));
+      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { code?: number; message?: string } };
+      if (rpc.error) {
+        const message = `AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`;
+        return err(TOKEN_REFUSED_CODES.has(rpc.error.code) ? new TokenRefusedError(message) : new ConnectionError(message));
+      }
       return ok(rpc.result?.csrfToken ?? '');
     } catch {
       return err(new ConnectionError('AUTHENTICATETOKEN response was not JSON'));

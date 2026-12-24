@@ -86,6 +86,10 @@ export class ConnectionFactory {
     else this.authProvider.invalidate();
   }
 
+  sessionOpened(): void {
+    this.authProvider.sessionOpened?.();
+  }
+
   createHttpClient(): BCHttpClient {
     return new BCHttpClient(
       this.httpBaseUrl,

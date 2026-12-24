@@ -34,7 +34,7 @@ const jwt = (claims: Record<string, unknown>): string =>
 const tokens = (accessToken = jwt({ tid: TENANT })): TokenSet =>
   ({ accessToken, refreshToken: 'rt', expiresAt: Date.now() + 3_600_000, tokenType: 'Bearer' });
 
-function fakeBC(opts: { refuse?: boolean; authStatus?: number; deployment?: unknown } = {}) {
+function fakeBC(opts: { rpcError?: number; authStatus?: number; deployment?: unknown } = {}) {
   const calls: Array<{ url: string; body?: string }> = [];
   const fetchFn = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
@@ -47,8 +47,8 @@ function fakeBC(opts: { refuse?: boolean; authStatus?: number; deployment?: unkn
     }
     if (u.startsWith(`https://${CLUSTER}/auth?`)) {
       if (opts.authStatus) return new Response('', { status: opts.authStatus });
-      return opts.refuse
-        ? json({ jsonrpc: '2.0', error: { code: -32001, message: 'invalid credentials' } })
+      return opts.rpcError
+        ? json({ jsonrpc: '2.0', error: { code: opts.rpcError, message: 'refused' } })
         : json({ jsonrpc: '2.0', result: { csrfToken: 'csrf-auth' } }, { 'Set-Cookie': 'session=abc; Path=/; Secure; HttpOnly' });
     }
     if (u.endsWith('/csrf')) return json({ csrfToken: 'csrf-tab' });
@@ -237,9 +237,12 @@ describe('SaasTokenSessionProvider', () => {
     expect(noNetwork).not.toHaveBeenCalled();
   });
 
-  it('a token BC refuses is an authentication error and is dropped, so the next call signs in again', async () => {
+  // Codes: decompiled 28.3 AuthenticateServiceController.AuthenticateToken.
+  it.each([
+    ['invalid credentials', -32001], ['no licence', -32004], ['user disabled', -32005],
+  ])('an account BC refuses (%s) is an authentication error and is dropped, so the next call signs in again', async (_name, rpcError) => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
-    const { fetchFn } = fakeBC({ refuse: true });
+    const { fetchFn } = fakeBC({ rpcError });
     const signIn = vi.fn(async () => ok(tokens()));
     const p = provider(fetchFn, signIn, dir);
     await p.authenticate();
@@ -254,13 +257,17 @@ describe('SaasTokenSessionProvider', () => {
     expect(signIn).toHaveBeenLastCalledWith(expect.objectContaining({ pickAccount: true }));
   });
 
-  it.each([429, 503])('AUTHENTICATETOKEN HTTP %i is a retryable outage and keeps the sign-in', async (authStatus) => {
+  it.each([
+    ['HTTP 401', { authStatus: 401 }], ['HTTP 403', { authStatus: 403 }], ['HTTP 429', { authStatus: 429 }], ['HTTP 503', { authStatus: 503 }],
+    ['-32000 (any other error)', { rpcError: -32000 }], ['-32002 (tenant not found or not accessible)', { rpcError: -32002 }],
+  ])('AUTHENTICATETOKEN %s is a retryable outage and keeps the sign-in', async (_name, answer) => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
-    const { fetchFn } = fakeBC({ authStatus });
+    const { fetchFn } = fakeBC(answer);
     const p = provider(fetchFn, (async () => ok(tokens())), dir);
     await p.authenticate();
     const bound = await p.prepare();
     expect(isErr(bound) && bound.error).toBeInstanceOf(ConnectionError);
+    expect(isErr(bound) && isNonRetryableSessionCreateError(bound.error)).toBe(false);
     expect(new FileTokenCache(join(dir, 'oauth-tokens.json')).load('client-1', TENANT)).toBeDefined();
   });
 
@@ -330,6 +337,17 @@ describe('SaasTokenSessionProvider', () => {
     p.credentialsRejected();
     await connect();
     expect([binds(), refresh.mock.calls.length, signIn.mock.calls.length]).toEqual([4, 1, 2]);
+
+    // The new sign-in and a session that opened each start over with a refresh.
+    p.credentialsRejected();
+    await connect();
+    expect([refresh.mock.calls.length, signIn.mock.calls.length]).toEqual([2, 2]);
+    p.sessionOpened();
+    p.unboundCluster();
+    await connect();
+    p.credentialsRejected();
+    await connect();
+    expect([refresh.mock.calls.length, signIn.mock.calls.length]).toEqual([3, 2]);
   });
 
   it('a new process reuses the cached token: no browser', async () => {
@@ -349,15 +367,18 @@ describe('SaasTokenSessionProvider', () => {
 });
 
 describe('startMicrosoftSignIn (authorization code + PKCE, loopback)', () => {
-  const get = (url: URL | string) => new Promise<IncomingMessage>((resolve, reject) => {
-    request(url, res => { res.resume(); resolve(res); }).on('error', reject).end();
+  const get = (url: URL | string) => new Promise<{ headers: IncomingMessage['headers']; body: string }>((resolve, reject) => {
+    request(url, res => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; }).on('end', () => resolve({ headers: res.headers, body }));
+    }).on('error', reject).end();
   });
   const signInWithMicrosoft = async (opts: AuthCodeLoginOptions): Promise<MicrosoftSignInResult> => {
     const started = await startMicrosoftSignIn(opts);
     return isErr(started) ? started : started.value.result;
   };
   /** What the browser does: open the loopback start URL, land on Microsoft, come back with an answer. */
-  async function browse(startUrl: string, params: Record<string, string>, host = '127.0.0.1'): Promise<URL> {
+  async function browse(startUrl: string, params: Record<string, string>, host = '127.0.0.1', shown?: (page: string) => void): Promise<URL> {
     // cmd /c start cuts an unquoted URL at the first of these.
     expect(startUrl).not.toMatch(/[&|<>^%\s]/);
     const authorize = new URL((await get(startUrl)).headers.location!);
@@ -365,7 +386,8 @@ describe('startMicrosoftSignIn (authorization code + PKCE, loopback)', () => {
     // A browser resolves "localhost" to 127.0.0.1 or ::1.
     redirect.hostname = host;
     for (const [k, v] of Object.entries({ state: authorize.searchParams.get('state')!, ...params })) redirect.searchParams.set(k, v);
-    await get(redirect);
+    const page = await get(redirect);
+    shown?.(page.body);
     return authorize;
   }
 
@@ -397,6 +419,27 @@ describe('startMicrosoftSignIn (authorization code + PKCE, loopback)', () => {
     expect(isErr(r) && r.error.message).toMatch(/access_denied: The user declined/);
     expect(isErr(r) && r.error.context).toMatchObject({ nonRetryable: true });
     expect(exchange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Signed in', ok(tokens())],
+    ['did not complete', err(new AuthenticationError('Token request failed'))],
+  ])('the browser page says "%s" only once the code exchange has ended that way', async (text, exchanged) => {
+    let page = '';
+    let whileExchanging = '';
+    let browsed: Promise<URL> | undefined;
+    await signInWithMicrosoft({
+      aadTenantId: TENANT, clientId: 'c', scope: 's',
+      exchange: async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        whileExchanging = page;
+        return exchanged;
+      },
+      opener: { open: (url) => { browsed = browse(url, { code: 'x' }, '127.0.0.1', (p) => { page = p; }); return true; } },
+    });
+    await browsed;
+    expect(whileExchanging).toBe('');
+    expect(page).toContain(text);
   });
 
   it('ignores answers with a wrong state and malformed requests', async () => {

@@ -102,18 +102,20 @@ describe('SessionFactory tenant override', () => {
     expect(initialize).toHaveBeenCalledTimes(2);
   });
 
-  it('reports a NavCancelCredentialPromptException OpenSession to credentialsRejected, other failures to invalidate (#69)', async () => {
+  it('reports a NavCancelCredentialPromptException OpenSession to credentialsRejected, other failures to invalidate, an open session to sessionOpened (#69)', async () => {
     vi.spyOn(BCWebSocket.prototype, 'connect').mockResolvedValue(ok(undefined));
     vi.spyOn(BCSession.prototype, 'close').mockImplementation(() => {});
     vi.spyOn(BCSession.prototype, 'initialize')
       .mockResolvedValueOnce(err(new ProtocolError(
         'JSON-RPC error: {"code":3,"errorType":"Microsoft.Dynamics.Nav.Types.NavCancelCredentialPromptException"}',
       )))
-      .mockResolvedValueOnce(err(new ProtocolError('timeout')));
+      .mockResolvedValueOnce(err(new ProtocolError('timeout')))
+      .mockResolvedValueOnce(ok([]));
     const invalidate = vi.fn();
     const credentialsRejected = vi.fn();
+    const sessionOpened = vi.fn();
     const sf = new SessionFactory(
-      new ConnectionFactory({ ...auth, invalidate, credentialsRejected }, cfg(), createNullLogger()),
+      new ConnectionFactory({ ...auth, invalidate, credentialsRejected, sessionOpened }, cfg(), createNullLogger()),
       new EventDecoder(),
       new InteractionEncoder('28.0.0.0'),
       createNullLogger(),
@@ -125,6 +127,9 @@ describe('SessionFactory tenant override', () => {
     await sf.create();
     expect(credentialsRejected).toHaveBeenCalledOnce();
     expect(invalidate).toHaveBeenCalledOnce();
+    expect(sessionOpened).not.toHaveBeenCalled();
+    await sf.create();
+    expect(sessionOpened).toHaveBeenCalledOnce();
   });
 
   it('drops the sign-in when initialize throws (#48)', async () => {

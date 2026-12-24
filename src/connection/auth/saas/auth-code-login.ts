@@ -34,7 +34,7 @@ export type MicrosoftSignInResult = Result<TokenSet, AuthenticationError | SignI
 
 /** A sign-in that waits for the user at `url`. */
 export interface PendingMicrosoftSignIn {
-  /** One-time loopback URL that redirects to Microsoft; works only in a browser on this machine. */
+  /** Loopback URL with a random path that redirects to Microsoft until the sign-in ends; works only in a browser on this machine. */
   url: string;
   /** False when no browser could be opened: show `url` to the user, or cancel. */
   opened: boolean;
@@ -85,7 +85,7 @@ async function listenOnLoopback(handler: RequestListener): Promise<{ servers: Se
  * Microsoft sign-in, so an existing session, MFA, passkeys and Conditional Access are handled by
  * Microsoft, and no password reaches this process.
  *
- * The browser is opened on a one-time loopback URL that redirects to Microsoft, never on the
+ * The browser is opened on a loopback URL that redirects to Microsoft, never on the
  * authorize URL itself: `PlatformBrowserOpener` runs `cmd /c start` on Windows, and cmd ends the
  * command at the first `&` of an unquoted URL.
  *
@@ -122,7 +122,10 @@ export async function startMicrosoftSignIn(
     if (!url.searchParams.has('state')) { res.writeHead(404).end(); return; }
     if (url.searchParams.get('state') !== state) { res.writeHead(400).end(); return; }
     const code = url.searchParams.get('code');
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(code ? DONE_PAGE : FAILED_PAGE);
+    // The page waits for the code exchange, which can still fail.
+    void result.then((r) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(r.ok ? DONE_PAGE : FAILED_PAGE);
+    });
     if (code) { finish({ code }); return; }
     const reason = `${url.searchParams.get('error') ?? 'no_code'}: ${url.searchParams.get('error_description') ?? ''}`.trim();
     finish({ error: new AuthenticationError(`Microsoft sign-in failed: ${redactString(reason)}`, { nonRetryable: true }) });

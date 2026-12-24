@@ -87,7 +87,7 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
   private pendingSignIn: Promise<MicrosoftSignInResult> | undefined;
   /** The last prepare() posted AUTHENTICATETOKEN (not the warm mintTab path). */
   private freshBind = false;
-  /** A freshly bound token was rejected once and is being replaced by a refreshed one. */
+  /** A freshly bound token was rejected and refreshed, and no session has opened since. */
   private refreshedAfterRejection = false;
   /** BC refused the last account: let the user pick another instead of reusing it silently. */
   private pickAccount = false;
@@ -211,13 +211,17 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
     this.tab = undefined;
     if (!freshBind) return;
     if (this.refreshedAfterRejection || !this.tokens?.refreshToken) {
-      this.refreshedAfterRejection = false;
       this.log.warn('saas-token: BC rejected a refreshed token; signing in again');
       this.dropTokens();
       return;
     }
     this.refreshedAfterRejection = true;
     this.persist({ ...this.tokens, expiresAt: 0 }, undefined);
+  }
+
+  /** Not on a successful bind: BC rejects the token later, at OpenSession. */
+  sessionOpened(): void {
+    this.refreshedAfterRejection = false;
   }
 
   unboundCluster(): void {
@@ -320,6 +324,7 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
 
   private dropTokens(): void {
     this.tokens = undefined;
+    this.refreshedAfterRejection = false;
     this.cache.clear();
   }
 }

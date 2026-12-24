@@ -56,6 +56,8 @@ export interface IBCAuthProvider {
    * holds no credentials for this sign-in. Unset: invalidate() (#48 rule).
    */
   credentialsRejected?(): void;
+  /** OpenSession succeeded on the connection prepare() bound. */
+  sessionOpened?(): void;
   /** Dead cluster (HTTP 401/403/500 on upgrade). NTLM/OAuth: no-op. */
   unboundCluster(): void;
   getAccessToken?(): Promise<string | undefined>;
