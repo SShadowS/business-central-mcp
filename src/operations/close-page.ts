@@ -16,7 +16,7 @@ export interface ClosePageOutput {
    * the page stays open.
    */
   closed: boolean;
-  /** Other open pages BC closed in the same call: their pageContextIds no longer work. */
+  /** Other pages and dialogs that closed in the same call (e.g. a dialog the page had open): their pageContextIds no longer work. */
   closedPages: string[];
   /** A save/discard dialog blocking the close, with its own pageContextId for bc_respond_dialog. */
   dialogsOpened: OpenedDialog[];
