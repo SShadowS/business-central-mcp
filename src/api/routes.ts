@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { z } from 'zod';
 import type { Operations } from '../mcp/tool-registry.js';
+import { executeReadData } from '../operations/read-data.tool.js';
 import type { Logger } from '../core/logger.js';
 import { BCError } from '../core/errors.js';
 import { bcErrorToHttp } from './middleware.js';
@@ -59,7 +60,7 @@ export function createApiRoutes(
   };
 
   route('pages/open', OpenPageSchema, ops.openPage);
-  route('pages/read', ReadDataSchema, ops.readData);
+  route('pages/read', ReadDataSchema, { execute: input => executeReadData(ops, input) });
   route('pages/write', WriteDataSchema, ops.writeData, 'bc_write_data');
   route('pages/action', ExecuteActionSchema, ops.executeAction, 'bc_execute_action');
   route('pages/close', ClosePageSchema, ops.closePage, 'bc_close_page');

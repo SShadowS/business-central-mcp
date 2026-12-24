@@ -49,7 +49,12 @@ export const ReadDataSchema = z.object({
   }).optional().describe('Slice a subset of repeater rows. Returns rows[offset..offset+limit]; the section then says hasMore: true when rows exist past the range (read on with offset + limit).'),
   includeActions: z.boolean().optional().describe('Also return the section\'s actions. Off by default: bc_open_page already returned them; ask again only when they may have changed (e.g. after a write).'),
   includeAddInEvents: z.boolean().optional().describe('Also list each control add-in\'s events (addIns[].events), found by reading the add-in\'s scripts; startup: true marks the event it raises when it starts (its ready event). A heuristic: an event raised indirectly is missed. For bc_addin_event.'),
+  forRows: z.array(z.string().min(1)).min(1).max(25).optional().describe('Read the section once for each of these rows of the page\'s own list: bookmarks from the header section\'s rows, at most 25. Only for a FactBox or another part of a page with a list. The current row moves and stays on the last row reached. Not with filters, clearFilters or sort.'),
   keyBy: keyBySchema,
+}).superRefine((d, ctx) => {
+  if (d.forRows && (d.filters?.length || d.clearFilters || d.sort)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'forRows cannot be combined with filters, clearFilters or sort.' });
+  }
 });
 
 export const WriteDataSchema = z.object({
@@ -395,7 +400,16 @@ export const OpenPageOutputSchema = z.object({
 });
 
 export const ReadDataOutputSchema = z.object({
-  section: Section,
+  /** Absent with forRows: each entry of `results` has its own. */
+  section: Section.optional(),
+  results: z.array(z.strictObject({
+    bookmark: z.string(),
+    section: Section,
+    columnsNotFound: z.array(z.string()).optional(),
+    messages: z.array(ShownMessage).optional(),
+    validationWarnings: z.array(FieldMessage).optional(),
+  })).optional(),
+  stopped: z.strictObject({ bookmark: z.string(), error: z.string().optional(), pageClosed: z.literal(true).optional() }).optional(),
   stateVersion: z.number(),
   columnsNotFound: z.array(z.string()).optional(),
   messages: z.array(ShownMessage).optional(),
