@@ -199,7 +199,7 @@ export interface Section {
 }
 
 /** Readable field types for the wire control aliases (decompiled Client*Control TypeAlias attributes). */
-export type FieldTypeName = 'text' | 'decimal' | 'boolean' | 'datetime' | 'integer' | 'option' | 'progress' | 'static';
+export type FieldTypeName = 'text' | 'decimal' | 'boolean' | 'datetime' | 'integer' | 'option' | 'progress' | 'static' | 'duration' | 'guid';
 const FIELD_TYPE_NAMES: Record<FieldType, FieldTypeName> = {
   sc: 'text',          // StringControl
   dc: 'decimal',       // DecimalControl
@@ -209,6 +209,11 @@ const FIELD_TYPE_NAMES: Record<FieldType, FieldTypeName> = {
   sec: 'option',       // SelectionControl (options/enums)
   pc: 'progress',      // ProgressControl
   ssc: 'static',       // StaticStringControl (read-only text)
+  i64c: 'integer',     // Int64Control (BigInteger)
+  byc: 'integer',      // ByteControl
+  tsc: 'duration',     // TimeSpanControl
+  guc: 'guid',         // GuidControl
+  chc: 'text',         // CharControl
 };
 
 /** The one MCP field shape, shared by page sections and dialogs. */

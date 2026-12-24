@@ -214,7 +214,7 @@ function sameText(requested: string, shown: string): boolean {
  *   upper-case value (Code fields);
  * - option: the caption or the ordinal the read output lists, against the option BC holds;
  * - boolean: true/false, yes/no, 1/0 or the item caption, against BC's typed value;
- * - decimal/integer/progress: the number, read with '.' or ',' as the decimal separator;
+ * - decimal/integer/progress: the number (an integer exactly), read with '.' or ',' as the decimal separator;
  * - date/time: the date (day-month-year, month-day-year, or year-month-day with a 4-digit year
  *   first; 2- or 4-digit years; compact digits) and time of day.
  * A number or date that can be read two ways ("1,000" is 1000 or 1, "1.125" is 1.125 or 1125; "01-02-2026" is 1 Feb or
@@ -233,7 +233,8 @@ export function sameValue(requested: string, held: HeldValue, control: WrittenCo
   switch (control.type) {
     case 'sec': return sameOption(requested, held, control);
     case 'bc': return sameBoolean(requested, held, control);
-    case 'dc': case 'i32c': case 'pc': return sameNumber(requested, held, shown);
+    case 'dc': case 'pc': return sameNumber(requested, held, shown);
+    case 'i32c': case 'i64c': case 'byc': return sameInteger(requested, held, shown);
     case 'dtc': return sameDateTime(requested, held, shown);
     default: return false;
   }
@@ -277,6 +278,17 @@ function sameNumber(requested: string, held: HeldValue, shown: string): boolean 
   if (wanted.length !== 1) return false;
   const w = wanted[0]!;
   return have.some(h => Math.abs(w - h) <= 1e-9 * Math.max(1, Math.abs(w), Math.abs(h)));
+}
+
+/**
+ * An integer has no rounding, so the tolerance of sameNumber would take a large one for its
+ * neighbour. Past what a JS number holds exactly (BigInteger), the digits decide.
+ */
+function sameInteger(requested: string, held: HeldValue, shown: string): boolean {
+  if (!sameNumber(requested, held, shown)) return false;
+  const wanted = numberCandidates(requested)[0] ?? 0;
+  if (!Number.isSafeInteger(wanted)) return requested.replace(/\D/g, '') === shown.replace(/\D/g, '');
+  return (typeof held.objectValue === 'number' ? [held.objectValue] : numberCandidates(shown || '0')).includes(wanted);
 }
 
 /**
