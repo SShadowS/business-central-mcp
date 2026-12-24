@@ -12,6 +12,7 @@ import { SortService } from '../../src/services/sort-service.js';
 import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { LookupOperation } from '../../src/operations/lookup.js';
+import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
 import { WizardNavigateOperation } from '../../src/operations/wizard-navigate.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
@@ -24,7 +25,7 @@ import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 // (tests/unit/answer-matrix.test.ts) covers every request of every tool; these are BC's real
 // answers. Fixture app tests/integration/fixtures/al/open-page-error 1.2+, skipped when it is not
 // installed. Its pages use temporary records only: nothing is written.
-describe.sequential('BC answers reach the caller (fixture pages 50975-50989, reports 50980-50981)', () => {
+describe.sequential('BC answers reach the caller (fixture pages 50973-50989, reports 50980-50981)', () => {
   let lease: PooledLease;
   let ops: ReturnType<typeof build>;
 
@@ -42,6 +43,7 @@ describe.sequential('BC answers reach the caller (fixture pages 50975-50989, rep
       navigate: new NavigateOperation(nav, repo),
       lookup: new LookupOperation(new LookupService(s, repo, log)),
       read: new ReadDataOperation(new DataService(s, repo, log), filters, new SortService(s, repo, log), repo),
+      write: new WriteDataOperation(new DataService(s, repo, log), repo),
       wizard: new WizardNavigateOperation(actions, repo, downloads),
       action: new ExecuteActionOperation(actions, repo, nav, downloads, 100),
       close: new ClosePageOperation(pages, repo, filters),
@@ -113,6 +115,36 @@ describe.sequential('BC answers reach the caller (fixture pages 50975-50989, rep
     const wizard = await openPage(ctx, '50988');
     const r = unwrap(await ops.wizard.execute({ pageContextId: wizard.id, action: 'next' }));
     expect(r.messages.map(m => m.text).join()).toContain('PROBE');
+  });
+
+  // Fixture app 1.3+. The page's record is temporary and the handler only shows a Message.
+  it('AL notifications are reported, and their button can be pressed', async (ctx) => {
+    const opened = await ops.open.execute({ pageId: '50974' });
+    if (!opened.ok && opened.error.code === 'PAGE_NOT_FOUND') ctx.skip('fixture app open-page-error 1.3 not installed');
+    const page = unwrap(opened);
+    expect(page.messages).toEqual([
+      { text: 'PROBE: on open.', type: 'Notification' },
+      { text: 'PROBE: from a part.', type: 'Notification' },
+    ]);
+    const press = async (action: string) => unwrap(await ops.action.execute({ pageContextId: page.pageContextId, action })).messages;
+    const withButton = [{ text: 'PROBE: from an action.', type: 'Notification', actions: ['Say it'] }];
+
+    expect(await press('Notify')).toEqual(withButton);
+    // The same id again replaces it; the button is gone with the old text.
+    expect(await press('Change')).toEqual([{ text: 'PROBE: changed.', type: 'Notification' }]);
+    const gone = await ops.action.execute({ pageContextId: page.pageContextId, action: 'Say it' });
+    expect(!gone.ok && gone.error.code).toBe('ACTION_NOT_FOUND');
+    expect(await press('Recall')).toEqual([]);
+
+    // Behind another one: the button's path follows BC's order.
+    const written = unwrap(await ops.write.execute({ pageContextId: page.pageContextId, fields: { Entry: 'abc' } }));
+    expect(written.messages).toEqual([{ text: 'PROBE: noticed abc.', type: 'Notification' }]);
+    expect(await press('Notify')).toEqual(withButton);
+    expect((await press('Say it')).map(m => m.text)).toEqual(['PROBE: said.']);
+    // BC takes a notification away once its button ran.
+    const again = await ops.action.execute({ pageContextId: page.pageContextId, action: 'Say it' });
+    expect(!again.ok && again.error.code).toBe('ACTION_NOT_FOUND');
+    await expectUsable();
   });
 
   it('close returns the Message of OnClosePage', async (ctx) => {

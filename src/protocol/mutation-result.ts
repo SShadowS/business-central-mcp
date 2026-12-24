@@ -97,7 +97,13 @@ export function withoutClearedErrors(events: readonly BCEvent[]): BCEvent[] {
 export interface ShownMessage {
   readonly text: string;
   readonly type: MessageToShowEvent['messageType'];
+  /** Buttons of a notification: press one with bc_execute_action { action: <caption> } on the page. */
+  readonly actions?: readonly string[];
 }
+
+const shown = (e: MessageToShowEvent): ShownMessage => ({
+  text: e.text, type: e.messageType, ...(e.messageType === 'Notification' && e.actions.length > 0 ? { actions: e.actions } : {}),
+});
 
 /**
  * The `MessageToShow` events of a call, minus Error/Fatal (classifyBusinessError
@@ -145,7 +151,7 @@ export function collectMessages(events: readonly BCEvent[]): ShownMessage[] {
   return events
     .filter((e): e is MessageToShowEvent => e.type === 'MessageToShow'
       && e.messageType !== 'Error' && e.messageType !== 'Fatal')
-    .map(e => ({ text: e.text, type: e.messageType }));
+    .map(shown);
 }
 
 function isErrorDialog(e: BCEvent): boolean {
@@ -178,7 +184,7 @@ export async function collectAnswers(repo: PageContextRepository, ownerPageConte
 /** `collectMessages` plus the error messages and error dialogs. */
 export function allMessages(events: readonly BCEvent[]): ShownMessage[] {
   return events.flatMap((e): ShownMessage[] => {
-    if (e.type === 'MessageToShow') return [{ text: e.text, type: e.messageType }];
+    if (e.type === 'MessageToShow') return [shown(e)];
     if (e.type === 'DialogOpened' && isErrorDialog(e)) {
       const d = describeDialog(e.formId, e.controlTree);
       return [{ text: d.message ?? d.title ?? 'BC raised an error without a text.', type: 'Error' }];

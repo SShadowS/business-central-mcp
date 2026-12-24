@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and BC's MCP tools, so one sign-in covers everything. It relies on undocumented endpoints, and
   features where BC itself calls other Microsoft services as the user may not work; see
   `docs/saas.md`.
+- AL notifications (the bar on top of a page, e.g. the credit limit or overdue balance warning) are
+  reported in `messages` with type `Notification`, by every tool that returns `messages`. They
+  were dropped without a hint. When one has buttons, `actions` lists them, and `bc_execute_action`
+  on the page presses one by its caption.
 
 ### Fixed
 
