@@ -38,6 +38,7 @@ function makeMockOps(): Operations {
   return {
     openPage: makeOp() as never,
     readData: makeOp() as never,
+    readForRows: makeOp() as never,
     writeData: makeOp() as never,
     executeAction: makeOp() as never,
     closePage: makeOp() as never,

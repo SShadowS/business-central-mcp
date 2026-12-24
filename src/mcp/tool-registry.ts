@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { OpenPageOperation } from '../operations/open-page.js';
 import type { ReadDataOperation } from '../operations/read-data.js';
+import type { ReadForRowsOperation } from '../operations/read-for-rows.js';
 import type { WriteDataOperation } from '../operations/write-data.js';
 import type { ExecuteActionOperation } from '../operations/execute-action.js';
 import type { ClosePageOperation } from '../operations/close-page.js';
@@ -94,6 +95,7 @@ export interface ToolAnnotations {
 export interface Operations {
   openPage: OpenPageOperation;
   readData: ReadDataOperation;
+  readForRows: ReadForRowsOperation;
   writeData: WriteDataOperation;
   executeAction: ExecuteActionOperation;
   closePage: ClosePageOperation;
