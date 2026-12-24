@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Duration, BigInteger, GUID, Char and Byte fields on a card were left out of the result, e.g. "Job
+  Timeout" on Job Queue Entry Card 673, and `bc_write_data` did not find them. They are fields like
+  any other now, with the new types `duration` and `guid` (BigInteger and Byte are `integer`, Char `text`).
+- `bc_write_data` could report `confirmed` for a large integer when BC held a neighbouring value
+  (2000000001 and 2000000002). Integers are compared exactly now.
 - An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
   `0001-01-01T00:00:00+00:00` or `/Date(-62135596800000)/`. It is `null` now, like every other
   empty cell, and a new line whose only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
