@@ -33,8 +33,10 @@ export async function fetchWithJar(
     }
     return { res, html: await res.text() };
   } catch (e) {
+    // undici says only "fetch failed"; the reason (ECONNRESET, ...) is on the cause.
+    const code = (e as { cause?: { code?: unknown } } | null)?.cause?.code;
     throw new ConnectionError(
-      `SaaS request failed: ${e instanceof Error ? e.message : String(e)}`,
+      `SaaS request failed: ${e instanceof Error ? e.message : String(e)}${typeof code === 'string' ? ` (${code})` : ''}`,
     );
   }
 }

@@ -2,6 +2,12 @@ export type EstsStatus = {
   phase: 'signing-in' | 'mfa' | 'finishing' | 'done' | 'error';
   entropy?: string;
   message?: string;
+  /** phase 'mfa': a typed code is accepted now. */
+  codeInput?: boolean;
+  /** phase 'mfa': a push is out and waits for approval. */
+  pushWaiting?: boolean;
+  /** phase 'mfa': why the last code was refused. */
+  codeError?: string;
 };
 
 export interface SasJson {
@@ -11,6 +17,7 @@ export interface SasJson {
   FlowToken?: string;
   Ctx?: string;
   CorrelationId?: string;
+  SessionId?: string;
   Message?: string;
   Retry?: boolean;
 }
