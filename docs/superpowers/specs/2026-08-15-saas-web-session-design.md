@@ -515,7 +515,7 @@ Do **not** retry interactive login (`SIGN_IN_REQUIRED`, elicitation) or a reject
 
 Who sets `context.nonRetryable: true`:
 
-- ESTS `sErrTxt`, still-on-login, missing `waitForOtp` → `new AuthenticationError(msg, { nonRetryable: true })`
+- ESTS `sErrTxt`, still-on-login, missing `codeInput` → `new AuthenticationError(msg, { nonRetryable: true })`
 - NTLM login page re-render (wrong password) → same flag (small on-prem improvement in PR 4; today this is retried as `ConnectionError`)
 - NTLM `catch` around `fetch` → **no** flag (retry)
 
@@ -770,8 +770,8 @@ export class EstsLoginClient {
     username: string;
     password: string;
     portalUrl: string;
-    /** Resolved by LoginWindow POST /mfa-code. Required when ESTS offers PhoneAppOTP / SMS. */
-    waitForOtp?: () => Promise<string>;
+    /** The window's code field (OtpGate: wait() / reset()). Required when the account has no push. */
+    codeInput?: CodeInput;
   }): Promise<Result<void, AuthenticationError>>
 }
 ```
@@ -798,9 +798,9 @@ Rules:
 
 - `User-Agent` is a desktop Chrome string (Entra fingerprints non-browser UAs). Constant in `ests-types.ts`.
 - Password goes **only** in the `passwd` field of the ESTS `/login` body. After `login()` returns, the caller must drop its copy. The client must not assign `password` onto `this`.
-- MFA preference: `PhoneAppNotification` if listed, else `PhoneAppOTP`, else first proof (same as proto).
+- MFA preference: `PhoneAppNotification` if listed, else `PhoneAppOTP`, else first proof (same as proto). With both, the push goes out at once and the window takes a code while it waits: a typed code ends the polling and starts a `PhoneAppOTP` `BeginAuth`. A push that was denied, not sent or not answered in 90s leaves the code field open.
 - Number matching: `BeginAuth` → log + `onStatus({ phase:'mfa', entropy })` → poll `EndAuth` every 2s for 90s. Entropy **may** appear in stderr (the user needs it); it is not a secret.
-- TOTP / SMS (v1, local page only): when preferred method is `PhoneAppOTP` (or no entropy after BeginAuth), call `onStatus({ phase: 'mfa', message: 'Enter the code from Authenticator' })` then `const code = await waitForOtp()`. If `waitForOtp` is missing, return `AuthenticationError('TOTP required but no waitForOtp was provided')`. `waitForOtp` times out at 90s (same as push). After the SAS `EndAuth` POST, overwrite the local `code` binding. **Never** read `process.env.BC_MFA_CODE` (proto-only). Never MCP form elicitation or tool args. `LoginWindow` implements `waitForOtp` via an `OtpGate`: `POST /mfa-code` calls `gate.provide(code)`; ESTS awaits `gate.wait()`.
+- TOTP / SMS (local page only): `BeginAuth` for the code method, then `onStatus({ phase: 'mfa', codeInput: true })` and `await codeInput.wait()`. If `codeInput` is missing, return an `AuthenticationError`. A code wait has no 90s limit: it lasts 5 minutes, as long as the window. A refused code (wrong, expired, reused) is asked for again on the same challenge, 3 tries. After the SAS `EndAuth` POST, clear the local `code` binding. **Never** read `process.env.BC_MFA_CODE` (proto-only). Never MCP form elicitation or tool args. `LoginWindow` implements `codeInput` with one `OtpGate` per attempt: `POST /mfa-code` calls `gate.provide(code)`, and a code nobody waits for is answered 409.
 - KMSI: auto-POST `LoginOptions=1` (Keep me signed in) so the `.auth` cookie lasts across process restarts.
 - Follow redirects with `redirect: 'manual'` and the jar. Cap hops (8–10).
 - `sErrTxt` → `AuthenticationError` with the Entra text (no password in the message).
@@ -954,7 +954,7 @@ Re-implement the proto HTML (no Chromium). Sections:
 
 1. Email + password. Prefill email from `BC_USERNAME` via **HTML-escape** (or a JSON bootstrap the script reads). `BC_USERNAME` is attacker-controlled in `claude_desktop_config.json` / env. Interpolating it raw is an XSS sink that can exfiltrate the password field. Test: `usernamePrefill = '<img src=x onerror=alert(1)>'` does not appear raw in `GET /`.
 2. MFA: large entropy number + "Pick this number in Microsoft Authenticator". Poll `GET /status` every 400ms.
-3. TOTP fallback: when ESTS reports `PhoneAppOTP` / no entropy, show a code field that `POST /mfa-code` (resolves `OtpGate`; ESTS `waitForOtp` awaits it).
+3. Code field: shown while the server takes a code (`codeInput` in `GET /status`), beside the push number too. It sends `POST /mfa-code` (`OtpGate.provide()`; `EstsLoginClient` awaits `codeInput.wait()`).
 4. Done: "Signed in. You can close this window."
 
 Routes:
@@ -964,7 +964,7 @@ Routes:
 | GET | `/?k=` | HTML. `Cache-Control: no-store`. Set `login_k` cookie. |
 | GET | `/status?k=` | `{ phase, entropy, message, busy }`. **Never password.** |
 | POST | `/login?k=` | Parse JSON `{username,password}`. 202 immediately. Run ESTS. 409 if busy. 400 if missing fields. Response body `{ ok: true }` only. |
-| POST | `/mfa-code?k=` | `{ code }` for TOTP. Never logged. |
+| POST | `/mfa-code?k=` | `{ code }`, 6 to 8 digits. 409 when no code is awaited. Never logged. |
 | else | | 404 |
 
 Security:
@@ -1433,7 +1433,7 @@ Gates G1–G14 are closed and are **not** listed here.
 2. **OS keychain** if disk cookies are later forbidden. Same `CookieStore` interface; not v1.
 3. **`notifications/elicitation/complete` and in-call `elicitation/create`.** v1 is `-32042` + singleton loopback + host retry. Bidirectional stdio and the complete notification are deferred unless a target host cannot consume `-32042`.
 4. **Whether to delete proto scripts** after production lands. Recommendation: keep on `proto/saas-ests` / `scripts/` as research, add a one-line "research only — do not import" banner. Do not teach production to read `proto-ests-cookies.json`.
-5. **FIDO-only tenants.** v1 supports Authenticator number matching and TOTP on the local page (`waitForOtp`). If a tenant requires FIDO-only, that is a new gate — fail with the Entra text.
+5. **FIDO-only tenants.** v1 supports Authenticator number matching and TOTP on the local page (`codeInput`). If a tenant requires FIDO-only, that is a new gate — fail with the Entra text.
 
 ---
 
@@ -1468,7 +1468,7 @@ Scripted `fetchFn` sequences (table of `{urlMatch, status, location?, setCookie?
 5. Capturing logger + password `s3cretPASS` in **msg and context** `{ password: 's3cretPASS' }`: no argument that reaches the inner logger includes that string. The ESTS POST body **does** contain `passwd=s3cretPASS` (assert on the mock call).
 6. Still on ESTS after drain → error.
 7. Redirect hop cap.
-8. TOTP: scripted `PhoneAppOTP` → `waitForOtp` resolves `'123456'` → EndAuth body contains it → local code not retained. Assert `process.env.BC_MFA_CODE` is never read (spy `env`). Missing `waitForOtp` → `AuthenticationError`.
+8. TOTP: scripted `PhoneAppOTP` → `codeInput.wait()` resolves `'123456'` → EndAuth body contains it → local code not retained. Assert `process.env.BC_MFA_CODE` is never read (spy `env`). Missing `codeInput` → `AuthenticationError`.
 
 Prefer constructor-injected `fetchFn` + `sleep` (copy `OAuthTokenClient`) over `vi.stubGlobal` so tests do not leak.
 
@@ -1649,7 +1649,7 @@ Each PR is independently reviewable and mergeable. Tests land in the same PR as 
 - **Title:** `feat(saas): ESTS login client with mocked fetch sequences`
 - **Files:** `src/connection/auth/saas/ests-login.ts`; `tests/unit/ests-login.test.ts`
 - **Depends on:** PR 1
-- **Changes:** `EstsLoginClient.login` (portal → authorize → GetCredentialType → password → MFA → KMSI → form_post). Injected `fetchFn`/`sleep`/`waitForOtp`. Assert password never logged and `BC_MFA_CODE` never read. Scripted TOTP sequence. No window, no provider.
+- **Changes:** `EstsLoginClient.login` (portal → authorize → GetCredentialType → password → MFA → KMSI → form_post). Injected `fetchFn`/`sleep`/`codeInput`. Assert password never logged and `BC_MFA_CODE` never read. Scripted TOTP sequence. No window, no provider.
 
 ### PR 3 — Cluster session (deployment, setcookie, AUTHENTICATETOKEN, tab)
 
@@ -1677,7 +1677,7 @@ Each PR is independently reviewable and mergeable. Tests land in the same PR as 
 - **Title:** `feat(saas): loopback sign-in window and login CLI`
 - **Files:** `src/connection/auth/saas/login-window.ts`, `login-page.ts`, `browser-opener.ts`, `src/cli/login.ts`, `src/stdio-server.ts` (`login` argv), `src/mcp/handler.ts` (`ClientElicitationPort` + `-32042`), `src/server.ts` / `src/stdio-server.ts` (`ensurePortalSession: () => loginWindow.run()`), tests in TDD PR 6 including `mcp-handler.test.ts`
 - **Depends on:** PR 5
-- **Changes:** Bind `127.0.0.1`, `spawn` argv as proto, HTML-escaped prefill, MFA number + `waitForOtp` / `POST /mfa-code`, persist cookies. `npx business-central-mcp login` and `npx tsx src/stdio-server.ts login`. Singleton window. `SIGN_IN_REQUIRED` when no display. `-32042` when opener failed and client advertised `elicitation.url`. Password never in responses.
+- **Changes:** Bind `127.0.0.1`, `spawn` argv as proto, HTML-escaped prefill, MFA number + `codeInput` / `POST /mfa-code`, persist cookies. `npx business-central-mcp login` and `npx tsx src/stdio-server.ts login`. Singleton window. `SIGN_IN_REQUIRED` when no display. `-32042` when opener failed and client advertised `elicitation.url`. Password never in responses.
 
 ### PR 7 — Docs and spec pointer
 

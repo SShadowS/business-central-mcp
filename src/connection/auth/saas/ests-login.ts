@@ -327,9 +327,8 @@ export class EstsLoginClient {
   private async approvePush(sas: SasChallenge, codeInput?: CodeInput): Promise<'approved' | CodeStart> {
     const method = 'PhoneAppNotification';
     this.onStatus({ phase: 'mfa', message: 'Sending the request to Microsoft Authenticator…' });
-    // Push needs an auth session to poll (EndAuth's SessionId is
-    // began.CorrelationId), so BeginAuth is retried on Retry:true
-    // (throttle) and an explicit rejection WITHOUT a CorrelationId fails
+    // Push needs an auth session to poll (EndAuth's SessionId), so BeginAuth is retried on Retry:true
+    // (throttle) and an explicit rejection WITHOUT a session id fails
     // fast — polling would run 90s against an undefined SessionId. The
     // presence test is deliberately vocabulary-free (ESTS's ResultValue
     // set is large and undocumented; the EndAuth poll judges everything
@@ -352,7 +351,7 @@ export class EstsLoginClient {
       if (codeInput) return { notice: `${reason} Enter a code instead.` };
       throw new AuthenticationError(`${reason} Wait a minute, then sign in again.`);
     }
-    if (began.Success === false && !began.CorrelationId) {
+    if (began.Success === false && !began.SessionId && !began.CorrelationId) {
       if (codeInput) return { notice: 'The request could not be sent to the phone. Enter a code instead.' };
       if (began.Retry) {
         // A throttle clears in seconds — keep it retryable (no
@@ -365,6 +364,7 @@ export class EstsLoginClient {
       throw new Error(`MFA BeginAuth failed: ${began.Message ?? began.ResultValue ?? 'unknown error'}`);
     }
 
+    const sessionId = began.SessionId ?? began.CorrelationId;
     let code: string | undefined;
     let inputError: Error | undefined;
     // Outlives the push deadline, so that one decides when nobody answers.
@@ -390,7 +390,7 @@ export class EstsLoginClient {
         if (code !== undefined) return { code };
         let last: SasJson;
         try {
-          last = await this.endAuth(sas, method, { SessionId: began.CorrelationId });
+          last = await this.endAuth(sas, method, { SessionId: sessionId });
           lost = undefined;
         } catch (e) {
           // One lost poll says nothing about the approval: ask again.
@@ -426,19 +426,24 @@ export class EstsLoginClient {
     codeInput: CodeInput,
     start: CodeStart = {},
   ): Promise<void> {
+    let code = start.code;
+    // Before BeginAuth: the window still shows the push's code field, and a code
+    // typed while BeginAuth is under way counts too.
+    let answer = code === undefined ? codeInput.wait() : undefined;
+    answer?.catch(() => undefined); // awaited below, unless BeginAuth throws first
     // A single ungated BeginAuth: a failed or throttled one must not dead-end
     // the flow; the code prompt plus EndAuth judge the sign-in.
     const began = await this.beginAuth(sas, method);
     const prompt = method === 'OneWaySMS'
       ? 'Enter the code sent to your phone'
       : 'Enter the current code from your authenticator app or password manager';
-    let code = start.code;
     let codeError = start.notice;
     for (let attempt = 1; ; attempt++) {
       if (code === undefined) {
-        const answer = codeInput.wait();
+        answer ??= codeInput.wait();
         this.onStatus({ phase: 'mfa', codeInput: true, codeError, message: prompt });
         code = await answer;
+        answer = undefined;
       }
       if (!code) throw new Error('empty MFA code');
       this.onStatus({ phase: 'mfa', message: 'Checking the code…' });
