@@ -435,6 +435,7 @@ export const AddInEventOutputSchema = ExecuteActionOutputSchema.extend({
 
 export const ClosePageOutputSchema = z.object({
   closed: z.boolean(),
+  closedPages: z.array(z.string()),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),
   messages: z.array(ShownMessage),

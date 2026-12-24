@@ -17,6 +17,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   features where BC itself calls other Microsoft services as the user may not work; see
   `docs/saas.md`.
 
+### Fixed
+
+- An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
+  `0001-01-01T00:00:00+00:00` or `/Date(-62135596800000)/`. It is `null` now, like every other
+  empty cell, and a new line whose only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
+  `bc_write_data` had the same raw value.
+- A list kept its old rows after an action on another page or dialog, or after closing a card, even
+  when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
+  `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
+  that page's `stateVersion` goes up. `bc_close_page` lists other pages and dialogs that
+  closed in the same call in the new `closedPages`, like `bc_respond_dialog`.
+- A FactBox stayed on the previous record when another call (`bc_run_report`, `bc_open_page`,
+  `bc_search_pages`, `bc_close_page` of another page) came right after the row change: BC sent the
+  new content with that call, and it was dropped. It now reaches the page it belongs to.
+- The REST hint for `COMPANY_NOT_RESTORED` names the ways out, since REST cannot switch company:
+  the MCP tool on the same server, or a restart.
+
 ## [3.6.0] - 2026-12-24
 
 ### Added

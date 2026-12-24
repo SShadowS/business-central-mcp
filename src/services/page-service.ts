@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { ok, err, isOk, type Result } from '../core/result.js';
+import { ok, err, isOk, isErr, type Result } from '../core/result.js';
 import { InputValidationError, ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import { awaitsAnswer, collectAnswers, collectMessages, type Answers } from '../protocol/mutation-result.js';
@@ -125,8 +125,7 @@ export class PageService {
       const landed = landedOn();
       if (!options?.bookmark || landed === undefined || sameRecord(landed, options.bookmark)) return undefined;
       const closed = await this.closePage(pageContextId, { discardChanges: true });
-      if (isOk(closed)) this.repo.applyEvents(closed.value.events);
-      else this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
+      if (isErr(closed)) this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
       return new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined);
     };
     const namedAtOnce = landedOn() !== undefined;
@@ -237,6 +236,9 @@ export class PageService {
         this.logger.info(`Page ${pageContextId} kept open: close raised a save-changes dialog awaiting response`);
       }
     }
+    // The reply also carries changes to the pages still open, e.g. the list behind a card that
+    // BC refreshes on close. Never to this page: it is gone, or kept as it was for its dialog.
+    this.repo.applyToOtherPages(allEvents, pageContextId);
     if (closeError) return err(closeError);
     return ok({ events: allEvents });
   }

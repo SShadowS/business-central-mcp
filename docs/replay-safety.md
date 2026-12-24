@@ -51,6 +51,8 @@ It refuses rather than guess:
 | `NO_TARGET` | no recorded record bookmark; it never opens a page unkeyed |
 | `RECORD_NOT_OPENED` | BC could not open the record, or landed on a different one (a deleted record, or one the page leaves out, opens the nearest one) |
 
+If the session was lost and the server could not return to its company, `bc_get_operation` itself is refused with `COMPANY_NOT_RESTORED`, like other session calls. Switch to `details.previousCompany` with `bc_switch_company` first, then look the operation up.
+
 On an existing record of a regular page, `bc_write_data` asks BC to save at the end of the call. Where BC saves later (a new record, a dialog, a page that saves a row only when you leave it), a read-back taken while the original page is still open can show the old value.
 
 ## REST transport

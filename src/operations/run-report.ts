@@ -56,6 +56,7 @@ export class RunReportOperation {
     if (isErr(result)) return result;
 
     const events = result.value;
+    this.repo.applyToOtherPages(events);
     // An error in OnInitReport or OnOpenPage: no request page, the report did not run.
     const raised = awaitsAnswer(events) ? null : raisedError(events);
     if (raised) return err(raised);
@@ -92,6 +93,7 @@ export class RunReportOperation {
   ): Promise<Result<RunReportOutput, BCError>> {
     const result = await this.session.runReportWithDownload(reportId, format);
     if (isErr(result)) return result;
+    this.repo.applyToOtherPages(result.value.events);
 
     const captured = await this.downloadService.capture(result.value.events, { timeoutMs: 120_000 });
 

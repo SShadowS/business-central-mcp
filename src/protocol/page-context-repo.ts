@@ -40,11 +40,20 @@ function tryBuildFormTree(raw: unknown): FormNode | null {
   return buildFormTree(raw); // any throw here = real bug, surface it
 }
 
+/** Events that change one open form's data or properties. Opens and closes have their own routing. */
+const FORM_CHANGES: ReadonlySet<BCEvent['type']> = new Set(['DataLoaded', 'RowDelta', 'PropertyChanged', 'BookmarkChanged', 'AddInCalled']);
+
 export class PageContextRepository {
   private readonly store = new PageContextStore();
   private readonly router = new PageEventRouter();
   private readonly reducer = new FormStateReducer();
   private readonly sectionResolver = new SectionResolver();
+  /**
+   * How an event reached the page that holds its form: with a call on that page, or with another
+   * one. Callers replay one response onto several pages (a drill-down's target and source), and a
+   * change applied twice would insert its row twice or put an older value back.
+   */
+  private readonly delivered = new WeakMap<BCEvent, 'own' | 'other'>();
 
   get(pageContextId: string): PageContext | undefined {
     return this.store.get(pageContextId);
@@ -81,24 +90,69 @@ export class PageContextRepository {
     return ctx;
   }
 
-  applyEvents(events: BCEvent[]): void {
+  /** Apply events that belong to no single page's call, each to the page that holds its form. */
+  applyEvents(events: readonly BCEvent[]): void {
     // Track which pcIds were mutated so we can bump generation once per batch.
     const mutated = new Set<string>();
     for (const event of events) {
+      if (this.holderOf(event) !== undefined && !this.claim(event, 'other')) continue;
       const pcId = this.applyEvent(event);
       if (pcId !== undefined) mutated.add(pcId);
     }
     for (const pcId of mutated) this.bumpGeneration(pcId);
   }
 
-  applyToPage(pageContextId: string, events: BCEvent[]): PageContext | undefined {
+  /**
+   * Apply a call's events to the page it addressed, and what changes a form of another open page to
+   * that page. BC answers a call with the changes of every open form: AL that ends when a dialog or
+   * card is answered refreshes the list behind it in that reply, and a FactBox refill comes with
+   * whatever call is running when BC gets to it, once.
+   */
+  applyToPage(pageContextId: string, events: readonly BCEvent[]): PageContext | undefined {
     let anyMutated = false;
+    const others = new Set<string>();
     for (const event of events) {
-      const pcId = this.applyEvent(event, pageContextId);
-      if (pcId !== undefined) anyMutated = true;
+      const holder = this.holderOf(event);
+      if (holder !== undefined && !this.claim(event, holder === pageContextId ? 'own' : 'other')) continue;
+      const pcId = this.applyEvent(event, holder ?? pageContextId);
+      if (pcId === undefined) continue;
+      if (holder !== undefined && holder !== pageContextId) others.add(holder);
+      else anyMutated = true;
     }
     if (anyMutated) this.bumpGeneration(pageContextId);
+    for (const pcId of others) this.bumpGeneration(pcId);
     return this.store.get(pageContextId);
+  }
+
+  /**
+   * Apply what a call's events change or close on pages other than the one it addressed, for a call
+   * without a page of its own (a report, a search) or whose page is gone (a close). What BC opened
+   * is the caller's to register.
+   */
+  applyToOtherPages(events: readonly BCEvent[], addressed?: string): void {
+    this.applyEvents(events.filter(e => {
+      if (!('formId' in e) || e.type === 'FormCreated' || e.type === 'DialogOpened') return false;
+      const pcId = this.store.lookupPcId(e.formId);
+      return pcId !== undefined && pcId !== addressed;
+    }));
+  }
+
+  /** The open page that holds the form a change is on; undefined for any other event. */
+  private holderOf(event: BCEvent): string | undefined {
+    if (!FORM_CHANGES.has(event.type) || !('formId' in event)) return undefined;
+    const pcId = this.store.lookupPcId(event.formId);
+    return pcId !== undefined && this.store.get(pcId)?.forms.has(event.formId) ? pcId : undefined;
+  }
+
+  /**
+   * Whether a change may still be applied to its page. Once only when another page's call brought
+   * it; the page's own call may replay it (ChildFormHydrationStrategy, for parts registered since).
+   */
+  private claim(event: BCEvent, via: 'own' | 'other'): boolean {
+    const before = this.delivered.get(event);
+    if (before === 'other' || (via === 'other' && before !== undefined)) return false;
+    this.delivered.set(event, via);
+    return true;
   }
 
   /** Bump the generation counter on a page context by 1. */

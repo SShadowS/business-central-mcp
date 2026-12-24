@@ -61,7 +61,7 @@ describe('Edge Case & Stress Tests', () => {
     actionService = new ActionService(session, repo, logger);
     filterService = new FilterService(session, repo, logger);
     navigationService = new NavigationService(session, repo, logger);
-    searchService = new SearchService(session, logger);
+    searchService = new SearchService(session, repo, logger);
   }
 
   async function recreateSession(): Promise<boolean> {

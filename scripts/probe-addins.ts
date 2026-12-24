@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   const session = unwrap(await new SessionFactory(conn, new CapturingDecoder(), new InteractionEncoder(cfg.bc.clientVersionString), quiet, cfg.bc.tenantId).create());
 
   if (mode === 'search') {
-    const res = unwrap(await new SearchService(session, quiet).search(a!));
+    const res = unwrap(await new SearchService(session, repo, quiet).search(a!));
     for (const r of res) console.log(JSON.stringify(r).slice(0, 200));
   } else {
     const pages = new PageService(session, repo, quiet);
