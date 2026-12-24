@@ -402,12 +402,14 @@ export class EstsLoginClient {
         const result = last.ResultValue ?? '';
         if (last.Success === true || result === 'Success') return 'approved';
         if (result && result !== 'PendingAuthentication' && !last.Retry) {
+          // The reason is a number (52 for a denied push, live BC Online) that tells the user nothing.
+          this.log.info('saas-web: ESTS push not approved', { result });
           if (codeInput) {
             return code !== undefined
               ? { code }
-              : { notice: `The request was not approved (${result}). Enter a code instead.` };
+              : { notice: 'The request was not approved. Enter a code instead.' };
           }
-          throw new Error(`MFA EndAuth: ${result} ${last.Message ?? ''}`);
+          throw new Error(`The sign-in request was not approved (${[result, last.Message].filter(Boolean).join(': ')})`);
         }
       }
       if (code !== undefined) return { code };

@@ -757,7 +757,7 @@ describe('EstsLoginClient', () => {
     });
 
     it.each([
-      ['denied', [push(), sas('EndAuth', { Success: false, ResultValue: 'PhoneAppDenied' })], /not approved \(PhoneAppDenied\)/],
+      ['denied', [push(), sas('EndAuth', { Success: false, ResultValue: 52 })], /not approved\. Enter a code/],
       ['not sent', [sas('BeginAuth', { Success: false, ResultValue: 'AuthMethodFailed' })], /could not be sent/],
     ])('a push that was %s leaves the code field open', async (_name, steps, text) => {
       const gate = new OtpGate();
