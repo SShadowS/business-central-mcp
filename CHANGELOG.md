@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-24
+
 ### Added
 
 - `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
@@ -136,7 +138,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_read_data` on a Copilot prompt dialog returned no fields, only rows without cells, and
   reported every field name in `columns` as not found. BC adds a version history list to such a
   dialog, and the dialog was read as that list. It now returns the dialog's fields.
-
 - `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
