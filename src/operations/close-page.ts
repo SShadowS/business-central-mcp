@@ -3,7 +3,7 @@ import { InputValidationError, type BCError } from '../core/errors.js';
 import type { PageService } from '../services/page-service.js';
 import type { FilterService } from '../services/filter-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { allMessages, registerDialogs, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
+import { allMessages, closedPagesIn, pageRoots, registerDialogs, type OpenedDialog, type ShownMessage } from '../protocol/mutation-result.js';
 
 export interface ClosePageInput {
   pageContextId: string;
@@ -16,6 +16,8 @@ export interface ClosePageOutput {
    * the page stays open.
    */
   closed: boolean;
+  /** Other open pages BC closed in the same call: their pageContextIds no longer work. */
+  closedPages: string[];
   /** A save/discard dialog blocking the close, with its own pageContextId for bc_respond_dialog. */
   dialogsOpened: OpenedDialog[];
   requiresDialogResponse: boolean;
@@ -55,6 +57,9 @@ export class ClosePageOperation {
       await this.filterService.clearFilters(input.pageContextId);
     }
 
+    // The page itself is reported by `closed`, so closedPages holds only the other ones.
+    const before = pageRoots(this.repo);
+    before.delete(input.pageContextId);
     const result = await this.pageService.closePage(input.pageContextId);
     if (isErr(result)) return result;
     // A blocking dialog keeps the page context (PageService.closePage); a removed one means
@@ -65,6 +70,7 @@ export class ClosePageOperation {
     const closed = this.repo.get(input.pageContextId) === undefined;
     return ok({
       closed,
+      closedPages: closedPagesIn(this.repo, before, result.value.events),
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
       messages: allMessages(result.value.events),

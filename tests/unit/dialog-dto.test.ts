@@ -66,7 +66,7 @@ describe('describeDialog', () => {
     expect(d.kind).toBe('page');
     expect(d.actions).toEqual(['Generate']);
     expect(d.responses).toEqual(['ok', 'cancel', 'close']);
-    expect(ClosePageOutputSchema.parse({ closed: false, dialogsOpened: [{ ...d, pageContextId: 'pc:pd' }], requiresDialogResponse: true, messages: [], replaySafe: true }).dialogsOpened[0]).toEqual({ ...d, pageContextId: 'pc:pd' });
+    expect(ClosePageOutputSchema.parse({ closed: false, closedPages: [], dialogsOpened: [{ ...d, pageContextId: 'pc:pd' }], requiresDialogResponse: true, messages: [], replaySafe: true }).dialogsOpened[0]).toEqual({ ...d, pageContextId: 'pc:pd' });
   });
 
   it('an AL-defined OK on a PromptDialog (SystemAction 0) is an action, not the ok response', () => {

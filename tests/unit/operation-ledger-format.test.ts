@@ -63,6 +63,14 @@ describe('OperationLedger entry format version (#37)', () => {
     expect(e).toMatchObject({ replaySafe: false, result: { replaySafe: false } });
   });
 
+  it('gives a version 3 bc_close_page result the closedPages its schema now requires', async () => {
+    writeRaw('v3', { v: 3, tool: 'bc_close_page', status: 'completed', replaySafe: true, result: { closed: true, replaySafe: true } });
+    writeRaw('v3-other', { v: 3, tool: 'bc_execute_action', status: 'completed', replaySafe: false, result: { success: true } });
+    const ledger = new OperationLedger(dir);
+    expect(await ledger.get('v3')).toMatchObject({ v: LEDGER_FORMAT_VERSION, status: 'completed', replaySafe: true, result: { closed: true, closedPages: [] } });
+    expect((await ledger.get('v3-other'))!.result).toEqual({ success: true });
+  });
+
   it('replays an unversioned #30-era raw result as-is instead of marking it in doubt', async () => {
     const value = { fields: [{ name: 'Name', value: 'A' }], replaySafe: true, downloads: [{ fileName: 'a.xlsx', sizeBytes: 3, bytes: 'QUJD' }] };
     writeRaw('raw-ok', { status: 'completed', replaySafe: true, result: value });

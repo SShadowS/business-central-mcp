@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService } from '../../src/services/page-service.js';
 import { ActionService } from '../../src/services/action-service.js';
+import { NavigationService } from '../../src/services/navigation-service.js';
+import { ClosePageOperation } from '../../src/operations/close-page.js';
+import { ClosePageOutputSchema } from '../../src/mcp/schemas.js';
 import { buildSection } from '../../src/protocol/section-dto.js';
 import { ok, isOk } from '../../src/core/result.js';
 import type { BCEvent } from '../../src/protocol/types.js';
@@ -25,6 +28,7 @@ function listAndCard(): PageContextRepository {
     type: 'FormCreated', formId: 'LIST', isReload: false,
     controlTree: { t: 'lf', ServerId: 'LIST', PageType: 1, Caption: 'Analyses', Children: [
       { t: 'rc', Columns: [{ t: 'rcc', Caption: 'Name', ColumnBinder: { Name: '1_c1' } }] },
+      { t: 'ssc', DesignName: 'Chart', ControlAddIn: 'Chart;PublicKeyToken=null' },
     ] },
   } as BCEvent, refresh('old')]);
   repo.create('card', 'CARD');
@@ -76,6 +80,44 @@ describe('changes BC sends for another open page', () => {
     repo.applyEvents(reply);
     repo.applyToPage('list', reply);
     expect(names(repo)).toEqual(['old', 'new']);
+  });
+
+  it('closing a page reports the other pages that closed with it', async () => {
+    const repo = listAndCard();
+    const closedForm = (formId: string) => ({ type: 'FormClosed', formId } as BCEvent);
+    const session = sessionAnswering([closedForm('LIST'), closedForm('CARD'), done]);
+    const r = await new ClosePageOperation(new PageService(session, repo, createNullLogger()), repo).execute({ pageContextId: 'list' });
+
+    expect(isOk(r) && r.value).toMatchObject({ closed: true, closedPages: ['card'] });
+    expect(isOk(r) && ClosePageOutputSchema.safeParse(r.value).success).toBe(true);
+    expect(repo.get('card')).toBeUndefined();
+  });
+
+  it('closing a page alone reports no other page', async () => {
+    const repo = listAndCard();
+    const session = sessionAnswering([{ type: 'FormClosed', formId: 'CARD' } as BCEvent, done]);
+    const r = await new ClosePageOperation(new PageService(session, repo, createNullLogger()), repo).execute({ pageContextId: 'card' });
+
+    expect(isOk(r) && r.value).toMatchObject({ closed: true, closedPages: [] });
+    expect(repo.get('list')).toBeDefined();
+  });
+
+  // drillDown applies one reply to the new page and to the source.
+  it('a drill-down applies what BC sends for the source once', async () => {
+    const repo = listAndCard();
+    const before = repo.get('list')!.generation;
+    const opened = [
+      { type: 'AddInCalled', formId: 'LIST', refFormId: 'LIST', controlPath: 'server:c[1]', method: 'Update', args: [1] },
+      { type: 'FormCreated', formId: 'NEW', isReload: false, controlTree: { t: 'lf', ServerId: 'NEW', PageType: 0, Caption: 'New card', Children: [] } },
+      done,
+    ] as BCEvent[];
+    const session = { invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'InvokeAction' ? opened : [done])) } as unknown as BCSession;
+
+    const r = await new NavigationService(session, repo, createNullLogger()).drillDown('list', 'B-old');
+
+    expect(isOk(r) && r.value.targetPageContext?.rootFormId).toBe('NEW');
+    expect(repo.get('list')!.generation).toBe(before + 1);
+    expect(buildSection(repo.get('list')!, 'header')!.addIns).toEqual([{ name: 'Chart', addIn: 'Chart', calls: [{ method: 'Update', args: [1] }] }]);
   });
 
   it('a response replayed onto a page it opened does not put older rows back', () => {

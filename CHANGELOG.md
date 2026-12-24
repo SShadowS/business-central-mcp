@@ -75,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A list kept its old rows after an action on another page or dialog, or after closing a card, even
   when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
   `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
-  that page's `stateVersion` goes up.
+  that page's `stateVersion` goes up. `bc_close_page` lists other pages BC closed along with the page in
+  the new `closedPages`, like `bc_respond_dialog`.
 - BC Online sign-in window: an account that has both push approval and authenticator codes can now
   sign in with a code. The push still goes out by itself, but the window ignored a typed code; it
   now shows a code field next to the number and takes a code at any time, also after the push was
