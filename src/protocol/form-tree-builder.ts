@@ -11,6 +11,7 @@ import type {
   RepeaterColumnNode, FormHostNode, FilterNode, StackGroupNode, CueFieldNode,
   UnknownNode, NodeProperties, FieldType, FieldActions,
 } from './form-node.js';
+import { SystemAction } from './types.js';
 import { FIELD_TYPES, readFieldActions, mergeFieldActions } from './form-node.js';
 import type { PageType } from './types.js';
 
@@ -37,7 +38,11 @@ export function buildFormTree(raw: unknown): FormNode {
 
 function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
   const props = readProperties(obj);
-  const children = buildChildren(obj.Children, 'server:', false);
+  const notifications = Array.isArray(obj.Notifications) ? obj.Notifications : [];
+  const children = [
+    ...buildChildren(obj.Children, 'server:', false),
+    ...notifications.map((n, i) => buildNotification((n ?? {}) as Record<string, unknown>, i)),
+  ];
   const metadata = metadataOf(obj);
   return {
     type: 'lf',
@@ -69,6 +74,24 @@ function metadataOf(obj: Record<string, unknown>): LogicalFormNode['metadata'] {
     sourceTableId: (m.sourceTableId as number) ?? 0,
     ...(Array.isArray(pk) && pk.length > 0 ? { primaryKeyIds: pk.filter((n): n is number => typeof n === 'number') } : {}),
   };
+}
+
+/** A notification's own buttons, with their index in its `Actions`. Dismiss is left out: it only hides the text. */
+export function notificationButtons(control: Record<string, unknown>): { caption: string; index: number }[] {
+  if (!Array.isArray(control.Actions)) return [];
+  return control.Actions.flatMap((a: { Caption?: unknown; SystemAction?: unknown } | null, index) =>
+    (a && typeof a.Caption === 'string' && a.SystemAction !== SystemAction.Dismiss ? [{ caption: a.Caption, index }] : []));
+}
+
+/**
+ * A notification (`nlc`) as a node under the form, with its buttons as actions, so they are found
+ * and pressed like any other. BC addresses it as `n[index]` (LogicalControl.ResolvePathName).
+ */
+export function buildNotification(control: Record<string, unknown>, index: number): UnknownNode {
+  const path = `server:n[${index}]`;
+  const raw = Array.isArray(control.Actions) ? control.Actions as Record<string, unknown>[] : [];
+  return makeUnknown(path, 'nlc', readProperties(control),
+    notificationButtons(control).map(b => buildAction(raw[b.index]!, `${path}/a[${b.index}]`, false)));
 }
 
 function buildChildren(rawChildren: unknown, parentPath: string, insideRepeater: boolean): FormNode[] {

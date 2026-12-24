@@ -384,7 +384,7 @@ const WriteResult = z.strictObject({
   warning: z.string().optional(),
 });
 const Loose = z.looseObject({});
-const ShownMessage = z.object({ text: z.string(), type: z.string() });
+const ShownMessage = z.object({ text: z.string(), type: z.string(), actions: z.array(z.string()).optional() });
 
 export const OpenPageOutputSchema = z.object({
   pageContextId: z.string(),

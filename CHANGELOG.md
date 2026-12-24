@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bc_navigate` select and a read per row. The page's current row moves and stays on the last row
   read. A bookmark the list has not loaded is refused before anything is sent; a dialog or an error
   stops the call, and `stopped` names the row next to the rows read so far.
+- AL notifications (the bar on top of a page, e.g. the credit limit or overdue balance warning) are
+  reported in `messages` with type `Notification`, by every tool that returns `messages`. They
+  were dropped without a hint. When one has buttons, `actions` lists them, and `bc_execute_action`
+  on the page presses one by its caption.
 
 ### Fixed
 

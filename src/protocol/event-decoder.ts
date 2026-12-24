@@ -1,3 +1,4 @@
+import { notificationButtons } from './form-tree-builder.js';
 import { HANDLER_TYPES } from './handler-types.js';
 import { resolveChangeType, SESSION_EVENTS } from './wire-types.js';
 import type {
@@ -70,6 +71,24 @@ function inlineRows(formId: string, tree: Record<string, unknown>): DataLoadedEv
   };
   visit(tree, 'server:');
   return out;
+}
+
+/**
+ * An AL notification (`Notification.Send`, wire `nlc`) as the message the caller sees. BC adds it to
+ * the root form of the page that sent it, a part's included, as a ChildInserted with PropertyName
+ * "Notifications" (live cronus28, fixture page 50974) or, when the form is not observed yet, in the
+ * form's own `Notifications` (decompiled LogicalControlSerializer.WriteNotifications).
+ */
+function notificationMessage(control: Record<string, unknown>): MessageToShowEvent {
+  return {
+    type: 'MessageToShow', formId: '', text: typeof control.Caption === 'string' ? control.Caption : '', messageType: 'Notification',
+    actions: notificationButtons(control).map(b => b.caption), defaultAction: '',
+  };
+}
+
+function inlineNotifications(tree: Record<string, unknown>): MessageToShowEvent[] {
+  return Array.isArray(tree.Notifications)
+    ? tree.Notifications.filter((n): n is Record<string, unknown> => !!n && typeof n === 'object').map(notificationMessage) : [];
 }
 
 /** An add-in argument's `Value` is JSON text; anything that does not parse is kept as is. */
@@ -184,13 +203,15 @@ export class EventDecoder {
         case 'ChildInserted': {
           const control = c.ControlInserted;
           if (typeof c.Index === 'number' && control && typeof control === 'object') {
-            events.push({ type: 'ControlInserted', formId, controlPath, index: c.Index, control: control as Record<string, unknown>, ...refFormId } satisfies ControlInsertedEvent);
+            const notification = c.PropertyName === 'Notifications';
+            events.push({ type: 'ControlInserted', formId, controlPath, index: c.Index, control: control as Record<string, unknown>, ...(notification ? { notification } : {}), ...refFormId } satisfies ControlInsertedEvent);
+            if (notification) events.push(notificationMessage(control as Record<string, unknown>));
           }
           break;
         }
         case 'ChildRemoved':
           if (typeof c.Index === 'number') {
-            events.push({ type: 'ControlRemoved', formId, controlPath, index: c.Index, ...refFormId } satisfies ControlRemovedEvent);
+            events.push({ type: 'ControlRemoved', formId, controlPath, index: c.Index, ...(c.PropertyName === 'Notifications' ? { notification: true as const } : {}), ...refFormId } satisfies ControlRemovedEvent);
           }
           break;
         case 'MethodInvoked':
@@ -212,11 +233,12 @@ export class EventDecoder {
     switch (eventName) {
       case SESSION_EVENTS.FormToShow:
         events.push({ type: 'FormCreated', formId: (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string, parentFormId: (eventData.ParentForm ?? eventData.parentForm) as string | undefined, isReload: (eventData.IsReload ?? false) as boolean, controlTree: eventData } satisfies FormCreatedEvent);
+        events.push(...inlineNotifications(eventData));
         break;
       case SESSION_EVENTS.DialogToShow: {
         const dialogFormId = (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string;
         events.push({ type: 'DialogOpened', formId: dialogFormId, ownerFormId: (eventData.OwnerForm ?? eventData.ownerForm) as string | undefined, controlTree: withDialogHint(eventData) } satisfies DialogOpenedEvent);
-        events.push(...inlineRows(dialogFormId, eventData));
+        events.push(...inlineRows(dialogFormId, eventData), ...inlineNotifications(eventData));
         break;
       }
       case SESSION_EVENTS.LookupFormReady: {
@@ -232,6 +254,7 @@ export class EventDecoder {
           isReload: false,
           controlTree: eventData,
         } satisfies FormCreatedEvent);
+        events.push(...inlineNotifications(eventData));
         break;
       }
       case SESSION_EVENTS.MessageToShow: {
