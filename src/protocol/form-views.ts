@@ -182,11 +182,18 @@ export function actions(root: FormNode): readonly ActionNode[] {
   return result;
 }
 
+/**
+ * The form's repeaters by controlPath, in tree order. Left out is the version history BC adds to a
+ * PromptDialog (Copilot dialog) after its content (decompiled BC 29.2
+ * `PromptDialogBuilder.BuildHistoryRepeater`): a repeater without columns, not marked invisible,
+ * whose only sign is its MappingHint. Counted as a list, it made the dialog read as rows without
+ * cells instead of its fields.
+ */
 export function repeaters(root: FormNode): ReadonlyMap<string, RepeaterNode> {
   const cached = repeatersCache.get(root);
   if (cached) return cached;
   const map = new Map<string, RepeaterNode>();
-  for (const n of walkTree(root)) if (isRepeaterNode(n)) map.set(n.controlPath, n);
+  for (const n of walkTree(root)) if (isRepeaterNode(n) && n.properties.mappingHint !== 'PromptHistory') map.set(n.controlPath, n);
   repeatersCache.set(root, map);
   return map;
 }

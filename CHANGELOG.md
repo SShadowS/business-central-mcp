@@ -76,6 +76,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
   `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
   that page's `stateVersion` goes up.
+- BC Online sign-in window: an account that has both push approval and authenticator codes can now
+  sign in with a code. The push still goes out by itself, but the window ignored a typed code; it
+  now shows a code field next to the number and takes a code at any time, also after the push was
+  denied, could not be sent or got no answer within 90 seconds. A wrong, expired or reused code is asked for again (3 tries) instead
+  of ending the sign-in, a code nobody waits for is refused with a message, and the code request
+  carries the challenge's `SessionId`.
+- BC Online sign-in window: a single failed request while the window waits for the push approval
+  ended the sign-in. It now keeps waiting, and a network error names its cause (`ECONNRESET`).
+- BC Online sign-in window: when Microsoft asks the account to set up a sign-in method (e.g. a
+  passkey), the error says to do or skip that once in a browser. It was "still on Entra
+  (ConvergedProofUpRedirect)".
+- BC Online sign-in window: a push without number matching showed "0" as the number to pick.
+- BC Online sign-in window: when Microsoft sends no push because an earlier request is probably
+  still open (`UserAuthFailedDuplicateRequest`), the window waited 90 seconds for an approval that
+  could not come. It now says so at once and asks for a code, or to try again if the account has
+  only push.
 - A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
   selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
   and the FactBoxes showed it. The page now stays on the record it was opened on.
@@ -116,6 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read the file.
 - The request page of a processing-only report, left open, ended the session on the next call that
   opened a page.
+- `bc_read_data` on a Copilot prompt dialog returned no fields, only rows without cells, and
+  reported every field name in `columns` as not found. BC adds a version history list to such a
+  dialog, and the dialog was read as that list. It now returns the dialog's fields.
 
 - `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The

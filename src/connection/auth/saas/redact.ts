@@ -3,7 +3,7 @@ import type { Logger } from '../../../core/logger.js';
 const SENSITIVE_KEYS = new Set([
   'password', 'passwd', 'accesstoken', 'authorizationcode', 'authorization',
   'cookie', 'cookies', 'flowtoken', 'canary', 'ppft', 'sft', 'code',
-  'refreshtoken', 'sessionkey', 'csrftoken', 'serversessionid',
+  'refreshtoken', 'sessionkey', 'csrftoken', 'serversessionid', 'additionalauthdata',
 ]);
 
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g;
