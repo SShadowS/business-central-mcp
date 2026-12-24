@@ -91,11 +91,11 @@ export class ReadForRowsOperation {
       const messages = [...allMessages(events), ...(readMessages ?? [])];
       if (dialogsOpened) return stop(bookmark, {}, { messages, dialogsOpened });
 
-      // BC can keep the old row, and another call can move it before the part is read. The part
-      // then belongs to that row, so it must not be returned as this one's.
+      // Another call can move the current row before the part is read (live BC Online 29.2, two
+      // calls at once). The part then belongs to that row and must not be returned as this one's.
       const current = this.currentRow(input.pageContextId);
       if (current !== undefined && !sameRecord(current, bookmark)) {
-        return stop(bookmark, { error: `BC's current row is "${current}", not this one, so the section was not returned for it. Either BC kept the row (a rejected value on it holds it back) or another call moved it.` }, { messages });
+        return stop(bookmark, { error: `BC's current row is "${current}", not this one, so the section was not returned for it. Another call on this page probably moved it: call again for the rows still missing.` }, { messages });
       }
 
       stateVersion = row.value.stateVersion;
