@@ -2,6 +2,7 @@ import { ok, err, isErr, type Result } from '../core/result.js';
 import { ProtocolError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { SessionActionInteraction, SaveValueInteraction } from '../protocol/types.js';
+import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
 import { extractTellMeResults } from './tell-me-extractor.js';
 
@@ -25,6 +26,7 @@ export interface SearchResult {
 export class SearchService {
   constructor(
     private readonly session: BCSession,
+    private readonly repo: PageContextRepository,
     private readonly logger: Logger,
   ) {}
 
@@ -42,6 +44,7 @@ export class SearchService {
     );
 
     if (isErr(openResult)) return openResult;
+    this.repo.applyToOtherPages(openResult.value);
 
     // Find the Tell Me form
     const tellMeForm = openResult.value.find(e => e.type === 'FormCreated');
@@ -70,6 +73,7 @@ export class SearchService {
     );
 
     if (isErr(initResult)) return initResult;
+    this.repo.applyToOtherPages(initResult.value);
 
     // Step 3: SaveValue with the actual query
     const querySave: SaveValueInteraction = {
@@ -85,6 +89,7 @@ export class SearchService {
     );
 
     if (isErr(queryResult)) return queryResult;
+    this.repo.applyToOtherPages(queryResult.value);
 
     // Extract search results from DataLoaded events
     const results = extractTellMeResults(queryResult.value);
@@ -98,6 +103,8 @@ export class SearchService {
     );
     if (isErr(closeResult)) {
       this.logger.warn(`Failed to close Tell Me form ${tellMeFormId}: ${closeResult.error.message}`);
+    } else {
+      this.repo.applyToOtherPages(closeResult.value);
     }
     this.session.removeOpenForm(tellMeFormId);
 

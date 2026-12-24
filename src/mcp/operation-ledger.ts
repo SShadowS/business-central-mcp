@@ -26,11 +26,12 @@ export type OperationStatus = 'sent' | 'completed' | 'unknown';
 
 /**
  * Entry format version (#37). 2 = `result` is the raw output value (#30). 3 = bc_write_data results
- * carry a per-field `status`, which the output schema requires.
+ * carry a per-field `status`, 4 = bc_close_page results carry `closedPages`; the output schemas
+ * require both.
  * Unversioned entries hold either the pre-#30 MCP envelope or (#30 until #37)
  * the raw value; `upgradeEntry` tells them apart.
  */
-export const LEDGER_FORMAT_VERSION = 3;
+export const LEDGER_FORMAT_VERSION = 4;
 
 export interface OperationEntry {
   v: number;
@@ -111,7 +112,8 @@ function stripDownloadBytes(result: unknown): unknown {
  */
 function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): OperationEntry {
   if (raw.v === LEDGER_FORMAT_VERSION) return raw as OperationEntry;
-  if (raw.v === 2) return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION });
+  if (raw.v === 3) return withClosedPages({ ...raw, v: LEDGER_FORMAT_VERSION });
+  if (raw.v === 2) return withClosedPages(withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION }));
   const inDoubt = (why: string): OperationEntry => ({
     ...raw, v: LEDGER_FORMAT_VERSION, status: 'unknown', replaySafe: false, result: undefined,
     error: { code: 'LEDGER_FORMAT', message: `Operation ledger entry ${why}; it is treated as in doubt.` },
@@ -121,13 +123,22 @@ function upgradeEntry(raw: Omit<OperationEntry, 'v'> & { v?: unknown }): Operati
   const content = (raw.result as { content?: unknown } | null | undefined)?.content;
   const only = Array.isArray(content) && content.length === 1 ? content[0] as { type?: unknown; text?: unknown } : undefined;
   if (Object.keys(raw.result ?? {}).length !== 1 || only?.type !== 'text' || typeof only.text !== 'string') {
-    return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(raw.result) });
+    return withClosedPages(withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(raw.result) }));
   }
   try {
-    return withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(JSON.parse(only.text)) });
+    return withClosedPages(withWriteStatus({ ...raw, v: LEDGER_FORMAT_VERSION, result: stripDownloadBytes(JSON.parse(only.text)) }));
   } catch {
     return inDoubt('has a pre-#30 envelope whose text is not JSON');
   }
+}
+
+/**
+ * Give a completed bc_close_page entry from before version 4 the `closedPages` its schema now
+ * requires. Empty: until then a close never removed another page.
+ */
+function withClosedPages(entry: OperationEntry): OperationEntry {
+  if (entry.status !== 'completed' || entry.tool !== 'bc_close_page') return entry;
+  return { ...entry, result: { closedPages: [], ...(entry.result as object) } };
 }
 
 /**

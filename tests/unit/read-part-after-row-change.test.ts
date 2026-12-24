@@ -12,6 +12,9 @@ import { DataService } from '../../src/services/data-service.js';
 import { FilterService } from '../../src/services/filter-service.js';
 import { SortService } from '../../src/services/sort-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
+import { PageService } from '../../src/services/page-service.js';
+import { SearchService } from '../../src/services/search-service.js';
+import { RunReportOperation } from '../../src/operations/run-report.js';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { ReadDataOperation, type ReadDataInput } from '../../src/operations/read-data.js';
 import { unwrap } from '../../src/core/result.js';
@@ -38,6 +41,8 @@ const refill = (hosted: object, employee: string) => ({
   ]],
 });
 const question = { handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['DialogToShow', { ServerId: 'ASK', t: 'lmd', MappingHint: 'ConfirmDialog', Caption: 'Confirm', Children: [] }] };
+const opened = (serverId: string, form: object) => ({ handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['FormToShow', { ServerId: serverId, t: 'lf', Caption: serverId, Children: [], ...form }] });
+const requestPage = { handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['DialogToShow', { ServerId: 'REQ', t: 'lf', MappingHint: 'RequestPage', Caption: 'Customer List', Children: [] }] };
 const errorMessage = { handlerType: 'DN.LogicalClientEventRaisingHandler', parameters: ['MessageToShow', { Text: 'The FactBox failed.', Type: 'Error' }] };
 
 function rig(hosted = LIST_PART, answer: { extra?: unknown[]; error?: unknown } = {}) {
@@ -47,8 +52,17 @@ function rig(hosted = LIST_PART, answer: { extra?: unknown[]; error?: unknown } 
     const params = JSON.parse(i.namedParameters) as { key?: string; delayed?: boolean };
     if (i.interactionName.startsWith('SetCurrentRow')) pending = params.key!.slice(1);
     const flushes = i.formId === 'PART' && params.delayed !== true;
+    // Any other request gives BC time to work off its queue: the refill comes as a push meanwhile.
+    const works = ['OpenForm', 'InvokeSessionAction', 'CloseForm'].includes(i.interactionName);
+    if (works && pending) {
+      s.message([refill(hosted, pending)]);
+      pending = undefined;
+    }
+    const shows = i.interactionName === 'InvokeSessionAction' ? [opened('TELLME', {})]
+      : i.interactionName !== 'OpenForm' ? []
+        : i.namedParameters.includes('report=') ? [requestPage] : [opened('OTHER', { PageType: 0 })];
     if (flushes && answer.error) return s.error(req.id, answer.error);
-    s.reply(req.id, [invokeCompleted(i.callbackId!), ...(flushes ? [...(pending ? [refill(hosted, pending)] : []), ...(answer.extra ?? [])] : [])]);
+    s.reply(req.id, [invokeCompleted(i.callbackId!), ...shows, ...(flushes ? [...(pending ? [refill(hosted, pending)] : []), ...(answer.extra ?? [])] : [])]);
     if (flushes) pending = undefined;
   });
   const session = new BCSession(bcws, new EventDecoder(), new InteractionEncoder('29.0.0.0'), logger, 'default', 5_000, '', { pollIntervalMs: 60_000, maxDurationMs: 600_000 });
@@ -63,7 +77,8 @@ function rig(hosted = LIST_PART, answer: { extra?: unknown[]; error?: unknown } 
   const read = new ReadDataOperation(new DataService(session, repo, logger), new FilterService(session, repo, logger), new SortService(session, repo, logger), repo);
   const navigate = new NavigateOperation(new NavigationService(session, repo, logger), repo);
   return {
-    server, session,
+    server, session, repo,
+    pages: new PageService(session, repo, logger),
     select: (bookmark: string) => navigate.execute({ pageContextId: 'pc', bookmark, action: 'select' }),
     read: (input: Partial<ReadDataInput> = {}) => read.execute({ pageContextId: 'pc', section: FACTBOX, ...input }),
     sent: () => server.sent.map(r => r.interactions[0] as unknown as { interactionName: string; formId: string; namedParameters: string }),
@@ -124,5 +139,44 @@ describe('bc_read_data on a FactBox right after a row change', () => {
     const t = rig(LIST_PART, { error: { code: 2, message: 'SomeException: no' } });
     expect((await t.read()).ok).toBe(false);
     expect(t.session.isAlive).toBe(true);
+  });
+});
+
+// BC sends a refill once. When it came with a call on something else, that call dropped it, and the
+// read's LoadForm had nothing left to flush (live BC Online 29.2: report 101 right after a row change).
+describe('a FactBox refill that comes with a call on something else', () => {
+  const rows = [{ bookmark: 'P1001', cells: { Entry: 'entry of 1001' } }];
+  type Rig = ReturnType<typeof rig>;
+  const calls: Record<string, (t: Rig) => Promise<unknown>> = {
+    'opening a report': async t => {
+      const r = unwrap(await new RunReportOperation(t.session, t.repo, {} as never).execute({ reportId: '101' }));
+      expect(r.dialogsOpened).toMatchObject([{ formId: 'REQ', kind: 'requestPage' }]);
+    },
+    'opening another page': async t => { unwrap(await t.pages.openPage('21')); },
+    'searching': async t => { unwrap(await new SearchService(t.session, t.repo, logger).search('customers')); },
+    'closing another page': async t => {
+      t.repo.create('other', 'OTHER');
+      unwrap(await t.pages.closePage('other'));
+    },
+  };
+  it.each(Object.keys(calls))('reaches the FactBox when it comes while %s', async name => {
+    const t = rig();
+    const before = t.repo.get('pc')!.generation;
+    unwrap(await t.select('B1001'));
+    await calls[name]!(t);
+    expect(unwrap(await t.read()).section.rows).toEqual(rows);
+    expect(t.repo.get('pc')!.generation).toBeGreaterThan(before);
+  });
+
+  it('is applied once when the same events are applied to several pages', () => {
+    for (const order of [['pc', 'other'], ['other', 'pc'], ['other', 'other', 'pc']]) {
+      const { repo } = rig();
+      repo.create('other', 'OTHER');
+      const inserted = new EventDecoder().decode([{ handlerType: 'DN.LogicalClientChangeHandler', parameters: ['LIST', [
+        { t: 'DataRowInserted', ControlReference: { controlPath: 'server:c[0]', formId: 'PART' }, DataRowInserted: [1, row('P2', 'second')] },
+      ]] }]);
+      for (const pc of order) repo.applyToPage(pc, inserted);
+      expect(repo.get('pc')!.forms.get('PART')!.rows.get('server:c[0]')!.map(r => r.bookmark)).toEqual(['P1000', 'P2']);
+    }
   });
 });

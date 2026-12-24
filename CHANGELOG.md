@@ -70,6 +70,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
+  `0001-01-01T00:00:00+00:00` or `/Date(-62135596800000)/`. It is `null` now, like every other
+  empty cell, and a new line whose only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
+  `bc_write_data` had the same raw value.
+- A list kept its old rows after an action on another page or dialog, or after closing a card, even
+  when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
+  `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
+  that page's `stateVersion` goes up. `bc_close_page` lists other pages and dialogs that
+  closed in the same call in the new `closedPages`, like `bc_respond_dialog`.
 - BC Online sign-in window: an account that has both push approval and authenticator codes can now
   sign in with a code. The push still goes out by itself, but the window ignored a typed code; it
   now shows a code field next to the number and takes a code at any time, also after the push was
@@ -112,6 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   previous record's content, without a warning. BC refills FactBoxes a little after the row change;
   a read of a FactBox, or of another part such as `lines`, now has BC finish that first. It costs
   one request per read of a part.
+- A FactBox stayed on the previous record when another call (`bc_run_report`, `bc_open_page`,
+  `bc_search_pages`, `bc_close_page` of another page) came right after the row change: BC sent the
+  new content with that call, and it was dropped. It now reaches the page it belongs to.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
   the session on the next call. A failed `search` returned unfiltered rows, and a
   lookup BC closed as it opened it an empty list; both are now errors.
@@ -144,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the wrong company. It now switches back. `SESSION_LOST` names the company the session is in,
   and when switching back failed it is not retryable and page calls are refused with
   `COMPANY_NOT_RESTORED` until `bc_switch_company` runs. `bc_data_*` and `bc_api_*` keep using the
-  company from before.
+  company from before. REST cannot switch company, so its hint names the ways out: the MCP tool on
+  the same server, or a restart.
 - `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
   always on list lines, even when BC kept the old value or stored another one. It is now always
   the value BC holds after the call.

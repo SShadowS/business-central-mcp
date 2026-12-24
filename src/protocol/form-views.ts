@@ -193,7 +193,9 @@ export function repeaters(root: FormNode): ReadonlyMap<string, RepeaterNode> {
   const cached = repeatersCache.get(root);
   if (cached) return cached;
   const map = new Map<string, RepeaterNode>();
-  for (const n of walkTree(root)) if (isRepeaterNode(n) && n.properties.mappingHint !== 'PromptHistory') map.set(n.controlPath, n);
+  for (const n of walkTree(root)) {
+    if (isRepeaterNode(n) && n.properties.mappingHint !== 'PromptHistory') map.set(n.controlPath, n);
+  }
   repeatersCache.set(root, map);
   return map;
 }

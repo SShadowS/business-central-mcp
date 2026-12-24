@@ -32,7 +32,7 @@ describe('issue #41 error mapping', () => {
     const body = toBcErrorBody('bc_write_data', new CompanyNotRestoredError('B', 'A'));
     expect(body.error).toMatchObject({ code: 'COMPANY_NOT_RESTORED', category: 'state', retryable: false, details: { company: 'B', previousCompany: 'A' } });
     expect(body.error.message).toMatch(/^Nothing was sent.*bc_switch_company/);
-    expect(body.nextSteps[0]).toMatch(/bc_switch_company/);
+    expect(body.nextSteps[0]).toMatch(/bc_switch_company.*previousCompany.*bc_get_operation/);
   });
 
   it('NTLM sign-in that cannot reach BC is a retryable connection error, not an auth failure', async () => {

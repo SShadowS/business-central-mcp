@@ -211,7 +211,7 @@ describe('tool envelope contract — every tool success validates against its ou
     ['bc_read_data', ReadDataOutputSchema, { section: { sectionId: 'header', kind: 'header', caption: 'Customers', rows: [{ bookmark: 'B1', cells: { 'No.': '10000', Contact: null } }], filters: [], sort: null }, stateVersion: 0 }],
     ['bc_write_data', WriteDataOutputSchema, { results: [], allSucceeded: true, changedSections: [], dialogsOpened: [], requiresDialogResponse: false, validationWarnings: [], messages: [], replaySafe: true }],
     ['bc_execute_action', ExecuteActionOutputSchema, { success: true, changedSections: [], openedPages: [], closedPages: [], dialogsOpened: [], requiresDialogResponse: false, messages: [], downloads: [], externalUris: [], replaySafe: true }],
-    ['bc_close_page', ClosePageOutputSchema, { closed: true, messages: [], dialogsOpened: [], requiresDialogResponse: false, replaySafe: true }],
+    ['bc_close_page', ClosePageOutputSchema, { closed: true, closedPages: ['pc:card'], messages: [], dialogsOpened: [], requiresDialogResponse: false, replaySafe: true }],
     ['bc_search_pages', SearchPagesOutputSchema, { results: [{ name: 'Customers', objectType: 'page', runTarget: 'Customer List', pageId: 22 }], truncated: false }],
     ['bc_navigate', NavigateOutputSchema, { messages: [], changedSections: [], dialogsOpened: [], requiresDialogResponse: false }],
     ['bc_respond_dialog', RespondDialogOutputSchema, { closed: true, closedPages: ['pc:card'], changedSections: [], dialogsOpened: [], requiresDialogResponse: false, openedPages: [], messages: [], downloads: [], externalUris: [], replaySafe: true }],

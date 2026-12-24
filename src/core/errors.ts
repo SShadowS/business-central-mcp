@@ -357,6 +357,12 @@ export class StaleContextError extends BCError {
 /** Next step for a SESSION_LOST whose new session could not be put back in its company. */
 export const OTHER_COMPANY_HINT = 'The session was reconnected in another company. Switch back with bc_switch_company, then re-open any pages with bc_open_page.';
 
+/**
+ * The REST next step for both cases above and below: REST has no route that switches company, and
+ * the HTTP server's MCP endpoint shares its session.
+ */
+export const REST_OTHER_COMPANY_HINT = 'REST has no route to switch company. Call the MCP tool bc_switch_company on this same server (POST /mcp), with previousCompany to go back or company to stay, or restart the server, which then opens the user\'s default company. Then open your pages again (POST /api/v1/pages/open).';
+
 /** Refused locally: a reconnect could not go back to the lost session's company, and no company was chosen since. */
 export class CompanyNotRestoredError extends BCError {
   constructor(public readonly company: string, public readonly previousCompany: string) {
@@ -501,7 +507,7 @@ const ERROR_HINTS: Record<string, string> = {
   AMBIGUOUS_FIELD: 'Several controls share this name. Use a controlPath from candidates where the tool accepts one (fields do), or repeat the call without keyBy and name the control by its caption.',
   BUSINESS_ERROR: 'BC rejected the operation. Read the message, adjust inputs, and retry.',
   SESSION_LOST: 'The session was reconnected. Re-open any pages with bc_open_page, then retry.',
-  COMPANY_NOT_RESTORED: 'Call bc_switch_company (names: bc_list_companies), re-open any pages with bc_open_page, then call again.',
+  COMPANY_NOT_RESTORED: 'Call bc_switch_company (names: bc_list_companies), re-open any pages with bc_open_page, then call again. If the session was lost during a change, switch to previousCompany and check that change with bc_get_operation first.',
   MODAL_RECONCILE_ERROR: 'A stuck modal was cleared by resetting the session. Re-open the page and retry.',
   TIMEOUT_ERROR: 'BC did not respond in time. Retry; if it persists the operation may be too heavy.',
   OPERATION_ID_REUSED: 'Generate a new operationId for a call with different arguments.',

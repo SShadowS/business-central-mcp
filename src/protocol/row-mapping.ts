@@ -115,6 +115,19 @@ export function cellDisplay(rawValue: unknown): string | null {
   if (typeof cell.stringValue === 'string') return cell.stringValue === '' ? null : cell.stringValue;
   if (cell.hideValue === true) return null;
   if (typeof cell.objectValue === 'boolean') return cell.objectValue ? 'Yes' : 'No';
+  if (isWireDate(cell.objectValue)) return null;
   if (typeof cell.objectValue === 'number' || typeof cell.objectValue === 'string') return String(cell.objectValue);
   return null;
+}
+
+/**
+ * A date, time or datetime as BC writes ObjectValue: `/Date(<ms>)/` (JsonObjectWriter,
+ * MicrosoftDateFormat; the only form BC 28 writes) or ISO with a time (seen live on BC Online 29.2,
+ * list cells). Without a display string beside it the page shows the field blank: an empty date is
+ * DateTime.MinValue, `/Date(-62135596800000)/` or `0001-01-01T00:00:00+00:00`, which
+ * NavBaseDateTimeFormatter formats as "".
+ */
+export function isWireDate(value: unknown): boolean {
+  return typeof value === 'string'
+    && /^(?:\/Date\(-?\d+(?:[+-]\d{4})?\)\/|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)$/.test(value);
 }
