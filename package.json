@@ -30,7 +30,8 @@
     "validate:dxt": "tsx scripts/build-dxt.ts --validate-only",
     "build:dxt": "tsx scripts/build-dxt.ts",
     "smoke:prod": "node scripts/smoke-prod-install.mjs",
-    "verify-pr": "tsx scripts/verify-pr.ts"
+    "verify-pr": "tsx scripts/verify-pr.ts",
+    "coverage": "tsx scripts/coverage.ts"
   },
   "keywords": [
     "mcp",
