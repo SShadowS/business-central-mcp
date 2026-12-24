@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { EstsLoginClient } from '../../src/connection/auth/saas/ests-login.js';
 import { CookieJar } from '../../src/connection/auth/saas/cookie-jar.js';
 import { isErr, isOk } from '../../src/core/result.js';
 import type { Logger } from '../../src/core/logger.js';
 import type { EstsStatus } from '../../src/connection/auth/saas/ests-types.js';
+import { OtpGate, type CodeInput } from '../../src/connection/auth/saas/otp-gate.js';
 
 const TENANT = '7bcb54ae-6d5e-43c7-9402-928aed68ad00';
 const PORTAL = `https://businesscentral.dynamics.com/${TENANT}/DEV`;
@@ -103,6 +104,18 @@ function client(
     opts?.now,
   );
   return { ests, jar, cap, statuses };
+}
+
+/** A window whose user types these codes in turn. */
+function answers(...codes: string[]): CodeInput {
+  return {
+    wait: async () => {
+      const next = codes.shift();
+      if (!next) throw new Error('no more answers');
+      return next;
+    },
+    reset: () => undefined,
+  };
 }
 
 const happyAfterPassword: Step[] = [
@@ -419,7 +432,7 @@ describe('EstsLoginClient', () => {
       username: 'u@t.com',
       password: PASSWORD,
       portalUrl: PORTAL,
-      waitForOtp: async () => '123456',
+      codeInput: answers('123456'),
     });
     expect(isOk(result)).toBe(true);
     expect(jar.hasPortalAuth()).toBe(true);
@@ -576,7 +589,7 @@ describe('EstsLoginClient', () => {
     if (isErr(result)) expect(result.error.message).toMatch(/redirect/i);
   });
 
-  it('TOTP uses waitForOtp and never reads BC_MFA_CODE', async () => {
+  it('TOTP uses codeInput and never reads BC_MFA_CODE', async () => {
     const envSpy = vi.spyOn(process, 'env', 'get');
     let endBody = '';
     const steps: Step[] = [
@@ -618,7 +631,7 @@ describe('EstsLoginClient', () => {
       username: 'u@t.com',
       password: PASSWORD,
       portalUrl: PORTAL,
-      waitForOtp: async () => '123456',
+      codeInput: answers('123456'),
     });
     expect(isOk(result)).toBe(true);
     expect(endBody).toContain('123456');
@@ -626,7 +639,7 @@ describe('EstsLoginClient', () => {
     envSpy.mockRestore();
   });
 
-  it('TOTP without waitForOtp returns AuthenticationError', async () => {
+  it('TOTP without codeInput returns AuthenticationError', async () => {
     const { ests } = client(scriptedFetch([
       { urlMatch: PORTAL, status: 302, location: AUTHORIZE },
       { urlMatch: AUTHORIZE, status: 200, body: $config() },
@@ -646,6 +659,251 @@ describe('EstsLoginClient', () => {
     ]));
     const result = await ests.login({ username: 'u@t.com', password: PASSWORD, portalUrl: PORTAL });
     expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error.message).toMatch(/waitForOtp/i);
+    if (isErr(result)) expect(result.error.message).toMatch(/codeInput/i);
+  });
+
+  describe('account with both push and code', () => {
+    const json = (body: Record<string, unknown>) => JSON.stringify(body);
+    const toMfa: Step[] = [
+      { urlMatch: PORTAL, status: 302, location: AUTHORIZE },
+      { urlMatch: AUTHORIZE, status: 200, body: $config() },
+      { urlMatch: 'GetCredentialType', method: 'POST', status: 200, body: '{}' },
+      {
+        urlMatch: LOGIN,
+        method: 'POST',
+        status: 200,
+        body: $config({
+          pgid: 'ConvergedTFA',
+          arrUserProofs: [{ authMethodId: 'PhoneAppNotification', isDefault: true }, { authMethodId: 'PhoneAppOTP' }],
+          urlBeginAuth: BEGIN,
+          urlEndAuth: END,
+          urlPost: PROCESS,
+        }),
+      },
+    ];
+    const toPushOnly: Step[] = [
+      ...toMfa.slice(0, 3),
+      { ...toMfa[3]!, body: toMfa[3]!.body!.replace(',{"authMethodId":"PhoneAppOTP"}', '') },
+    ];
+    const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let processBody = new URLSearchParams();
+    const sas = (urlMatch: string, body: Record<string, unknown>, onCall?: () => void): Step => ({
+      urlMatch,
+      method: 'POST',
+      status: 200,
+      body: json(body),
+      onCall: (url, init) => {
+        sent.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+        onCall?.();
+      },
+    });
+    const finish: Step[] = [
+      {
+        urlMatch: 'ProcessAuth',
+        method: 'POST',
+        status: 200,
+        body: formPostHtml(),
+        onCall: (_url, init) => { processBody = new URLSearchParams(String(init?.body)); },
+      },
+      {
+        urlMatch: 'remote-sign-in',
+        method: 'POST',
+        status: 302,
+        location: PORTAL,
+        setCookie: [`${TENANT}.auth=ok; Path=/; Secure`],
+      },
+      { urlMatch: PORTAL, status: 200, body: 'ok' },
+    ];
+    const login = (ests: EstsLoginClient, codeInput: CodeInput) =>
+      ests.login({ username: 'u@t.com', password: PASSWORD, portalUrl: PORTAL, codeInput });
+    const methods = () => sent.map((c) => `${String(c.body['Method'])}:${String(c.body['AuthMethodId'])}`);
+
+    beforeEach(() => { sent.length = 0; });
+
+    const push = (body: Record<string, unknown> = {}) =>
+      sas('BeginAuth', { Success: true, Entropy: 42, CorrelationId: 'corr', FlowToken: 'ft2', ...body });
+    const pending = (onCall?: () => void) =>
+      sas('EndAuth', { Success: false, ResultValue: 'PendingAuthentication', FlowToken: 'ft3' }, onCall);
+
+    it('sends the push by itself, and approving it ends the code wait', async () => {
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, push(), pending(), sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
+      ]));
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(methods()).toEqual(['BeginAuth:PhoneAppNotification', 'EndAuth:PhoneAppNotification', 'EndAuth:PhoneAppNotification']);
+      expect(processBody.get('mfaAuthMethod')).toBe('PhoneAppNotification');
+      expect(statuses.find((s) => s.pushWaiting)).toMatchObject({ entropy: '42', codeInput: true });
+      expect(gate.provide('123456')).toBe(false);
+    });
+
+    it('a code typed while the push waits stops the polling and signs in on its own session', async () => {
+      const gate = new OtpGate();
+      const { ests, statuses, cap } = client(scriptedFetch([
+        ...toMfa,
+        push(),
+        pending(() => { expect(gate.provide('654321')).toBe(true); }),
+        sas('BeginAuth', { Success: true, SessionId: 'sess2', CorrelationId: 'corr2', Ctx: 'ctx4' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success', FlowToken: 'ft5' }),
+        ...finish,
+      ]));
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(methods().slice(2)).toEqual(['BeginAuth:PhoneAppOTP', 'EndAuth:PhoneAppOTP']);
+      expect(sent[2]!.body['flowToken']).toBe('ft3');
+      expect(sent[3]!.body).toMatchObject({ SessionId: 'sess2', AdditionalAuthData: '654321', ctx: 'ctx4' });
+      expect(processBody.get('mfaAuthMethod')).toBe('PhoneAppOTP');
+      expect(processBody.get('flowToken')).toBe('ft5');
+      expect(cap.lines.join('\n') + JSON.stringify(statuses)).not.toContain('654321');
+    });
+
+    it.each([
+      ['denied', [push(), sas('EndAuth', { Success: false, ResultValue: 'PhoneAppDenied' })], /not approved \(PhoneAppDenied\)/],
+      ['not sent', [sas('BeginAuth', { Success: false, ResultValue: 'AuthMethodFailed' })], /could not be sent/],
+    ])('a push that was %s leaves the code field open', async (_name, steps, text) => {
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, ...steps, sas('BeginAuth', { Success: true, SessionId: 's' }), sas('EndAuth', { Success: true }), ...finish,
+      ]), { onStatus: (s) => { if (s.codeInput && !s.pushWaiting) gate.provide('123456'); } });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(statuses.some((s) => s.codeInput && text.test(s.codeError ?? ''))).toBe(true);
+    });
+
+    it('closing the window ends a waiting push at once', async () => {
+      const gate = new OtpGate();
+      const { ests } = client(scriptedFetch([...toMfa, push()]), {
+        sleep: () => new Promise(() => undefined),
+        onStatus: (s) => { if (s.pushWaiting) gate.reset(); },
+      });
+      const result = await login(ests, gate);
+      expect(isErr(result) && result.error.message).toBe('OTP cancelled');
+    });
+
+    it.each([
+      ['OathCodeIncorrect', /mistyped or expired/],
+      ['PhoneAppOtpAuthFailedDuplicateCodeEntered', /already used/],
+    ])('%s asks for another code on the same challenge', async (ResultValue, text) => {
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa,
+        push(),
+        sas('BeginAuth', { Success: true, SessionId: 'sess' }),
+        sas('EndAuth', { Success: false, ResultValue, ErrCode: 500121, Retry: false, FlowToken: 'ft9' }),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }),
+        ...finish,
+      ]));
+      const input = answers('111111', '222222');
+      expect(isOk(await login(ests, input))).toBe(true);
+      expect(statuses.some((s) => s.codeInput && text.test(s.codeError ?? ''))).toBe(true);
+      expect(sent[3]!.body).toMatchObject({ SessionId: 'sess', AdditionalAuthData: '222222', flowToken: 'ft9' });
+    });
+
+    it('stops after three refused codes, and at once on any other refusal', async () => {
+      const refused = sas('EndAuth', { Success: false, ResultValue: 'OathCodeIncorrect' });
+      const code = '111111';
+      const three = client(scriptedFetch([...toMfa, push(), sas('BeginAuth', { Success: true }), refused, refused, refused]));
+      const r3 = await login(three.ests, answers(code, code, code, code));
+      expect(isErr(r3) && r3.error.message).toMatch(/3 codes in a row/);
+      const other = client(scriptedFetch([
+        ...toMfa, push(), sas('BeginAuth', { Success: true }), sas('EndAuth', { Success: false, ResultValue: 'InvalidSession' }),
+      ]));
+      const r1 = await login(other.ests, answers(code, code));
+      expect(isErr(r1) && r1.error.message).toBe('MFA rejected: InvalidSession');
+    });
+
+    const netFail = (urlMatch: string): Step => ({
+      urlMatch,
+      status: 200,
+      onCall: () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); },
+    });
+
+    it('one failed poll does not end the wait for the push', async () => {
+      const { ests } = client(scriptedFetch([
+        ...toMfa, push(), netFail('EndAuth'), pending(), netFail('EndAuth'),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
+      ]));
+      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
+    });
+
+    it('polls that fail until the deadline report the network error, retryable', async () => {
+      let now = 0;
+      const { ests } = client(scriptedFetch([...toPushOnly, push(), ...Array.from({ length: 45 }, () => netFail('EndAuth'))]), {
+        sleep: async (ms) => { now += ms; },
+        now: () => now,
+      });
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toBe('SaaS request failed: fetch failed (ECONNRESET)');
+      expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
+    });
+
+    it.each([
+      ['pending', () => pending()],
+      ['failing', () => netFail('EndAuth')],
+    ])('a push nobody answered leaves the code field open (last poll %s)', async (_name, poll) => {
+      let now = 0;
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, push(), ...Array.from({ length: 45 }, poll),
+        sas('BeginAuth', { Success: true, SessionId: 's' }), sas('EndAuth', { Success: true }), ...finish,
+      ]), {
+        sleep: async (ms) => { now += ms; },
+        now: () => now,
+        onStatus: (s) => { if (s.codeInput && !s.pushWaiting) gate.provide('123456'); },
+      });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(statuses.some((s) => s.codeInput && /not approved in time/.test(s.codeError ?? ''))).toBe(true);
+    });
+
+    // Live BC Online, 2026-12-23: no push goes out and no poll ever succeeds.
+    const duplicate = sas('BeginAuth', {
+      Success: false, ResultValue: 'UserAuthFailedDuplicateRequest', ErrCode: 500121, Entropy: 0, CorrelationId: 'corr',
+    });
+
+    it('a push refused because an earlier request is open asks for a code at once', async () => {
+      const gate = new OtpGate();
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, duplicate, sas('BeginAuth', { Success: true, SessionId: 's' }), sas('EndAuth', { Success: true }), ...finish,
+      ]), { onStatus: (s) => { if (s.codeInput) gate.provide('123456'); } });
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(statuses.some((s) => s.pushWaiting)).toBe(false);
+      expect(statuses.find((s) => s.codeInput)?.codeError).toMatch(/sent no request to the phone.*Enter a code/);
+    });
+
+    it('the same refusal on an account with only push says to try again', async () => {
+      const { ests } = client(scriptedFetch([...toPushOnly, duplicate]));
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toMatch(/sent no request to the phone.*sign in again/);
+      expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
+    });
+
+    it('does not show 0 as a number to pick', async () => {
+      const { ests, statuses } = client(scriptedFetch([
+        ...toMfa, push({ Entropy: 0 }), sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
+      ]));
+      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
+      const waiting = statuses.find((s) => s.pushWaiting);
+      expect(waiting?.entropy).toBeUndefined();
+      expect(waiting?.message).toBe('Approve the sign-in in Microsoft Authenticator');
+    });
+
+    it('says what to do in the browser when Microsoft wants a sign-in method registered', async () => {
+      const { ests } = client(scriptedFetch([
+        ...toMfa,
+        push(),
+        sas('EndAuth', { Success: true, ResultValue: 'Success' }),
+        {
+          urlMatch: 'ProcessAuth',
+          method: 'POST',
+          status: 200,
+          body: $config({
+            pgid: 'ConvergedProofUpRedirect',
+            urlSkipMfaRegistration: `https://login.microsoftonline.com/${TENANT}/resume?skipmfaregistration=1`,
+            fIsRegistrationCampaignInterruptWithAttempts: true,
+            iRemainingAttemptsToSkipMfaRegistration: 0,
+          }),
+        },
+        // Nothing more is sent: the prompt is the user's to answer.
+      ]));
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error.message).toMatch(/set up a sign-in method.*Skip for now/);
+    });
   });
 });

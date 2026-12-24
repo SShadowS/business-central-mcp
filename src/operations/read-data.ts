@@ -111,7 +111,12 @@ export class ReadDataOperation {
     // What BC said to the requests below; a dialog that waits for an answer stops them.
     const answers: BCEvent[] = [];
 
-    if (input.clearFilters) {
+    // After a row change on the page BC refills its FactBoxes and other parts later, so the rows
+    // and values held here can still be the previous record's.
+    const refreshed = await this.dataService.refreshPart(input.pageContextId, input.section, answers);
+    if (isErr(refreshed)) return refreshed;
+
+    if (input.clearFilters && !awaitsAnswer(answers)) {
       const clearResult = await this.filterService.clearFilters(input.pageContextId, input.section, answers);
       if (isErr(clearResult)) return clearResult;
     }
