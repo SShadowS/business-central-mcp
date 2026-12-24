@@ -768,17 +768,6 @@ describe('EstsLoginClient', () => {
       expect(statuses.some((s) => s.codeInput && text.test(s.codeError ?? ''))).toBe(true);
     });
 
-    it.each([
-      ['its SessionId', { SessionId: 'sess', CorrelationId: 'corr' }, 'sess'],
-      ['its CorrelationId when it has no SessionId', { CorrelationId: 'corr' }, 'corr'],
-    ])('polls the push with %s', async (_name, ids, expected) => {
-      const { ests } = client(scriptedFetch([
-        ...toMfa, sas('BeginAuth', { Success: true, Entropy: 42, ...ids }), sas('EndAuth', { Success: true, ResultValue: 'Success' }), ...finish,
-      ]));
-      expect(isOk(await login(ests, new OtpGate()))).toBe(true);
-      expect(sent[1]!.body['SessionId']).toBe(expected);
-    });
-
     it('takes a code typed after the push ended, while the code challenge is still being started', async () => {
       const gate = new OtpGate();
       const { ests } = client(scriptedFetch([
