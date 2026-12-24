@@ -304,6 +304,25 @@ describe('buildSection', () => {
     expect(s.fields!.map(f => f.type)).toEqual(['text', 'decimal', 'boolean', 'datetime', 'integer', 'option', 'progress', 'static']);
   });
 
+  // Live cronus28: "Job Timeout" (Duration) on Job Queue Entry Card 673 arrived as `tsc` and was
+  // in no section. Nav.Client.Builder makes a control type of its own for each of these.
+  it('shows Duration, BigInteger, GUID, Char and Byte fields', () => {
+    const s = buildSection(cardCtx([
+      { t: 'tsc', Caption: 'Job Timeout', Editable: false, StringValue: '12 hours', TableFieldNo: 54 },
+      { t: 'i64c', Caption: 'Entry No.', StringValue: '9007199254740993' },
+      { t: 'guc', Caption: 'ID', StringValue: '{6C3F0B8E-4F49-4B49-9A49-0049C0DE4949}' },
+      { t: 'chc', Caption: 'Letter', StringValue: 'A' },
+      { t: 'byc', Caption: 'Level', StringValue: '7' },
+    ]), 'header')!;
+    expect(s.fields!.map(f => [f.name, f.type, f.value])).toEqual([
+      ['Job Timeout', 'duration', '12 hours'],
+      ['Entry No.', 'integer', '9007199254740993'],
+      ['ID', 'guid', '{6C3F0B8E-4F49-4B49-9A49-0049C0DE4949}'],
+      ['Letter', 'text', 'A'],
+      ['Level', 'integer', '7'],
+    ]);
+  });
+
   it('the header section carries the page caption', () => {
     expect(buildSection(cardCtx([]), 'header')!.caption).toBe('Test Page');
   });

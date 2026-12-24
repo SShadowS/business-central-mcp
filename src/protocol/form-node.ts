@@ -183,7 +183,7 @@ export interface GroupNode extends NodeBase<'gc'> {
   readonly children: readonly FormNode[];
 }
 
-export type FieldType = 'sc' | 'dc' | 'bc' | 'dtc' | 'i32c' | 'sec' | 'pc' | 'ssc';
+export type FieldType = 'sc' | 'dc' | 'bc' | 'dtc' | 'i32c' | 'sec' | 'pc' | 'ssc' | 'i64c' | 'byc' | 'tsc' | 'guc' | 'chc';
 
 export interface FieldNode extends NodeBase<FieldType> {
   /** Source table field number (wire `TableFieldNo`, decompiled `LogicalControlSerializer`); absent on unbound controls. */
@@ -340,7 +340,7 @@ export type FormNode =
   | UnknownNode;
 
 export const FIELD_TYPES: ReadonlySet<FieldType> = new Set<FieldType>([
-  'sc', 'dc', 'bc', 'dtc', 'i32c', 'sec', 'pc', 'ssc',
+  'sc', 'dc', 'bc', 'dtc', 'i32c', 'sec', 'pc', 'ssc', 'i64c', 'byc', 'tsc', 'guc', 'chc',
 ]);
 
 export function isFieldNode(node: FormNode): node is FieldNode {

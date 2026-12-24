@@ -4,6 +4,7 @@
 // our own source. Regex is enough: ILSpy output is uniform and these surfaces are declarative.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FIELD_TYPES } from '../src/protocol/form-node.js';
 import { PAGE_TYPE_MAP } from '../src/protocol/form-tree-builder.js';
 import { FilterOperation, SystemAction } from '../src/protocol/types.js';
 import { CHANGE_TYPES } from '../src/protocol/wire-types.js';
@@ -185,6 +186,7 @@ export function handledNames(all: string, decoder: string, encoder: string): Our
     prop: new Set([
       ...names(all, /'([A-Z][\w.]*)' in changes/g), ...names(all, /\bchanges\.([A-Z]\w*)/g), ...names(all, /\bchanges\)?\['([A-Z][\w.]*)'\]/g),
     ]),
+    type: new Set<string>(FIELD_TYPES),
     'enum.SystemAction': new Set(Object.keys(SystemAction)),
     'enum.PageType': new Set(Object.values(PAGE_TYPE_MAP)),
     'enum.FilterOperation': new Set(Object.keys(FilterOperation)),
