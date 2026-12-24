@@ -22,7 +22,7 @@ describe.sequential('bc_read_data { forRows } on the Customer List (page 22)', (
   let forRows: ReadForRowsOperation;
   let pageContextId: string;
   const logger = createNullLogger();
-  const FACTBOX = 'factbox:Customer Details FactBox';
+  const FACTBOX = 'factbox:Customer Statistics FactBox';
 
   beforeAll(async () => {
     lease = await integrationPool.checkOut();
