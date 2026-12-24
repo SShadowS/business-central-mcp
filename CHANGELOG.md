@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_read_data { section, forRows }` reads a FactBox, or another part of a page with a list, for
+  up to 25 rows of that list in one call, with one entry in `results` per row (#122). It replaces a
+  `bc_navigate` select and a read per row. The page's current row moves and stays on the last row
+  read. A bookmark the list has not loaded is refused before anything is sent; a dialog or an error
+  stops the call, and `stopped` names the row next to the rows read so far.
+
 ### Fixed
 
 - An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,

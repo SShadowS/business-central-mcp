@@ -23,6 +23,7 @@ import { LookupService } from '../../src/services/lookup-service.js';
 import { UploadService } from '../../src/services/upload-service.js';
 import { OpenPageOperation } from '../../src/operations/open-page.js';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
+import { ReadForRowsOperation } from '../../src/operations/read-for-rows.js';
 import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
@@ -140,6 +141,13 @@ const TOOLS: Record<string, ToolCase> = {
       repo.registerDiscoveredChildForm('pc', { serverId: 'PART', caption: 'Details', controlTree: PART, isSubForm: false, isPart: true });
     },
   },
+  'read_data of a FactBox for several rows': {
+    tool: 'bc_read_data', args: { pageContextId: 'pc', section: 'factbox:Details', forRows: ['B1', 'B2'] },
+    setup: (repo) => {
+      page('pc', LIST)(repo);
+      repo.registerDiscoveredChildForm('pc', { serverId: 'PART', caption: 'Details', controlTree: PART, isSubForm: false, isPart: true });
+    },
+  },
   'write_data': { tool: 'bc_write_data', args: { pageContextId: 'pc', fields: { Name: 'y' } }, setup: page('pc', CARD) },
   'write_data on a row': { tool: 'bc_write_data', args: { pageContextId: 'pc', bookmark: 'B2', fields: { 'No.': '3' } }, setup: page('pc', LIST) },
   'execute_action': { tool: 'bc_execute_action', args: { pageContextId: 'pc', action: 'Run' }, setup: page('pc', LIST) },
@@ -227,6 +235,7 @@ function run(c: ToolCase, inject?: { at: number; answer: unknown }) {
   const ops = {
     openPage: new OpenPageOperation(pages, { readData, filters, logger }),
     readData,
+    readForRows: new ReadForRowsOperation(readData, nav, session, repo),
     writeData: new WriteDataOperation(data, repo),
     executeAction: new ExecuteActionOperation(actions, repo, nav, downloads, 100),
     closePage: new ClosePageOperation(pages, repo, filters),

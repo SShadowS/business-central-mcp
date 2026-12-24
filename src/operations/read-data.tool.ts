@@ -1,5 +1,14 @@
 import { ReadDataSchema, ReadDataOutputSchema, toMcpJsonSchema } from '../mcp/schemas.js';
 import type { ToolDefinition, Operations } from '../mcp/tool-registry.js';
+import type { ReadDataInput } from './read-data.js';
+import type { ReadForRowsInput } from './read-for-rows.js';
+
+/** bc_read_data and POST pages/read: one read, or one per row with `forRows`. `input` is a parsed ReadDataSchema. */
+export function executeReadData(ops: Pick<Operations, 'readData' | 'readForRows'>, input: unknown) {
+  return (input as Partial<ReadForRowsInput>).forRows
+    ? ops.readForRows.execute(input as ReadForRowsInput)
+    : ops.readData.execute(input as ReadDataInput);
+}
 
 export function createToolDefinition(ops: Operations): ToolDefinition {
   return {
@@ -22,6 +31,8 @@ Column selection: pass columns: ["No.", "Name"] to limit the cells in each row, 
 
 Range slicing: { offset, limit } returns rows[offset..offset+limit] for list sections, with hasMore: true when more rows follow (BC reports no total count). Page on with offset += limit until hasMore is false.
 
+A FactBox for several rows: pass section (a FactBox or another part of a page with a list) and forRows, up to 25 bookmarks from the page's own list (the header section's rows). Each row is selected and the section read for it, so one call replaces a bc_navigate select and a bc_read_data per row. Returns { results: [{ bookmark, section, ... }], stateVersion } in the order asked, without the top-level section. The page's current row moves and stays on the last row read: a later bc_execute_action without a bookmark acts on that row, not on the one that was current before, so pass a bookmark. A bookmark the list has not loaded (INVALID_BOOKMARK) or another section is refused before anything is sent. When selecting a row opens a dialog or gives an error, the call stops there: results holds the rows read so far, stopped names the row (with BC's error, and pageClosed when BC closed the page) and dialogsOpened the dialog to answer; call again with the rows still missing. When the first row fails with an error, the call itself fails. Not together with filters, clearFilters or sort.
+
 Examples:
 - Refresh header: { "pageContextId": "abc" }
 - Filter customer list: { "pageContextId": "abc", "filters": [{ "column": "City", "value": "London" }] }
@@ -32,12 +43,13 @@ Examples:
 - Clear and re-filter: { "pageContextId": "abc", "clearFilters": true, "filters": [{ "column": "City", "value": "London" }] }
 - Read sales order lines: { "pageContextId": "abc", "section": "lines" }
 - Refresh a FactBox: { "pageContextId": "abc", "section": "factbox:Customer Statistics" }
+- A FactBox for three rows: { "pageContextId": "abc", "section": "factbox:Customer Statistics", "forRows": ["<bookmark 1>", "<bookmark 2>", "<bookmark 3>"] }
 
 Language-independent names: captions are translated and repeat (Sales Order 42 has three "Address" fields), so pass keyBy: "designName" to name every field and column by its AL control name instead (e.g. "Sell-to Address", "Bill-to Address"), in filters, sort, columns, the returned names and rows. Fields then also carry caption when it differs, and section takes the sectionId bc_open_page returned with the same keyBy (a caption id is refused). Use the same keyBy on bc_write_data and the other page tools. A name shared by several controls is refused (AMBIGUOUS_FIELD), and a caption never matches a control that has a design name.`,
     inputSchema: toMcpJsonSchema(ReadDataSchema),
     outputSchema: toMcpJsonSchema(ReadDataOutputSchema),
     zodSchema: ReadDataSchema,
     annotations: { readOnlyHint: true, openWorldHint: false },
-    execute: (input) => ops.readData.execute(input as Parameters<typeof ops.readData.execute>[0]),
+    execute: (input) => executeReadData(ops, input),
   };
 }
