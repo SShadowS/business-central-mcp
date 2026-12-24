@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- AL notifications (the bar on top of a page, e.g. the credit limit or overdue balance warning) are
+  reported in `messages` with type `Notification`, by every tool that returns `messages`. They
+  were dropped without a hint. When one has buttons, `actions` lists them, and `bc_execute_action`
+  on the page presses one by its caption.
+
 ### Fixed
 
 - Duration, BigInteger, GUID, Char and Byte fields on a card were left out of the result, e.g. "Job

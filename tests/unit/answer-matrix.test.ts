@@ -59,6 +59,11 @@ const ANSWERS: Record<string, unknown> = {
   // An actionable ErrorInfo or a plain MessageHelper error: no MappingHint, DialogType Error.
   hintlessErrorDialog: dialog({ DialogType: 3 }),
   confirm: dialog({ MappingHint: 'ConfirmDialog', DialogType: 5 }),
+  // AL Notification.Send (fixture page 50974).
+  notification: {
+    handlerType: 'DN.LogicalClientChangeHandler',
+    parameters: ['CARD', [{ t: 'ChildInserted', ControlReference: { controlPath: 'server:', formId: 'CARD' }, PropertyName: 'Notifications', Index: 0, ControlInserted: { t: 'nlc', Caption: SENTINEL } }]],
+  },
 };
 
 // --- The pages the tools act on ---

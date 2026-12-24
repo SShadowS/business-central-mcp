@@ -23,6 +23,8 @@ When BC saves the record: on an existing record of a regular page (card, list, d
 - A call that stops early because a dialog opened saves the values already written with the next write, or when you leave the record.
 What you write on a dialog (modal page, request page, wizard) is saved by its OK/Finish and discarded by its Cancel.
 
+messages has what BC says about the write although it took the value: a notification bar such as a credit limit warning (type "Notification"), or an AL Message(). Tell the user about it.
+
 Write related fields together in one call (e.g., quantity and unit price), but avoid writing unrelated groups together because BC validation cascades may change dependent fields in unexpected order. When typing a code into a related-table field does not take (adjusted, reverted or unconfirmed), list its valid values with bc_lookup and choose one with bc_lookup_select.
 
 For Document page line items (Sales Order lines, Purchase Order lines), specify section: "lines" to write to the lines repeater. Use rowIndex (0-based row position) or bookmark (stable row identifier from bc_read_data results) to target a specific line. Prefer bookmark over rowIndex when rows may have been reordered or inserted since the last read. The row target applies to every field of the call, so a target that names no row fails the whole call before anything is sent: a bookmark the section no longer holds answers INVALID_BOOKMARK (the page stays open; take a current bookmark from bc_read_data), and a rowIndex out of range, or a row target on a section without rows, answers INVALID_ARGUMENT. To add a line, write to the section's newRowBookmark.

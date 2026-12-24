@@ -63,8 +63,8 @@ export interface MessageToShowEvent {
   readonly formId: '';
   readonly text: string;
   /** Serialised MessageFormIcon enum name. Defaults to "None" when absent on wire. */
-  readonly messageType: 'None' | 'Warning' | 'Info' | 'Error' | 'Fatal' | 'Confirm' | 'Permission';
-  /** Available response actions. Defaults to ["Ok"] when omitted on wire. */
+  readonly messageType: 'None' | 'Warning' | 'Info' | 'Error' | 'Fatal' | 'Confirm' | 'Permission' | 'Notification';
+  /** Available response actions. Defaults to ["Ok"] when omitted on wire. A notification: its buttons but Dismiss. */
   readonly actions: string[];
   /** Default action name. Defaults to "Ok" when omitted on wire. */
   readonly defaultAction: string;
@@ -209,6 +209,8 @@ export interface ControlInsertedEvent {
   /** Child index of the new control, so its path is `${controlPath}/c[${index}]`. */
   readonly index: number;
   readonly control: Record<string, unknown>;
+  /** The control went into the form's notifications (`n[index]`), not into its children. */
+  readonly notification?: true;
   /** `ControlReference.formId` (see PropertyChangedEvent.refFormId). */
   readonly refFormId?: string;
 }
@@ -223,6 +225,8 @@ export interface ControlRemovedEvent {
   readonly formId: string;
   readonly controlPath: string;
   readonly index: number;
+  /** See ControlInsertedEvent.notification. */
+  readonly notification?: true;
   readonly refFormId?: string;
 }
 
@@ -461,7 +465,7 @@ export const SystemAction = {
   AssistEdit: 100, Lookup: 110, DrillDown: 120,
   PageSearch: 220,
   Ok: 300, Cancel: 310, Abort: 320,
-  LookupOk: 330, LookupCancel: 340,
+  LookupOk: 330, LookupCancel: 340, Dismiss: 360,
   // Reference: decompiled `Microsoft.Dynamics.Framework.UI.Client.SystemAction.cs`
   // (BC28). `CloseOk = 350` is the dialog-level "close as OK" terminator emitted
   // alongside Cancel/Abort on wizard/standard-dialog forms; we treat it as a

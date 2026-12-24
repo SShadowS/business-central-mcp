@@ -2,11 +2,12 @@
 import type {
   RepeaterRow, ControlContainerType,
   BCEvent, DataLoadedEvent, RowDeltaEvent, PropertyChangedEvent, BookmarkChangedEvent,
+  ControlInsertedEvent, ControlRemovedEvent,
 } from './types.js';
-import type { FormNode } from './form-node.js';
+import { childrenOf, type FormNode } from './form-node.js';
 import type { NodeProperties } from './form-node.js';
 import { readFieldActions, mergeFieldActions } from './form-node.js';
-import { buildFormTree } from './form-tree-builder.js';
+import { buildFormTree, buildNotification } from './form-tree-builder.js';
 import { applyPropertyChange, buildPathIndex } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters, addIns as treeAddIns } from './form-views.js';
 
@@ -65,9 +66,27 @@ export class FormProjection {
         addInCalls.set(event.controlPath, calls.slice(-MAX_ADDIN_CALLS));
         return { ...form, addInCalls };
       }
+      case 'ControlInserted':
+      case 'ControlRemoved':
+        return event.notification ? this.applyNotification(form, event) : form;
       default:
         return form;
     }
+  }
+
+  /** Keep the form's notifications in BC's order: their position is their path (`n[index]`). */
+  private applyNotification(form: FormState, event: ControlInsertedEvent | ControlRemovedEvent): FormState {
+    const all = childrenOf(form.root);
+    const shown = all.filter(c => c.type === 'nlc');
+    if (event.type === 'ControlInserted') shown.splice(event.index, 0, buildNotification(event.control, event.index));
+    else shown.splice(event.index, 1);
+    const move = (n: FormNode, i: number): FormNode => {
+      const path = `server:n[${i}]`;
+      const from = n.controlPath;
+      if (from === path) return n;
+      return { ...n, controlPath: path, children: childrenOf(n).map(c => ({ ...c, controlPath: path + c.controlPath.slice(from.length) })) } as FormNode;
+    };
+    return { ...form, root: { ...form.root, children: [...all.filter(c => c.type !== 'nlc'), ...shown.map(move)] } as FormNode };
   }
 
   private applyDataLoaded(form: FormState, event: DataLoadedEvent): FormState {
