@@ -7,6 +7,6 @@
     "declarationMap": false,
     "sourceMap": false
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/verify-pr*.ts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/verify-pr*.ts", "scripts/coverage*.ts"],
   "exclude": ["node_modules", "dist", "reference"]
 }

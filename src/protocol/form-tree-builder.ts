@@ -14,7 +14,7 @@ import type {
 import { FIELD_TYPES, readFieldActions, mergeFieldActions } from './form-node.js';
 import type { PageType } from './types.js';
 
-const PAGE_TYPE_MAP: Record<number, PageType> = {
+export const PAGE_TYPE_MAP: Record<number, PageType> = {
   0: 'Card', 1: 'List', 2: 'RoleCenter', 3: 'CardPart', 4: 'ListPart',
   5: 'Document', 6: 'Worksheet', 7: 'ListPlus', 8: 'ConfirmationDialog',
   9: 'NavigatePage', 10: 'StandardDialog', 11: 'API', 12: 'HeadlinePart',
