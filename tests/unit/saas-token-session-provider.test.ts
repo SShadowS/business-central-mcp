@@ -12,9 +12,11 @@ import { FileTokenCache } from '../../src/connection/auth/token-cache.js';
 import { parseSaasUrl } from '../../src/connection/saas-url.js';
 import { ok, err, isErr } from '../../src/core/result.js';
 import { isNonRetryableSessionCreateError } from '../../src/session/session-create-error.js';
-import { AuthenticationError, ConnectionError, SignInRequiredError, UrlElicitationRequiredError } from '../../src/core/errors.js';
+import { AuthenticationError, ConnectionError, ProtocolError, SignInRequiredError, UrlElicitationRequiredError } from '../../src/core/errors.js';
 import { OAuthTokenClient, type TokenSet } from '../../src/connection/auth/oauth-token-client.js';
 import { OAuthAuthProvider } from '../../src/connection/auth/oauth-provider.js';
+import { BCWebSocket } from '../../src/connection/bc-websocket.js';
+import { BCSession } from '../../src/session/bc-session.js';
 import { ConnectionFactory } from '../../src/connection/connection-factory.js';
 import { SessionFactory } from '../../src/session/session-factory.js';
 import { SessionManager } from '../../src/session/session-manager.js';
@@ -34,7 +36,7 @@ const jwt = (claims: Record<string, unknown>): string =>
 const tokens = (accessToken = jwt({ tid: TENANT })): TokenSet =>
   ({ accessToken, refreshToken: 'rt', expiresAt: Date.now() + 3_600_000, tokenType: 'Bearer' });
 
-function fakeBC(opts: { rpcError?: number; authStatus?: number; deployment?: unknown } = {}) {
+function fakeBC(opts: { rpcError?: number; errorType?: string; authStatus?: number; deployment?: unknown } = {}) {
   const calls: Array<{ url: string; body?: string }> = [];
   const fetchFn = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
@@ -48,7 +50,7 @@ function fakeBC(opts: { rpcError?: number; authStatus?: number; deployment?: unk
     if (u.startsWith(`https://${CLUSTER}/auth?`)) {
       if (opts.authStatus) return new Response('', { status: opts.authStatus });
       return opts.rpcError
-        ? json({ jsonrpc: '2.0', error: { code: opts.rpcError, message: 'refused' } })
+        ? json({ jsonrpc: '2.0', error: { code: opts.rpcError, message: 'refused', errorType: opts.errorType ?? null } })
         : json({ jsonrpc: '2.0', result: { csrfToken: 'csrf-auth' } }, { 'Set-Cookie': 'session=abc; Path=/; Secure; HttpOnly' });
     }
     if (u.endsWith('/csrf')) return json({ csrfToken: 'csrf-tab' });
@@ -259,7 +261,7 @@ describe('SaasTokenSessionProvider', () => {
 
   it.each([
     ['HTTP 401', { authStatus: 401 }], ['HTTP 403', { authStatus: 403 }], ['HTTP 429', { authStatus: 429 }], ['HTTP 503', { authStatus: 503 }],
-    ['-32000 (any other error)', { rpcError: -32000 }], ['-32002 (tenant not found or not accessible)', { rpcError: -32002 }],
+    ['-32000 (any other error)', { rpcError: -32000 }], ['-32000 with another error type', { rpcError: -32000, errorType: 'NavServerNotFoundException' }], ['-32002 (tenant not found or not accessible)', { rpcError: -32002 }],
   ])('AUTHENTICATETOKEN %s is a retryable outage and keeps the sign-in', async (_name, answer) => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
     const { fetchFn } = fakeBC(answer);
@@ -269,6 +271,95 @@ describe('SaasTokenSessionProvider', () => {
     expect(isErr(bound) && bound.error).toBeInstanceOf(ConnectionError);
     expect(isErr(bound) && isNonRetryableSessionCreateError(bound.error)).toBe(false);
     expect(new FileTokenCache(join(dir, 'oauth-tokens.json')).load('client-1', TENANT)).toBeDefined();
+  });
+
+  describe('-32000 with errorType NavInvalidSecurityTokenException', () => {
+    const invalid = { rpcError: -32000, errorType: 'NavInvalidSecurityTokenException' };
+    function setup(afterRefresh?: () => void) {
+      const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
+      const answer: Parameters<typeof fakeBC>[0] = { ...invalid };
+      const { fetchFn, calls } = fakeBC(answer);
+      const refresh = vi.fn(async () => {
+        if (afterRefresh) { afterRefresh(); delete answer!.rpcError; }
+        return new Response(JSON.stringify({ access_token: 'refreshed', expires_in: 3600 }), { status: 200 });
+      });
+      const signIn = vi.fn(async () => ok(tokens('first')));
+      const p = provider(fetchFn, signIn, dir,
+        new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, refresh as unknown as typeof fetch));
+      const sent = () => calls.filter(c => c.url.includes('/auth?')).map(c => JSON.parse(c.body!).params[1]);
+      return { p, refresh, signIn, sent, stored: () => new FileTokenCache(join(dir, 'oauth-tokens.json')).load('client-1', TENANT) };
+    }
+
+    it('sends a refreshed token in the same call, without a browser', async () => {
+      const { p, signIn, sent, stored } = setup(() => {});
+      await p.authenticate();
+      expect(isErr(await p.prepare())).toBe(false);
+      expect(sent()).toEqual(['first', 'refreshed']);
+      expect(signIn).toHaveBeenCalledTimes(1);
+      expect(stored()?.accessToken).toBe('refreshed');
+    });
+
+    it('drops the sign-in when the refreshed token is refused too; the next call shows the account picker', async () => {
+      const { p, refresh, signIn, sent, stored } = setup();
+      await p.authenticate();
+      const bound = await p.prepare();
+      expect(isErr(bound) && bound.error).toBeInstanceOf(AuthenticationError);
+      expect(isErr(bound) && isNonRetryableSessionCreateError(bound.error)).toBe(true);
+      expect(sent()).toEqual(['first', 'refreshed']);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(stored()).toBeUndefined();
+      await p.authenticate();
+      expect(signIn).toHaveBeenCalledTimes(2);
+      expect(signIn).toHaveBeenLastCalledWith(expect.objectContaining({ pickAccount: true }));
+    });
+  });
+
+  it('OpenSession that keeps refusing opens no second browser window in one call', async () => {
+    vi.spyOn(BCWebSocket.prototype, 'connect').mockResolvedValue(ok(undefined));
+    vi.spyOn(BCSession.prototype, 'close').mockImplementation(() => {});
+    vi.spyOn(BCSession.prototype, 'initialize').mockResolvedValue(err(new ProtocolError(
+      'JSON-RPC error: {"code":3,"errorType":"Microsoft.Dynamics.Nav.Types.NavCancelCredentialPromptException"}')));
+    try {
+      const { fetchFn } = fakeBC();
+      const signIn = vi.fn(async () => ok(tokens()));
+      const refresh = vi.fn(async () => new Response(JSON.stringify({ access_token: 'refreshed', expires_in: 3600 }), { status: 200 }));
+      const p = provider(fetchFn, signIn, undefined,
+        new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, refresh as unknown as typeof fetch));
+      const config = makeTestBCConfig({ baseUrl: saas.portalUrl, authMode: 'SaasToken' });
+      const sessions = new SessionFactory(new ConnectionFactory(p, config, logger as never), new EventDecoder(), new InteractionEncoder('28.0.0.0'), logger as never, TENANT);
+      const manager = new SessionManager(sessions, new PageContextRepository(), logger as never, { maxRetries: 4, baseDelayMs: 1 });
+      await expect(manager.getSession()).rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+      expect([signIn.mock.calls.length, refresh.mock.calls.length]).toEqual([1, 1]);
+      await expect(manager.getSession()).rejects.toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+      expect(signIn).toHaveBeenCalledTimes(2);
+      expect(signIn).toHaveBeenLastCalledWith(expect.objectContaining({ pickAccount: true }));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('a token endpoint that never answers ends as an outage and keeps the sign-in', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException('timed out', 'TimeoutError')), 20);
+      return c.signal;
+    });
+    try {
+      const hanging = (_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+      const client = new OAuthTokenClient({ aadTenantId: TENANT, clientId: 'client-1', scope: 's' }, hanging as unknown as typeof fetch);
+      const dir = mkdtempSync(join(tmpdir(), 'bc-token-'));
+      const cache = new FileTokenCache(join(dir, 'oauth-tokens.json'));
+      cache.save({ accessToken: 'old', refreshToken: 'rt-old', expiresAt: 0, clientId: 'client-1', aadTenantId: TENANT });
+      const signIn = vi.fn();
+      const r = await provider(fakeBC().fetchFn, signIn, dir, client).authenticate();
+      expect(isErr(r) && r.error).toBeInstanceOf(ConnectionError);
+      expect(signIn).not.toHaveBeenCalled();
+      expect(cache.load('client-1', TENANT)?.refreshToken).toBe('rt-old');
+    } finally {
+      limit.mockRestore();
+    }
   });
 
   describe('an expired token', () => {
@@ -440,6 +531,19 @@ describe('startMicrosoftSignIn (authorization code + PKCE, loopback)', () => {
     await browsed;
     expect(whileExchanging).toBe('');
     expect(page).toContain(text);
+  });
+
+  it('an exchange that throws still answers the page and ends in an error', async () => {
+    let browsed: Promise<URL> | undefined;
+    let page = '';
+    const r = await signInWithMicrosoft({
+      aadTenantId: TENANT, clientId: 'c', scope: 's', exchange: async () => { throw new Error('boom'); },
+      opener: { open: (url) => { browsed = browse(url, { code: 'x' }, '127.0.0.1', (p) => { page = p; }); return true; } },
+    });
+    await browsed;
+    expect(isErr(r) && r.error).toBeInstanceOf(AuthenticationError);
+    expect(isErr(r) && r.error.context).toMatchObject({ nonRetryable: true });
+    expect(page).toContain('did not complete');
   });
 
   it('ignores answers with a wrong state and malformed requests', async () => {

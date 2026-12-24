@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.6.0] - 2026-12-24
-
 ### Added
 
 - `BC_AUTH=microsoft` (BC Online, opt-in, needs `BC_CLIENT_ID`): the UI tools sign in on
@@ -18,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and BC's MCP tools, so one sign-in covers everything. It relies on undocumented endpoints, and
   features where BC itself calls other Microsoft services as the user may not work; see
   `docs/saas.md`.
+
+## [3.6.0] - 2026-12-24
+
+### Added
+
 - `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
   `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
   the field from that record. Use it when typing the code with `bc_write_data` does not take.

@@ -161,7 +161,9 @@ export async function startMicrosoftSignIn(
     clearTimeout(timer);
     for (const server of bound.servers) server.close();
     if ('error' in outcome) return err(outcome.error);
-    const tokens = await opts.exchange(outcome.code, verifier, redirectUri);
+    const tokens = await opts.exchange(outcome.code, verifier, redirectUri).catch(
+      (e: unknown) => err(new AuthenticationError(`Token request failed: ${redactString(e instanceof Error ? e.message : String(e))}`)),
+    );
     return tokens.ok ? tokens : err(new AuthenticationError(tokens.error.message, { ...tokens.error.context, nonRetryable: true }));
   })();
   return ok({ url, opened, result, cancel: () => finish({ error: noBrowser() }) });

@@ -37,6 +37,9 @@ export class DeadTabError extends ConnectionError {}
 /** BC answered AUTHENTICATETOKEN with a verdict on the account (TOKEN_REFUSED_CODES): sign in again. */
 export class TokenRefusedError extends ConnectionError {}
 
+/** BC could not use the token itself (INVALID_TOKEN_TYPE): a refreshed one may do. */
+export class InvalidTokenError extends TokenRefusedError {}
+
 /**
  * The JSON-RPC error codes of `/auth` that judge the account (decompiled 28.3
  * `AuthenticateServiceController.AuthenticateToken`): invalid credentials, no entitlement or licence,
@@ -45,6 +48,13 @@ export class TokenRefusedError extends ConnectionError {}
  * (`UserValidator.ResolveException`, `NavTenantNotAccessibleException`).
  */
 const TOKEN_REFUSED_CODES: ReadonlySet<unknown> = new Set([-32001, -32004, -32005]);
+
+/**
+ * The one -32000 that is about the token: `errorType` names the exception (`UserValidator.ResolveException`
+ * sets it, `JsonRpcConverter` writes it, decompiled 28.3). Wrong signature, untrusted issuer, wrong type,
+ * expired. Not seen live.
+ */
+const INVALID_TOKEN_TYPE = 'NavInvalidSecurityTokenException';
 
 /** Non-empty reason when a tab response means the session is dead. */
 function deadTabReason(res: Response, tabBaseUrl: string): string | undefined {
@@ -274,9 +284,10 @@ export class SaasClusterSession {
       return err(new ConnectionError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
     }
     try {
-      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { code?: number; message?: string } };
+      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { code?: number; message?: string; errorType?: string | null } };
       if (rpc.error) {
         const message = `AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`;
+        if (rpc.error.errorType === INVALID_TOKEN_TYPE) return err(new InvalidTokenError(message));
         return err(TOKEN_REFUSED_CODES.has(rpc.error.code) ? new TokenRefusedError(message) : new ConnectionError(message));
       }
       return ok(rpc.result?.csrfToken ?? '');

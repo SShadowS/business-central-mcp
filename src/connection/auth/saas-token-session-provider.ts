@@ -13,7 +13,7 @@ import type { AuthFailure, AuthResult, ConnectionBinding, IBCAuthProvider } from
 import { OAuthTokenClient, type TokenSet } from './oauth-token-client.js';
 import { FileTokenCache } from './token-cache.js';
 import { CookieJar } from './saas/cookie-jar.js';
-import { DeadTabError, SaasClusterSession, TokenRefusedError } from './saas/cluster-session.js';
+import { DeadTabError, InvalidTokenError, SaasClusterSession, TokenRefusedError } from './saas/cluster-session.js';
 import { SAAS_BROWSER_UA, SAAS_PORTAL_ORIGIN, type PreparedConnection } from './saas/ests-types.js';
 import { redactingLogger, redactString } from './saas/redact.js';
 import { startMicrosoftSignIn, type MicrosoftSignInResult } from './saas/auth-code-login.js';
@@ -87,7 +87,7 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
   private pendingSignIn: Promise<MicrosoftSignInResult> | undefined;
   /** The last prepare() posted AUTHENTICATETOKEN (not the warm mintTab path). */
   private freshBind = false;
-  /** A freshly bound token was rejected and refreshed, and no session has opened since. */
+  /** A token was rejected and refreshed, and no session has opened since. */
   private refreshedAfterRejection = false;
   /** BC refused the last account: let the user pick another instead of reusing it silently. */
   private pickAccount = false;
@@ -161,14 +161,9 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
     });
     if (isErr(authed)) {
       if (!(authed.error instanceof TokenRefusedError)) return authed;
-      // Sign in again on the next call. Not retried by SessionManager: each attempt would open
-      // another browser window.
-      this.dropTokens();
-      this.pickAccount = true;
-      return err(new AuthenticationError(
-        `Business Central did not accept the Microsoft sign-in: ${redactString(authed.error.message)}`,
-        { nonRetryable: true },
-      ));
+      // A refreshed token may do, and needs no browser. Once: the second refusal ends below.
+      if (authed.error instanceof InvalidTokenError && this.expireToken()) return this.bindAndMint();
+      return err(this.dropSignIn(authed.error.message));
     }
     this.freshBind = true;
     this.bound = { host, runtimeId, csrfHint: authed.value, tokenExpiresAt: token.value.expiresAt };
@@ -203,20 +198,36 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
   /**
    * OpenSession refused the web session (NavCancelCredentialPromptException, #69). On a warm cluster
    * binding: send the token again. Right after a fresh binding the token itself is no good: refresh
-   * it, and when the refreshed one is rejected too, drop the sign-in.
+   * it, and when the refreshed one is rejected too, drop the sign-in and return the error to report.
    */
-  credentialsRejected(): void {
+  credentialsRejected(): AuthenticationError | undefined {
     const freshBind = this.freshBind;
     this.unboundCluster();
     this.tab = undefined;
-    if (!freshBind) return;
-    if (this.refreshedAfterRejection || !this.tokens?.refreshToken) {
-      this.log.warn('saas-token: BC rejected a refreshed token; signing in again');
-      this.dropTokens();
-      return;
-    }
+    if (!freshBind || this.expireToken()) return undefined;
+    return this.dropSignIn('the session was refused after the sign-in was sent');
+  }
+
+  /** Has the next ensureToken() refresh a token BC rejected. False when that was tried already or is not possible. */
+  private expireToken(): boolean {
+    if (this.refreshedAfterRejection || !this.tokens?.refreshToken) return false;
     this.refreshedAfterRejection = true;
     this.persist({ ...this.tokens, expiresAt: 0 }, undefined);
+    return true;
+  }
+
+  /**
+   * BC does not take this sign-in: the next call opens the account picker. The error is not retried by
+   * SessionManager, since each attempt would open another browser window.
+   */
+  private dropSignIn(reason: string): AuthenticationError {
+    this.log.warn('saas-token: BC did not accept the sign-in; dropped');
+    this.dropTokens();
+    this.pickAccount = true;
+    return new AuthenticationError(
+      `Business Central did not accept the Microsoft sign-in: ${redactString(reason).replace(/\.$/, '')}. The next call opens the sign-in page again.`,
+      { nonRetryable: true },
+    );
   }
 
   /** Not on a successful bind: BC rejects the token later, at OpenSession. */
