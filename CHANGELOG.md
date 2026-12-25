@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.1] - 2026-12-25
+
 ### Security
 
 - `cheerio` is no longer a dependency. It brought in `parse5`, `domutils`, `htmlparser2` and
