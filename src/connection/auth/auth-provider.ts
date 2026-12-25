@@ -54,8 +54,11 @@ export interface IBCAuthProvider {
   /**
    * OpenSession failed with NavCancelCredentialPromptException: the web server
    * holds no credentials for this sign-in. Unset: invalidate() (#48 rule).
+   * A returned error replaces the connection error of that attempt.
    */
-  credentialsRejected?(): void;
+  credentialsRejected?(): AuthFailure | undefined | void;
+  /** OpenSession succeeded on the connection prepare() bound. */
+  sessionOpened?(): void;
   /** Dead cluster (HTTP 401/403/500 on upgrade). NTLM/OAuth: no-op. */
   unboundCluster(): void;
   getAccessToken?(): Promise<string | undefined>;

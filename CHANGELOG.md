@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BC_AUTH=microsoft` (BC Online, opt-in, needs `BC_CLIENT_ID`): the UI tools sign in on
+  Microsoft's own sign-in page in the default browser (authorization code + PKCE, loopback
+  redirect) instead of the local password window. The token opens the web-client session through
+  the cluster's `AUTHENTICATETOKEN`, is cached and refreshed silently, and also serves `bc_query`
+  and BC's MCP tools, so one sign-in covers everything. It relies on undocumented endpoints, and
+  features where BC itself calls other Microsoft services as the user may not work; see
+  `docs/saas.md`.
 - `bc_read_data { section, forRows }` reads a FactBox, or another part of a page with a list, for
   up to 25 rows of that list in one call, with one entry in `results` per row (#122). It replaces a
   `bc_navigate` select and a read per row. The page's current row moves and stays on the last row

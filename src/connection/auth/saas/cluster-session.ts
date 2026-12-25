@@ -4,7 +4,7 @@ import { AuthenticationError, ConnectionError } from '../../../core/errors.js';
 import type { Logger } from '../../../core/logger.js';
 import { isEntraLoginUrl, type SaasTarget } from '../../saas-url.js';
 import { CookieJar } from './cookie-jar.js';
-import { extractFceToken, extractFixedEndPointAuth, parseDeploymentJson, parseFixedEndPoint } from './html-extract.js';
+import { extractFceToken, deploymentStatus, extractFixedEndPointAuth, parseDeploymentJson, parseFixedEndPoint } from './html-extract.js';
 import { redactingLogger } from './redact.js';
 import { fetchWithJar } from './saas-http.js';
 import {
@@ -33,6 +33,28 @@ export class ShellUnclassifiableError extends ConnectionError {}
  * created an unbounded rebind loop on a live session.
  */
 export class DeadTabError extends ConnectionError {}
+
+/** BC answered AUTHENTICATETOKEN with a verdict on the account (TOKEN_REFUSED_CODES): sign in again. */
+export class TokenRefusedError extends ConnectionError {}
+
+/** BC could not use the token itself (INVALID_TOKEN_TYPE): a refreshed one may do. */
+export class InvalidTokenError extends TokenRefusedError {}
+
+/**
+ * The JSON-RPC error codes of `/auth` that judge the account (decompiled 28.3
+ * `AuthenticateServiceController.AuthenticateToken`): invalid credentials, no entitlement or licence,
+ * user disabled. The others say nothing certain about the token: -32000 is everything else, an
+ * internal server error included, and -32002 also covers a tenant that is only not accessible
+ * (`UserValidator.ResolveException`, `NavTenantNotAccessibleException`).
+ */
+const TOKEN_REFUSED_CODES: ReadonlySet<unknown> = new Set([-32001, -32004, -32005]);
+
+/**
+ * The one -32000 that is about the token: `errorType` names the exception (`UserValidator.ResolveException`
+ * sets it, `JsonRpcConverter` writes it, decompiled 28.3). Wrong signature, untrusted issuer, wrong type,
+ * expired. Not seen live.
+ */
+const INVALID_TOKEN_TYPE = 'NavInvalidSecurityTokenException';
 
 /** Non-empty reason when a tab response means the session is dead. */
 function deadTabReason(res: Response, tabBaseUrl: string): string | undefined {
@@ -166,6 +188,38 @@ export class SaasClusterSession {
     return ok(parsed);
   }
 
+  /**
+   * Find the cluster without portal cookies: `{portal}/{tenant}/{env}/deployment/url` answers
+   * `{"status":"Ready","data":"https://<cluster>/?tenant=<runtimeId>&tid=...","runtimeId":...}`
+   * anonymously (live, BC Online 29.2, 2026-12-13). The portal's `/api/deployment` instead
+   * redirects to sign-in without the portal cookies. Not a call seen from the web client: AL-Go
+   * (`Actions/Deploy/Deploy.ps1`) and BcContainerHelper use it, and AL-Go is the source for the
+   * `DoesNotExist` status.
+   */
+  async discoverByUrl(saas: SaasTarget): Promise<Result<DeploymentReady, ConnectionError>> {
+    const page = await this.request(new CookieJar(), `${saas.portalUrl}/deployment/url`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (page.res.status >= 400) {
+      return err(new ConnectionError(`deployment/url HTTP ${page.res.status}`));
+    }
+    const parsed = parseDeploymentJson(page.html);
+    if (!parsed) {
+      const status = deploymentStatus(page.html);
+      if (status === 'DoesNotExist') {
+        return err(new ConnectionError(
+          `Business Central Online has no environment "${saas.environmentName}" in this tenant. Check BC_BASE_URL.`,
+          { nonRetryable: true },
+        ));
+      }
+      return err(new ConnectionError(status && status.toLowerCase() !== 'ready'
+        ? `Business Central Online environment "${saas.environmentName}" is not ready (status ${status}).`
+        : 'deployment/url did not return a usable cluster address'));
+    }
+    this.log.info('saas-token: deployment Ready', { runtimeId: parsed.runtimeId, host: new URL(parsed.clusterAddress).host });
+    return ok(parsed);
+  }
+
   async shareAuthCookie(
     jar: CookieJar,
     saas: SaasTarget,
@@ -224,12 +278,18 @@ export class SaasClusterSession {
         id,
       }),
     });
+    // 401 and 403 included: BC gives its verdict as JSON-RPC over HTTP 200 (`JsonRpcController.Error`)
+    // and `/auth` allows anonymous calls, so these come from something in front of BC.
     if (page.res.status >= 400) {
       return err(new ConnectionError(`AUTHENTICATETOKEN HTTP ${page.res.status}`));
     }
     try {
-      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { message?: string } };
-      if (rpc.error) return err(new ConnectionError(`AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`));
+      const rpc = JSON.parse(page.html) as { result?: { csrfToken?: string }; error?: { code?: number; message?: string; errorType?: string | null } };
+      if (rpc.error) {
+        const message = `AUTHENTICATETOKEN ${rpc.error.message ?? 'rpc error'}`;
+        if (rpc.error.errorType === INVALID_TOKEN_TYPE) return err(new InvalidTokenError(message));
+        return err(TOKEN_REFUSED_CODES.has(rpc.error.code) ? new TokenRefusedError(message) : new ConnectionError(message));
+      }
       return ok(rpc.result?.csrfToken ?? '');
     } catch {
       return err(new ConnectionError('AUTHENTICATETOKEN response was not JSON'));

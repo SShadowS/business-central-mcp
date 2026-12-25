@@ -26,6 +26,9 @@ export interface OAuthClientConfig {
 
 export type Sleeper = (ms: number) => Promise<void>;
 
+/** `fetch` has no overall limit of its own; the sign-in page and the calling tool wait for the answer. */
+const TOKEN_REQUEST_TIMEOUT_MS = 30_000;
+
 const DEFAULT_SLEEP: Sleeper = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface TokenResponseJson {
@@ -136,6 +139,18 @@ export class OAuthTokenClient {
     ));
   }
 
+  /** Authorization code + PKCE (public client, loopback redirect). */
+  async exchangeCode(code: string, verifier: string, redirectUri: string): Promise<Result<TokenSet, AuthenticationError>> {
+    return this.tokenRequest({
+      grant_type: 'authorization_code',
+      client_id: this.config.clientId,
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+      scope: this.config.scope,
+    });
+  }
+
   async refresh(refreshToken: string): Promise<Result<TokenSet, AuthenticationError>> {
     return this.tokenRequest({
       grant_type: 'refresh_token',
@@ -155,6 +170,7 @@ export class OAuthTokenClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(params).toString(),
+        signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
       });
     } catch (e) {
       return err(new AuthenticationError(

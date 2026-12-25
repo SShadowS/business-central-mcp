@@ -757,7 +757,7 @@ describe('EstsLoginClient', () => {
     });
 
     it.each([
-      ['denied', [push(), sas('EndAuth', { Success: false, ResultValue: 'PhoneAppDenied' })], /not approved \(PhoneAppDenied\)/],
+      ['denied', [push(), sas('EndAuth', { Success: false, ResultValue: 52 })], /not approved\. Enter a code/],
       ['not sent', [sas('BeginAuth', { Success: false, ResultValue: 'AuthMethodFailed' })], /could not be sent/],
     ])('a push that was %s leaves the code field open', async (_name, steps, text) => {
       const gate = new OtpGate();
@@ -766,6 +766,20 @@ describe('EstsLoginClient', () => {
       ]), { onStatus: (s) => { if (s.codeInput && !s.pushWaiting) gate.provide('123456'); } });
       expect(isOk(await login(ests, gate))).toBe(true);
       expect(statuses.some((s) => s.codeInput && text.test(s.codeError ?? ''))).toBe(true);
+    });
+
+    it('takes a code typed after the push ended, while the code challenge is still being started', async () => {
+      const gate = new OtpGate();
+      const { ests } = client(scriptedFetch([
+        ...toMfa,
+        push(),
+        sas('EndAuth', { Success: false, ResultValue: 'PhoneAppDenied' }),
+        sas('BeginAuth', { Success: true, SessionId: 's' }, () => { expect(gate.provide('123456')).toBe(true); }),
+        sas('EndAuth', { Success: true }),
+        ...finish,
+      ]));
+      expect(isOk(await login(ests, gate))).toBe(true);
+      expect(sent.at(-1)!.body).toMatchObject({ SessionId: 's', AdditionalAuthData: '123456' });
     });
 
     it('closing the window ends a waiting push at once', async () => {

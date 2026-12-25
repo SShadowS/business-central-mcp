@@ -5,7 +5,7 @@ import type { BCConfig } from '../core/config.js';
  * the target is BC Online (SaasWeb: host is businesscentral.dynamics.com, FIN).
  */
 export function applicationIdProbeFor(bc: BCConfig): (() => Promise<string | undefined>) | undefined {
-  if (bc.applicationId || bc.authMode === 'SaasWeb') return undefined;
+  if (bc.applicationId || bc.authMode === 'SaasWeb' || bc.authMode === 'SaasToken') return undefined;
   return () => probeApplicationId(bc.baseUrl, bc.tenantId);
 }
 

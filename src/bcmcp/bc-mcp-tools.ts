@@ -36,7 +36,7 @@ export function createBCMcpRuntime(
       const token = await authProvider.getAccessToken();
       return token ? `Bearer ${token}` : undefined;
     },
-    requireBearer: config.bc.authMode === 'SaasWeb' || config.bc.authMode === 'OAuth',
+    requireBearer: config.bc.authMode === 'SaasWeb' || config.bc.authMode === 'SaasToken' || config.bc.authMode === 'OAuth',
     requestTimeoutMs: REQUEST_TIMEOUT_MS,
     logger,
   });

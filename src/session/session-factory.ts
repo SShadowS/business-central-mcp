@@ -55,10 +55,15 @@ export class SessionFactory {
         session.close();
         // A connect that did not end in an open session drops the sign-in, the
         // same rule ConnectionFactory applies to a failed upgrade (#48).
-        if (isCredentialPromptError(initResult.error.message)) this.connectionFactory.credentialsRejected();
-        else this.connectionFactory.invalidateAuth();
+        if (isCredentialPromptError(initResult.error.message)) {
+          const refused = this.connectionFactory.credentialsRejected();
+          if (refused) return err(refused);
+        } else {
+          this.connectionFactory.invalidateAuth();
+        }
         return err(new ConnectionError(`Session initialization failed: ${initResult.error.message}`));
       }
+      this.connectionFactory.sessionOpened();
       return ok(session);
     } catch (e) {
       // initialize() threw instead of returning err -- close the session so the

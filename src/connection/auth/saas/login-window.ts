@@ -342,6 +342,7 @@ export class LoginWindow {
       password,
       codeInput: gate,
     });
+    gate.reset(); // a failed attempt may leave a wait open, which would take a code nobody uses
     password = '';
     body.password = '';
     if (generation !== this.generation) return;
@@ -371,7 +372,7 @@ export class LoginWindow {
     const code = String(body.code ?? '').replace(/\s+/g, '');
     body.code = '';
     if (!/^\d{6,8}$/.test(code)) {
-      this.json(res, 400, { message: 'Enter the 6 digits of the code.' });
+      this.json(res, 400, { message: 'A code has 6 to 8 digits.' });
       return;
     }
     // A code nobody waits for is refused out loud, never dropped.

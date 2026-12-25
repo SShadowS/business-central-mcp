@@ -6,7 +6,7 @@ import { PlatformBrowserOpener } from '../connection/auth/saas/browser-opener.js
 
 /** Optional human shortcut. Agent-started MCP never calls this. */
 export async function runLoginCli(config: AppConfig = loadConfig()): Promise<void> {
-  if (config.bc.authMode !== 'SaasWeb') {
+  if (config.bc.authMode !== 'SaasWeb' && config.bc.authMode !== 'SaasToken') {
     process.stderr.write('login is only for BC Online (a businesscentral.dynamics.com URL).\n');
     process.exitCode = 1;
     return;

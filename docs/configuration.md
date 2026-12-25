@@ -11,7 +11,7 @@ Every setting is an environment variable. A `<cwd>/.env` (or the file at `BC_ENV
 | `BC_BASE_URL` | required | On-prem `http://your-bc-server/BC`, or a BC Online portal URL `https://businesscentral.dynamics.com/{aadTenant}/{environment}` |
 | `BC_USERNAME` | | On-prem username. On BC Online only an email prefill for the sign-in window |
 | `BC_PASSWORD` | | On-prem password. Ignored on BC Online (never put a SaaS password in env) |
-| `BC_AUTH` | `auto` | `auto` (SaaS URL selects `SaasWeb`, otherwise NavUserPassword), `OAuth`, `SaasWeb` or `NavUserPassword` |
+| `BC_AUTH` | `auto` | `auto` (SaaS URL selects `SaasWeb`, otherwise NavUserPassword), `OAuth`, `SaasWeb`, `NavUserPassword`, or `microsoft` (BC Online: sign in on Microsoft's own page, needs `BC_CLIENT_ID`; see [saas.md](saas.md#sign-in-with-microsofts-own-page-bc_authmicrosoft)) |
 | `BC_TENANT_ID` | `default` | On-prem tenant id. BC Online uses the Entra tenant from the URL |
 | `BC_AAD_TENANT_ID` | from URL | Entra tenant GUID, when it is not in `BC_BASE_URL` |
 | `BC_ENVIRONMENT` | from URL | BC Online environment name (`DEV`, `sandbox`, `production`) |

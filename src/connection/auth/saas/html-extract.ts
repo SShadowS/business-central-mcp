@@ -124,6 +124,16 @@ export function extractFixedEndPointAuth(fp: Record<string, unknown>): FixedEndP
   };
 }
 
+/** The `status` word of a deployment answer (`Ready`, `DoesNotExist`, ...), or undefined. */
+export function deploymentStatus(text: string): string | undefined {
+  try {
+    const status = (JSON.parse(text) as { status?: unknown } | null)?.status;
+    return typeof status === 'string' && /^\w{1,40}$/.test(status) ? status : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseDeploymentJson(text: string): DeploymentReady | undefined {
   let json: Record<string, unknown>;
   try {

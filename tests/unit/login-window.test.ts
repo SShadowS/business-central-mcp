@@ -427,6 +427,40 @@ describe('LoginWindow', () => {
     await expect(otpWait).rejects.toThrow();
   });
 
+  it('refuses a code after a failed attempt that left its wait open', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bc-login-mfa-'));
+    dirs.push(dir);
+    let opened = '';
+    const window = new LoginWindow({
+      opener: { open: (url) => { opened = url; return true; } },
+      portalUrl: PORTAL,
+      stateDir: dir,
+      aadTenantId: TENANT,
+      environmentName: 'DEV',
+      timeoutMs: 8_000,
+      logger: createNullLogger(),
+      loginFn: async ({ codeInput }) => {
+        codeInput!.wait().catch(() => undefined);
+        return err(new AuthenticationError('BeginAuth failed'));
+      },
+    });
+    windows.push(window);
+    void window.run();
+    await vi.waitFor(() => expect(opened).toMatch(/^http:/));
+    const href = new URL(opened);
+    const post = (path: string, body: unknown) => fetch(`${href.origin}${path}${href.search}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect((await post('/login', { username: 'u@t.com', password: 'x' })).status).toBe(202);
+    await vi.waitFor(async () => {
+      const status = await (await fetch(`${href.origin}/status${href.search}`)).json() as { phase: string };
+      expect(status.phase).toBe('error');
+    });
+    expect((await post('/mfa-code', { code: '123456' })).status).toBe(409);
+  });
+
   it('takes a code only while one is awaited, and says so otherwise', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bc-login-mfa-'));
     dirs.push(dir);

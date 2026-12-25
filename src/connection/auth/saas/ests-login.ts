@@ -402,12 +402,14 @@ export class EstsLoginClient {
         const result = last.ResultValue ?? '';
         if (last.Success === true || result === 'Success') return 'approved';
         if (result && result !== 'PendingAuthentication' && !last.Retry) {
+          // The reason is a number (52 for a denied push, live BC Online) that tells the user nothing.
+          this.log.info('saas-web: ESTS push not approved', { result });
           if (codeInput) {
             return code !== undefined
               ? { code }
-              : { notice: `The request was not approved (${result}). Enter a code instead.` };
+              : { notice: 'The request was not approved. Enter a code instead.' };
           }
-          throw new Error(`MFA EndAuth: ${result} ${last.Message ?? ''}`);
+          throw new Error(`The sign-in request was not approved (${[result, last.Message].filter(Boolean).join(': ')})`);
         }
       }
       if (code !== undefined) return { code };
@@ -426,19 +428,24 @@ export class EstsLoginClient {
     codeInput: CodeInput,
     start: CodeStart = {},
   ): Promise<void> {
+    let code = start.code;
+    // Before BeginAuth: the window still shows the push's code field, and a code
+    // typed while BeginAuth is under way counts too.
+    let answer = code === undefined ? codeInput.wait() : undefined;
+    answer?.catch(() => undefined); // awaited below, unless BeginAuth throws first
     // A single ungated BeginAuth: a failed or throttled one must not dead-end
     // the flow; the code prompt plus EndAuth judge the sign-in.
     const began = await this.beginAuth(sas, method);
     const prompt = method === 'OneWaySMS'
       ? 'Enter the code sent to your phone'
       : 'Enter the current code from your authenticator app or password manager';
-    let code = start.code;
     let codeError = start.notice;
     for (let attempt = 1; ; attempt++) {
       if (code === undefined) {
-        const answer = codeInput.wait();
+        answer ??= codeInput.wait();
         this.onStatus({ phase: 'mfa', codeInput: true, codeError, message: prompt });
         code = await answer;
+        answer = undefined;
       }
       if (!code) throw new Error('empty MFA code');
       this.onStatus({ phase: 'mfa', message: 'Checking the code…' });
