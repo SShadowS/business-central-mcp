@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `cheerio` is no longer a dependency. It brought in `parse5`, `domutils`, `htmlparser2` and
+  `css-what` versions with known denial-of-service advisories, and no fixed `cheerio` release
+  exists. It only read the antiforgery token from the on-prem sign-in page.
+- The minimum versions of `ws`, `zod` and `uuid` are raised past their known advisories.
+
 ## [3.7.0] - 2026-12-25
 
 ### Added

@@ -1,8 +1,8 @@
-import * as cheerio from 'cheerio';
 import { ok, err, type Result } from '../../core/result.js';
 import { AuthenticationError, ConnectionError } from '../../core/errors.js';
 import { bindingFromBaseUrl, type IBCAuthProvider, type AuthResult, type ConnectionBinding } from './auth-provider.js';
 import { mergeSetCookies } from './set-cookie-merge.js';
+import { extractInputs } from './saas/html-extract.js';
 import type { Logger } from '../../core/logger.js';
 
 interface NTLMProviderConfig {
@@ -36,8 +36,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
       this.cookies = mergeSetCookies('', setCookies);
 
       const html = await getResponse.text();
-      const $ = cheerio.load(html);
-      const verificationToken = $('input[name="__RequestVerificationToken"]').val() as string;
+      const verificationToken = extractInputs(html)['__RequestVerificationToken'];
 
       if (!verificationToken) {
         return err(new AuthenticationError('Failed to extract __RequestVerificationToken from login page'));

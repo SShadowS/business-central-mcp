@@ -72,6 +72,11 @@ describe('extractForm / isRemoteSignIn', () => {
 });
 
 describe('extractInputs', () => {
+  it('decodes named and numeric entities once', () => {
+    const html = `<input name="a" value="x&#x2B;y&#39;&quot;&amp;lt;&#38;gt;">`;
+    expect(extractInputs(html)).toEqual({ a: `x+y'"&lt;&gt;` });
+  });
+
   it('reads name/value in either attribute order', () => {
     const html = `<input value="v1" name="a"><input name="b" value="v2">`;
     expect(extractInputs(html)).toEqual({ a: 'v1', b: 'v2' });

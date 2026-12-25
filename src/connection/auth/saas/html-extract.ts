@@ -50,15 +50,16 @@ export function parseFixedEndPoint(html: string): Record<string, unknown> | unde
   return parseBalancedObject(html, i);
 }
 
+const NAMED_ENTITIES: Record<string, string> = { quot: '"', lt: '<', gt: '>', amp: '&' };
+
 export function decodeHtml(s: string): string {
-  // &amp; must be decoded LAST: decoding it first turns "&amp;lt;" into
-  // "&lt;" which the later pass double-decodes to "<".
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+  // One pass, so "&amp;lt;" becomes "&lt;" and is not decoded again to "<".
+  // .NET's HtmlEncoder writes numeric entities ("+" as "&#x2B;"). The digit limits keep the
+  // number inside the range String.fromCodePoint accepts.
+  return s.replace(/&(?:#x([0-9a-f]{1,5})|#(\d{1,6})|(quot|lt|gt|amp));/gi,
+    (_, hex?: string, dec?: string, name?: string) => name
+      ? NAMED_ENTITIES[name.toLowerCase()]!
+      : String.fromCodePoint(hex ? parseInt(hex, 16) : Number(dec)));
 }
 
 export function extractInputs(html: string): Record<string, string> {

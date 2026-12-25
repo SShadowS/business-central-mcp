@@ -52,11 +52,10 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@sshadows/bc-toolbox-envelope": "^0.2.0",
-    "cheerio": "^1.2.0",
     "dotenv": "^17.4.1",
-    "uuid": "^13.0.0",
-    "ws": "^8.20.0",
-    "zod": "^4.3.6",
+    "uuid": "^13.0.2",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7",
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
