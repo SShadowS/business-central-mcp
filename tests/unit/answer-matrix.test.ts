@@ -29,7 +29,7 @@ import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
-import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { WizardNavigateOperation } from '../../src/operations/wizard-navigate.js';
 import { LookupOperation } from '../../src/operations/lookup.js';
 import { LookupSelectOperation } from '../../src/operations/lookup-select.js';
@@ -87,6 +87,22 @@ const LOOKUP = { t: 'lf', ServerId: 'LKP', PageType: 1, Children: [
   { t: 'filc', Children: [{ t: 'sfcl', Children: [{ t: 'fvc', Caption: 'Search' }] }] },
 ] };
 const REQUEST_PAGE = { t: 'lf', ServerId: 'REQ', PageType: 0, MappingHint: 'RequestPage', Caption: 'Report', Children: [] };
+// A request page with one data item: its filter sub form holds a line for "No." (see report-filters.ts).
+const FILTER_PAGE = { ...REQUEST_PAGE, Children: [{ t: 'fhc', Caption: 'Customer', Children: [{
+  t: 'lf', ServerId: 'REQF', Children: [{ t: 'filc', FilterColumns: [{ Id: '18_Customer.1', Caption: 'No.' }, { Id: '18_Customer.2', Caption: 'Name' }], Children: [
+    { t: 'flc', LineType: 1, Children: [{ t: 'sec', StringValue: 'No.', ObjectValue: '1', Items: [{ Text: 'No.', Value: '1' }] }, { t: 'fvc', StringValue: '' }] },
+  ] }],
+}] }] };
+const reportFilterReply = (i: { interactionName: string; namedParameters?: string }) => {
+  if (i.interactionName === 'OpenForm') return [raise('DialogToShow', FILTER_PAGE)];
+  if (i.interactionName === 'SaveValue') return [{ handlerType: 'DN.LogicalClientChangeHandler', parameters: ['REQ', [
+    { t: 'PropertyChanges', ControlReference: { controlPath: 'server:c[0]/c[0]/c[1]', formId: 'REQF' }, Changes: { StringValue: '1' } }]] }];
+  if (i.interactionName === 'Filter') return [{ handlerType: 'DN.LogicalClientChangeHandler', parameters: ['REQ', [{
+    t: 'ChildInserted', ControlReference: { controlPath: 'server:c[0]', formId: 'REQF' }, PropertyName: 'Children', Index: 1,
+    ControlInserted: { t: 'flc', LineType: 1, Children: [{ t: 'sec', StringValue: 'Name', ObjectValue: '2', Items: [{ Text: 'Name', Value: '2' }] }, { t: 'fvc', StringValue: 'A*' }] },
+  }]] }];
+  return [];
+};
 const UPLOAD = { t: 'lf', ServerId: 'UPL', MappingHint: 'FileUploadForm', Caption: 'Upload', Children: [] };
 const QUESTION = { ServerId: 'ASK', t: 'lmd', MappingHint: 'ConfirmDialog', Caption: 'Confirm', Children: [] };
 
@@ -170,6 +186,9 @@ const TOOLS: Record<string, ToolCase> = {
     reply: () => [formClosed('ASK')],
   },
   'run_report': { tool: 'bc_run_report', args: { reportId: '6' }, reply: () => [raise('DialogToShow', REQUEST_PAGE)] },
+  'run_report with filters': {
+    tool: 'bc_run_report', args: { reportId: '6', filters: [{ field: 'No.', value: '1' }, { field: 'Name', value: 'A*' }] }, reply: reportFilterReply,
+  },
   'run_report without request page': { tool: 'bc_run_report', args: { reportId: '6' } },
   'wizard_navigate': { tool: 'bc_wizard_navigate', args: { pageContextId: 'pc', action: 'next' }, setup: page('pc', WIZARD, { isModal: true }) },
   'lookup': {
@@ -246,7 +265,7 @@ function run(c: ToolCase, inject?: { at: number; answer: unknown }) {
     closePage: new ClosePageOperation(pages, repo, filters),
     navigate: new NavigateOperation(nav, repo),
     respondDialog: new RespondDialogOperation(session, repo, downloads),
-    runReport: new RunReportOperation(session, repo, downloads),
+    runReport: makeRunReport(session, repo, downloads),
     wizardNavigate: new WizardNavigateOperation(actions, repo, downloads),
     lookup: new LookupOperation(new LookupService(session, repo, logger)),
     lookupSelect: new LookupSelectOperation(new LookupService(session, repo, logger), repo),

@@ -109,3 +109,39 @@ export function buildPathIndex(root: FormNode): ReadonlyMap<string, FormNode> {
   visit(root);
   return index;
 }
+
+/** Wire types whose children BC adds and removes at runtime and this tree follows: a filter control and its lines. */
+const RUNTIME_PARENTS: ReadonlySet<string> = new Set(['filc', 'flc']);
+
+const childIndex = (node: FormNode): number => Number(/\/c\[(\d+)\]$/.exec(node.controlPath)?.[1] ?? -1);
+
+function movedTo(node: FormNode, path: string): FormNode {
+  if (node.controlPath === path) return node;
+  const from = node.controlPath;
+  const move = (n: FormNode): FormNode => ({
+    ...n,
+    controlPath: path + n.controlPath.slice(from.length),
+    ...('children' in n ? { children: n.children.map(move) } : {}),
+  } as FormNode);
+  return move(node);
+}
+
+/**
+ * A child BC inserted into (`build` given) or removed from the filter control or filter line at
+ * `parentPath` (`ChildInserted` / `ChildRemoved`, `Index` = the child's position). A child's
+ * position is its path (`c[N]`), so the later siblings move with it. Any other parent is left
+ * alone: the tree follows runtime children only below a filter control, where the lines a filter
+ * has are the state (`FilterInteraction.AddFilterLine`, and a line's value control is replaced
+ * when its column changes, `FilterLineControl.OnColumnSelectorPropertyChanged`; decompiled 29.2).
+ */
+export function changeFilterChild(root: FormNode, parentPath: string, index: number, build?: (path: string) => FormNode): FormNode {
+  const parent = buildPathIndex(root).get(parentPath);
+  if (!parent || !RUNTIME_PARENTS.has(parent.type) || !('children' in parent)) return root;
+  const at = (i: number) => `${parentPath}/c[${i}]`;
+  const shift = build ? 1 : -1;
+  const kept = parent.children.filter(c => build || childIndex(c) !== index);
+  const children = kept.map(c => (childIndex(c) >= index ? movedTo(c, at(childIndex(c) + shift)) : c));
+  if (build) children.push(build(at(index)));
+  children.sort((a, b) => childIndex(a) - childIndex(b));
+  return replaceNode(root, parentPath, { ...parent, children } as FormNode);
+}

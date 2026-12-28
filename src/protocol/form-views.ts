@@ -4,7 +4,7 @@
 // any tree mutation produces a new root, so cache invalidation is automatic.
 
 import {
-  isFieldNode, isActionNode, isRepeaterNode, isGroupNode, isLogicalFormNode,
+  childrenOf, isFieldNode, isActionNode, isRepeaterNode, isGroupNode, isLogicalFormNode,
   isStackGroupNode, isCueFieldNode, isAddInNode,
   type ActionNode, type AddInNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterColumnNode, type RepeaterNode,
 } from './form-node.js';
@@ -34,7 +34,14 @@ export function fields(root: FormNode): readonly FieldNode[] {
   // A PromptDialog's message area (MappingHint PromptMessage) is no field: its caption is the
   // dialog's message text, read by classifyBusinessError. Left out here, it stays out of
   // sections, dialog fields, field lookups and the available-field lists of errors.
-  for (const n of walkTree(root)) if (isFieldNode(n) && n.properties.mappingHint !== 'PromptMessage') result.push(n);
+  // Nor are a filter control's lines: each holds a column selector (`sec`) that is the filter
+  // pane's own control, read through `filterControl` (report-filters.ts).
+  const visit = (n: FormNode): void => {
+    if (n.type === 'filc') return;
+    if (isFieldNode(n) && n.properties.mappingHint !== 'PromptMessage') result.push(n);
+    for (const c of childrenOf(n)) visit(c);
+  };
+  visit(root);
   fieldsCache.set(root, result);
   return result;
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import type { DownloadService } from '../../src/services/download-service.js';
@@ -45,7 +45,7 @@ describe('RunReportOperation request page', () => {
     const ev = JSON.parse(readFileSync('tests/fixtures/dialogs/request-page-report6.json', 'utf8'));
     const session = createMockSession({ runReport: vi.fn().mockResolvedValue(ok([ev])) });
     const repo = new PageContextRepository();
-    const r = await new RunReportOperation(session, repo, createMockDownloadService()).execute({ reportId: '6' });
+    const r = await makeRunReport(session, repo, createMockDownloadService()).execute({ reportId: '6' });
     expect(isOk(r)).toBe(true);
     if (!isOk(r)) return;
     expect(r.value).not.toHaveProperty('requestPage');
@@ -68,7 +68,7 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'pdf' });
 
@@ -94,7 +94,7 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'excel' });
 
@@ -119,7 +119,7 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '120', format: 'word' });
 
@@ -138,7 +138,7 @@ describe('RunReportOperation format handling', () => {
     const session = createMockSession({ runReportWithDownload });
     const capture = vi.fn();
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'excel' });
 
@@ -154,7 +154,7 @@ describe('RunReportOperation format handling', () => {
     const session = createMockSession({ runReport });
     const capture = vi.fn();
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6' });
 

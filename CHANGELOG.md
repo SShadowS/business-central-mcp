@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_run_report` reads and sets the data item filters of a report's request page. `dataItems`
+  lists each data item with its filter lines, FlowFilters included, as BC holds them, and
+  `includeFilterFields` lists every field that can be filtered on. `filters: [{ dataItem?, field,
+  value }]` sets filters in BC's filter syntax on any filterable field, an empty value removes one,
+  and `clearFilters` removes them all, also the ones BC preloads from the last run. With `format`
+  the report then runs with those filters and `dataItems` shows what it ran with, so a filtered and
+  an unfiltered data-only Excel can be compared. `pageContextId` addresses a request page that is
+  already open, in place of `reportId`.
+
+### Changed
+
+- A request page opened by an action no longer lists a `factbox:<data item>` section for each data
+  item filter. Those sections held no fields; the filters are in `bc_run_report`'s `dataItems`.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

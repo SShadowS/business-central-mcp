@@ -128,9 +128,22 @@ export const SwitchCompanySchema = z.object({
 
 const FORMAT_DESCRIBE = 'Rendered output format to capture via the BC "Send to..." flow. "pdf" captures a PDF (BC default); "excel" captures Excel (prefers "data only" layout); "word" captures a Word document. Format availability depends on the report\'s installed layouts -- reports without the requested layout return an error listing available formats. Omit to open the request page only without executing.';
 
-export const RunReportSchema = z.object({
-  reportId: NumericId.describe('Numeric BC report ID to execute (e.g., 1306 for Customer Statement, 6 for Trial Balance).'),
+const REPORT_ID_DESCRIBE = 'Numeric BC report ID to open (e.g., 1306 for Customer Statement, 6 for Trial Balance). Pass this or pageContextId, not both.';
+const reportOptions = {
+  pageContextId: z.string().min(1).optional().describe('Instead of reportId: the pageContextId of a request page that is already open (kind "requestPage" in dialogsOpened of an earlier bc_run_report or bc_execute_action). Use it to change its filters, or to run it with format.'),
   format: z.enum(['pdf', 'excel', 'word']).optional().describe(FORMAT_DESCRIBE),
+  filters: z.array(z.object({
+    dataItem: z.string().min(1).optional().describe('The data item, as named in dataItems. Needed only when several data items have a field of this name.'),
+    field: z.string().min(1).describe('Caption of the field or FlowFilter to filter on (e.g. "No.", "Date Filter"). Any filterable field of the data item\'s table works, not only the ones the request page shows; list them with includeFilterFields.'),
+    value: z.string().describe('The filter in BC filter syntax, as typed in the web client: "10000..20000", "A*|B*", "<>0", "..2026-12-31", "Posting|Total" for an option. An empty string removes the field\'s filter.'),
+  })).max(50).optional().describe('Data item filters to set on the request page before anything else happens. Each replaces the filter the field had. BC preloads the filters of the last run, so check dataItems in the result, or pass clearFilters, when the run must not carry older filters.'),
+  clearFilters: z.boolean().optional().describe('Remove every data item filter first, also the ones BC preloaded from the last run. With format and no filters this is an unfiltered run.'),
+  includeFilterFields: z.boolean().optional().describe('Also list, per data item, every field (fields) and FlowFilter (flowFilterFields) that can be filtered on. Long: a table can have a hundred. Off by default.'),
+};
+
+export const RunReportSchema = z.object({
+  reportId: NumericId.optional().describe(REPORT_ID_DESCRIBE),
+  ...reportOptions,
 });
 
 export const UploadFileSchema = z.object({
@@ -272,8 +285,8 @@ export function toMcpJsonSchema(schema: z.ZodType): Record<string, unknown> {
   // RunReportSchema uses StringOrNumber with .transform() — use the safe variant
   if (schema === RunReportSchema) {
     const safe = z.object({
-      reportId: StringOrNumberInput.describe('Numeric BC report ID to execute (e.g., 1306 for Customer Statement, 6 for Trial Balance).'),
-      format: z.enum(['pdf', 'excel', 'word']).optional().describe(FORMAT_DESCRIBE),
+      reportId: StringOrNumberInput.optional().describe(REPORT_ID_DESCRIBE),
+      ...reportOptions,
     });
     return z.toJSONSchema(safe) as Record<string, unknown>;
   }
@@ -525,9 +538,15 @@ export const ListCompaniesOutputSchema = z.object({
 
 export const RunReportOutputSchema = z.object({
   success: z.boolean(),
-  reportId: z.number(),
+  reportId: z.number().optional(),
   dialogsOpened: z.array(OpenedDialog),
   requiresDialogResponse: z.boolean(),
+  dataItems: z.array(z.strictObject({
+    dataItem: z.string(),
+    filters: z.array(z.strictObject({ field: z.string(), value: z.string(), flowFilter: z.literal(true).optional(), options: z.array(z.string()).optional() })),
+    fields: z.array(z.string()).optional(),
+    flowFilterFields: z.array(z.string()).optional(),
+  })).optional(),
   messages: z.array(ShownMessage),
   downloads: z.array(Download),
   externalUris: z.array(ExternalUri),

@@ -23,6 +23,7 @@ import type { OpenPageOperation } from '../../src/operations/open-page.js';
 import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { unwrap } from '../../src/core/result.js';
 import { loadConfig } from '../../src/core/config.js';
@@ -51,7 +52,7 @@ describe('replaySafe verdicts (integration)', () => {
     const downloads = stubDownloadService(logger);
     openPageOp = makeOpenPage(session, repo, pageService);
     executeActionOp = new ExecuteActionOperation(actionService, repo, new NavigationService(session, repo, logger), downloads, loadConfig().bc.maxSelection);
-    runReportOp = new RunReportOperation(session, repo, downloads);
+    runReportOp = makeRunReport(session, repo, downloads);
     respondDialogOp = new RespondDialogOperation(session, repo, downloads);
   }, 60_000);
 

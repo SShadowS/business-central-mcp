@@ -36,6 +36,12 @@ export interface NodeProperties {
   readonly controlIdentifier?: string;
   readonly bookmark?: string;
   readonly hasFiltersApplied?: boolean;
+  /**
+   * A filter line's kind (wire `LineType` on an `flc`, `FilterLineControlSerializer`; None 0
+   * omitted): UserFilter 1 filters the records, UserFlowFilter 2 sets a FlowFilter ("Limit
+   * totals to"). Decompiled `FilterLineType`.
+   */
+  readonly lineType?: number;
   /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
   readonly flowField?: true;
   /**
@@ -263,6 +269,12 @@ export interface FilterNode extends NodeBase<'filc'> {
    * Lists every filterable table field, controls or not (`NavFilterLogicalControl.GetFilterableColumnDescriptions`).
    */
   readonly filterColumns?: ReadonlyArray<{ readonly id: string; readonly caption: string }>;
+  /**
+   * Wire `FlowFilterColumns`: the table's FlowFilter fields, in the same shape (decompiled 29.2
+   * `FilterLogicalControlSerializer`, from `AvailableFlowFilterColumns`). `Filter(AddLine)` takes
+   * either kind's `id` (`FilterInteraction.AddFilterLine` looks in both lists).
+   */
+  readonly flowFilterColumns?: ReadonlyArray<{ readonly id: string; readonly caption: string }>;
 }
 
 /**

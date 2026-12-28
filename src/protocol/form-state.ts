@@ -7,8 +7,8 @@ import type {
 import { childrenOf, type FormNode } from './form-node.js';
 import type { NodeProperties } from './form-node.js';
 import { readFieldActions, mergeFieldActions } from './form-node.js';
-import { buildFormTree, buildNotification } from './form-tree-builder.js';
-import { applyPropertyChange, buildPathIndex } from './form-tree-mutator.js';
+import { buildFormTree, buildNotification, buildControl } from './form-tree-builder.js';
+import { applyPropertyChange, buildPathIndex, changeFilterChild } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters, addIns as treeAddIns } from './form-views.js';
 
 export interface FormState {
@@ -68,10 +68,17 @@ export class FormProjection {
       }
       case 'ControlInserted':
       case 'ControlRemoved':
-        return event.notification ? this.applyNotification(form, event) : form;
+        return event.notification ? this.applyNotification(form, event) : this.applyFilterChild(form, event);
       default:
         return form;
     }
+  }
+
+  /** A filter line, or a line's value control, BC added or removed (see `changeFilterChild`). */
+  private applyFilterChild(form: FormState, event: ControlInsertedEvent | ControlRemovedEvent): FormState {
+    const root = changeFilterChild(form.root, event.controlPath, event.index,
+      event.type === 'ControlInserted' ? path => buildControl(event.control, path) : undefined);
+    return root === form.root ? form : { ...form, root };
   }
 
   /** Keep the form's notifications in BC's order: their position is their path (`n[index]`). */

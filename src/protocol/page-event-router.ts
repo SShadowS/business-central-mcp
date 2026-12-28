@@ -227,6 +227,13 @@ export class PageEventRouter {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
+    // A filter line BC adds to or removes from a hosted form's filter control (a request page's
+    // data item) is named the same way: host's formId, the part in refFormId.
+    if ((event.type === 'ControlInserted' || event.type === 'ControlRemoved') && event.refFormId
+        && event.refFormId !== formId && page.forms.has(event.refFormId)) {
+      return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
+    }
+
     // refFormId naming the form itself: the change is that form's own. Without this a FactBox
     // with a field at the same path took it (below), so the header kept its old value and the
     // FactBox showed the header's. Live BC Online, Sales Order 42: "Shipment Date"

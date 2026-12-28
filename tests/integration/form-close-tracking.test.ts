@@ -17,6 +17,7 @@ import { DataService } from '../../src/services/data-service.js';
 import type { OpenPageOperation } from '../../src/operations/open-page.js';
 import { makeOpenPage } from '../helpers/open-page-operation.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { unwrap } from '../../src/core/result.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
@@ -55,7 +56,7 @@ describe('form close tracking (integration)', () => {
     dataService = new DataService(session, repo, logger);
     const downloads = stubDownloadService(logger);
     openPageOp = makeOpenPage(session, repo, pageService);
-    runReportOp = new RunReportOperation(session, repo, downloads);
+    runReportOp = makeRunReport(session, repo, downloads);
     respondDialogOp = new RespondDialogOperation(session, repo, downloads);
   }, 60_000);
 

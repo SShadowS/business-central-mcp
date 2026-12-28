@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { config as dotenvConfig } from 'dotenv';
 import type { BCSession } from '../../src/session/bc-session.js';
 import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { DownloadService } from '../../src/services/download-service.js';
 import { loadConfig } from '../../src/core/config.js';
@@ -60,7 +61,7 @@ describe('Report output capture (integration)', () => {
   });
 
   function buildOp(): RunReportOperation {
-    return new RunReportOperation(session, new PageContextRepository(), downloadService);
+    return makeRunReport(session, new PageContextRepository(), downloadService);
   }
 
   it('captures a non-empty PDF for report 6 (Trial Balance) via format:pdf', async () => {
