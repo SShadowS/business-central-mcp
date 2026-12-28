@@ -188,16 +188,29 @@ export class RunReportOperation {
   }
 
   /**
-   * A request page this call opened is closed again when the call fails before the report ran, so
-   * the failed call leaves no dialog behind. CloseForm cancels a request page (`NavRequestPage`
-   * closes with a null result, read as Cancel). One the caller passed in stays open.
+   * After a failed call. An error dialog BC left above the request page is closed first: its text
+   * is the call's error, and left open the next request would make the modal reconcile close the
+   * request page with it (live BC Online 29.2: a filter value BC cannot use is accepted when typed
+   * and refused when the report runs, with an error dialog above the request page that stays open).
+   * A request page this call opened is then closed, so the failed call leaves no dialog behind:
+   * CloseForm cancels a request page (`NavRequestPage` closes with a null result, read as Cancel).
+   * One the caller passed in stays open, to correct the value on.
    */
   private async abandon(page: RequestPage): Promise<void> {
+    for (const modal of this.session.modalsAbove(page.formId)) {
+      if (modal.mappingHint !== 'ErrorDialog') return;
+      if (!await this.close(page, modal.formId)) return;
+    }
     if (!page.own || !this.session.openFormIds.has(page.formId)) return;
-    const closed = await this.session.invoke({ type: 'CloseForm', formId: page.formId }, e => e.type === 'InvokeCompleted');
-    if (isErr(closed)) return;
+    await this.close(page, page.formId);
+  }
+
+  private async close(page: RequestPage, formId: string): Promise<boolean> {
+    const closed = await this.session.invoke({ type: 'CloseForm', formId }, e => e.type === 'InvokeCompleted');
+    if (isErr(closed)) return false;
     this.repo.applyToPage(page.pageContextId, closed.value);
     this.repo.applyToOtherPages(closed.value, page.pageContextId);
+    return true;
   }
 
   private async download(reportId: number, format: 'pdf' | 'excel' | 'word'): Promise<Result<RunReportOutput, BCError>> {

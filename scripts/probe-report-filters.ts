@@ -1,6 +1,6 @@
 // Live check for bc_run_report request page filters, through the real stdio server.
 // Run:
-//   STATE=<COPY of a STATE_DIR with a stored sign-in> BC_BASE_URL=<url> [BC_AUTH=.. BC_CLIENT_ID=..] [REPORT=6] npx tsx scripts/probe-report-filters.ts
+//   STATE=<COPY of a STATE_DIR with a stored sign-in> BC_BASE_URL=<url> [BC_AUTH=.. BC_CLIENT_ID=..] [REPORT=111] npx tsx scripts/probe-report-filters.ts
 // Changes no record. It runs the report four times as data-only Excel, which saves the report's
 // "last used" filters for the signed-in user; the last run saves them empty.
 import { mkdtempSync, mkdirSync } from 'node:fs';
@@ -22,7 +22,7 @@ const client = new Client({ name: 'live-check', version: '1' });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', 'src/stdio-server.ts'], env, stderr: 'ignore' }));
 const call = async (name: string, args: Json): Promise<Json> => JSON.parse(((await client.callTool({ name, arguments: args }, undefined, { timeout: 600_000 })).content as Json[])[0]!.text);
 
-const reportId = process.env.REPORT ?? '6';
+const reportId = process.env.REPORT ?? '111';
 const NARROW = process.env.NARROW ?? '1*';
 console.log('trace:', join(tmp, 'frames.jsonl'));
 const show = (items: Json[] | undefined) => JSON.stringify((items ?? []).map(d => [d.dataItem, d.filters.map((f: Json) => `${f.field}${f.flowFilter ? '(flow)' : ''}=${f.value}`)]));
@@ -32,7 +32,7 @@ const rowsOf = (r: Json) => {
   const d = r.downloads?.[0];
   if (!d?.savedPath) return `no file: ${JSON.stringify(d?.error ?? r.error ?? r.downloads)}`;
   const names = execSync(`unzip -Z1 "${d.savedPath}"`).toString().split('\n').filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort();
-  return names.map(n => Number(execSync(`unzip -p "${d.savedPath}" ${n} | grep -o '<row ' | wc -l`).toString().trim()));
+  return names.map(n => Number(execSync(`unzip -p "${d.savedPath}" ${n} | grep -oE '<(x:)?row[ >]' | wc -l`).toString().trim()));
 };
 
 const opened = await call('bc_run_report', { reportId, includeFilterFields: true });
@@ -57,10 +57,11 @@ if (flow) {
     const r = await call('bc_run_report', { pageContextId, filters: [{ field: flow, value }] });
     console.log(`flow filter "${value}" ->`, r.error ? `${r.error.code}: ${r.error.message}` : valueOf(r, flow));
   }
-  const bad = await call('bc_run_report', { pageContextId, filters: [{ field: flow, value: 'tomorrowish' }] });
-  check('a value BC cannot use is refused with its text', !!bad.error, bad.error ? `${bad.error.code}: ${bad.error.message}` : `accepted as ${valueOf(bad, flow)}`);
+  // BC takes any text when it is typed and checks it when the report runs.
+  const bad = await call('bc_run_report', { pageContextId, format: 'excel', filters: [{ field: flow, value: 'tomorrowish' }] });
+  check('a value BC cannot use fails the run with its text', bad.error?.code === 'BUSINESS_ERROR' && /tomorrowish/.test(bad.error.message), bad.error ? `${bad.error.code}: ${bad.error.message}` : 'ran');
   const still = await call('bc_run_report', { pageContextId });
-  console.log('after the refused value:', still.error ? `${still.error.code}: ${still.error.message}` : show(still.dataItems));
+  check('the request page is still open after the failed run', valueOf(still, flow) === 'tomorrowish', still.error ? `${still.error.code}: ${still.error.message}` : show(still.dataItems));
   const cleared = await call('bc_run_report', { pageContextId, filters: [{ field: flow, value: '' }] });
   check('an empty value removes a filter', valueOf(cleared, flow) === '', `${cleared.error?.message ?? ''} ${valueOf(cleared, flow)}`);
 }
@@ -69,25 +70,29 @@ check('filter on a field without a line', !!valueOf(added, extra), `${added.erro
 const again = await call('bc_run_report', { pageContextId, filters: [{ field: plain, value: `${NARROW}|ZZ*` }, { field: extra, value: '' }] });
 check('change one, remove the other', valueOf(again, plain) !== valueOf(set, plain) && !valueOf(again, extra), `${again.error?.message ?? ''} ${show(again.dataItems)}`);
 const unknown = await call('bc_run_report', { pageContextId, filters: [{ field: 'No Such Field', value: '1' }] });
-check('unknown field refused', unknown.error?.code === 'INPUT_VALIDATION_ERROR', unknown.error?.message);
+check('unknown field refused', unknown.error?.code === 'INVALID_ARGUMENT', unknown.error?.message);
 const allGone = await call('bc_run_report', { pageContextId, clearFilters: true });
 check('clearFilters removes every filter', (allGone.dataItems as Json[] ?? []).every(d => d.filters.every((f: Json) => f.value === '')), `${allGone.error?.message ?? ''} ${show(allGone.dataItems)}`);
 const cancel = await call('bc_respond_dialog', { pageContextId, dialogFormId: formId, response: 'cancel' });
 check('request page cancelled', cancel.closed === true, JSON.stringify(cancel.error ?? ''));
 
 const full = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true });
-console.log('unfiltered run:', full.error ? JSON.stringify(full.error) : `${full.downloads?.[0]?.fileName} ${full.downloads?.[0]?.sizeBytes} bytes, rows per sheet ${JSON.stringify(rowsOf(full))}, filters ${show(full.dataItems)}`);
+const a = rowsOf(full);
+console.log('unfiltered run:', full.error ? JSON.stringify(full.error) : `${full.downloads?.[0]?.fileName} ${full.downloads?.[0]?.sizeBytes} bytes, rows per sheet ${JSON.stringify(a)}, filters ${show(full.dataItems)}`);
 const part = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true, filters: [{ field: plain, value: NARROW }] });
-console.log('filtered run:', part.error ? JSON.stringify(part.error) : `${part.downloads?.[0]?.sizeBytes} bytes, rows per sheet ${JSON.stringify(rowsOf(part))}, filters ${show(part.dataItems)}`);
-const a = rowsOf(full), b = rowsOf(part);
+const b = rowsOf(part);
+console.log('filtered run:', part.error ? JSON.stringify(part.error) : `${part.downloads?.[0]?.sizeBytes} bytes, rows per sheet ${JSON.stringify(b)}, filters ${show(part.dataItems)}`);
+
 check('the filtered run has fewer rows', Array.isArray(a) && Array.isArray(b) && b[0]! < a[0]! && b[0]! > 0, `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
 
 const reopened = await call('bc_run_report', { reportId });
 check('BC preloads the filters of the last run', !!valueOf(reopened, plain), show(reopened.dataItems));
 const direct = await call('bc_run_report', { pageContextId: reopened.dialogsOpened[0].pageContextId, format: 'excel' });
-check('an open request page runs by pageContextId, with the preloaded filter', JSON.stringify(rowsOf(direct)) === JSON.stringify(b), `${JSON.stringify(rowsOf(direct))} ${direct.error?.message ?? ''}`);
+const c = rowsOf(direct);
+check('an open request page runs by pageContextId, with the preloaded filter', JSON.stringify(c) === JSON.stringify(b), `${JSON.stringify(c)} ${direct.error?.message ?? ''}`);
 const reset = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true });
-check('clearFilters gives the unfiltered rows again', JSON.stringify(rowsOf(reset)) === JSON.stringify(a), JSON.stringify(rowsOf(reset)));
+const d = rowsOf(reset);
+check('clearFilters gives the unfiltered rows again', JSON.stringify(d) === JSON.stringify(a), JSON.stringify(d));
 const pages = await call('bc_connection_info', {});
 console.log('still connected:', !pages.error);
 

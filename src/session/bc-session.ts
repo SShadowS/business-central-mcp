@@ -676,6 +676,14 @@ export class BCSession {
     return this.modalStack.snapshot();
   }
 
+  /** The tracked modals opened after `formId`, top first, each with its `MappingHint`. */
+  modalsAbove(formId: string): Array<{ formId: string; mappingHint?: string }> {
+    const stack = this.modalStack.snapshot();
+    const at = stack.indexOf(formId);
+    if (at < 0) return [];
+    return stack.slice(at + 1).reverse().map(id => ({ formId: id, mappingHint: this.modalStack.mappingHintOf(id) }));
+  }
+
   markDead(): void {
     this.dead = true;
   }

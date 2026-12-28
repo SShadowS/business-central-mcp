@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `clearFilters` removes them all, also the ones BC preloads from the last run. With `format`
   the report then runs with those filters and `dataItems` shows what it ran with, so a filtered and
   an unfiltered data-only Excel can be compared. `pageContextId` addresses a request page that is
-  already open, in place of `reportId`.
+  already open, in place of `reportId`. BC checks a filter value when the report runs: a value it cannot
+  use fails the run with BC's text, and a request page passed by `pageContextId` stays open.
 
 ### Changed
 

@@ -7,8 +7,8 @@ import { fields as treeFields } from '../../src/protocol/form-views.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import type { DownloadService } from '../../src/services/download-service.js';
 import type { BCEvent, BCInteraction } from '../../src/protocol/types.js';
-import { ok, isOk, isErr, type Result } from '../../src/core/result.js';
-import type { BCError } from '../../src/core/errors.js';
+import { ok, err, isOk, isErr, type Result } from '../../src/core/result.js';
+import { BusinessError, type BCError } from '../../src/core/errors.js';
 import type { RunReportOutput } from '../../src/operations/run-report.js';
 
 /**
@@ -57,12 +57,15 @@ function rig(reply: Reply = i => (i.type === 'SaveValue' ? [echo(i.controlPath, 
     return ok(events);
   });
   const runReport = vi.fn(async () => { open.add(ROOT); return ok([requestPage()]); });
-  const runReportWithDownload = vi.fn(async () => { open.delete(ROOT); return ok({ events: closed(ROOT) }); });
-  const session = { invoke, runReport, runReportWithDownload, openFormIds: open } as unknown as BCSession;
+  const runReportWithDownload = vi.fn(async (): Promise<Result<{ events: BCEvent[] }, BCError>> => { open.delete(ROOT); return ok({ events: closed(ROOT) }); });
+  /** Modals BC left above the request page, top first. */
+  const modals: Array<{ formId: string; mappingHint?: string }> = [];
+  const modalsAbove = () => modals.filter(m => open.has(m.formId));
+  const session = { invoke, runReport, runReportWithDownload, modalsAbove, openFormIds: open } as unknown as BCSession;
   const capture = vi.fn().mockResolvedValue({ downloads: [{ fileName: 'Trial Balance.xlsx' }], externalUris: [] });
   const repo = new PageContextRepository();
   const op = makeRunReport(session, repo, { capture } as unknown as DownloadService);
-  return { op, repo, sent, invoke, runReport, runReportWithDownload };
+  return { op, repo, sent, invoke, runReport, runReportWithDownload, modals, open };
 }
 
 function value<T>(r: Result<T, BCError>): T {
@@ -224,6 +227,53 @@ describe('setting request page filters', () => {
     expect(t.sent.map(i => i.type)).toEqual(['SaveValue', 'CloseForm']);
     expect(t.runReportWithDownload).not.toHaveBeenCalled();
     expect(t.repo.listPageContextSummaries()).toEqual([]);
+  });
+
+  // Live BC Online 29.2 (report 111, "Date Filter" = "tomorrowish"): BC echoes the text when it is
+  // typed, with no validation result, and refuses it when the report runs: the format dialog
+  // closes, an error dialog opens above the request page, and both stay open.
+  const refusal = (bcText: string): Result<{ events: BCEvent[] }, BCError> =>
+    err(new BusinessError({ bcText, severity: 'Error', source: 'dialog' }));
+  const refusedRun = (t: ReturnType<typeof rig>) => {
+    t.runReportWithDownload.mockImplementation(async () => {
+      t.open.add('998');
+      t.modals.push({ formId: '998', mappingHint: 'ErrorDialog' });
+      return refusal('The filter "tomorrowish" is not valid for the Date Filter field.');
+    });
+  };
+  const closing: Reply = i => (i.type === 'CloseForm' ? [...closed(i.formId), done]
+    : i.type === 'SaveValue' ? [echo(i.controlPath, String(i.newValue)), done] : [done]);
+
+  it('a run BC refuses closes its error dialog and the request page the call opened', async () => {
+    const t = rig(closing);
+    refusedRun(t);
+    const r = await t.op.execute({ reportId: '6', format: 'excel', filters: [{ field: 'Date Filter', value: 'tomorrowish' }] });
+    expect(isErr(r) && r.error.code).toBe('BUSINESS_ERROR');
+    expect(isErr(r) && r.error.message).toContain('tomorrowish');
+    expect(t.sent.filter(i => i.type === 'CloseForm').map(i => i.formId)).toEqual(['998', ROOT]);
+    expect(t.repo.listPageContextSummaries()).toEqual([]);
+  });
+
+  it('a run BC refuses leaves a request page the caller passed open, without the error dialog', async () => {
+    const t = rig(closing);
+    const pageContextId = value(await t.op.execute({ reportId: '6' })).dialogsOpened[0]!.pageContextId;
+    refusedRun(t);
+    const r = await t.op.execute({ pageContextId, format: 'excel', filters: [{ field: 'Date Filter', value: 'tomorrowish' }] });
+    expect(isErr(r) && r.error.code).toBe('BUSINESS_ERROR');
+    expect(t.sent.filter(i => i.type === 'CloseForm').map(i => i.formId)).toEqual(['998']);
+    const again = value(await t.op.execute({ pageContextId, filters: [{ field: 'Date Filter', value: '' }] }));
+    expect(filtersOf(again)?.find(f => f.field === 'Date Filter')?.value).toBe('');
+  });
+
+  it('does not close another kind of dialog above the request page', async () => {
+    const t = rig(closing);
+    t.runReportWithDownload.mockImplementation(async () => {
+      t.open.add('998');
+      t.modals.push({ formId: '998', mappingHint: 'ConfirmDialog' });
+      return refusal('Continue?');
+    });
+    await t.op.execute({ reportId: '6', format: 'excel', clearFilters: true });
+    expect(t.sent.filter(i => i.type === 'CloseForm')).toEqual([]);
   });
 
   it('refuses a page that is no request page', async () => {
