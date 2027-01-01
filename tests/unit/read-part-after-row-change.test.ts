@@ -14,7 +14,7 @@ import { SortService } from '../../src/services/sort-service.js';
 import { NavigationService } from '../../src/services/navigation-service.js';
 import { PageService } from '../../src/services/page-service.js';
 import { SearchService } from '../../src/services/search-service.js';
-import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { NavigateOperation } from '../../src/operations/navigate.js';
 import { ReadDataOperation, type ReadDataInput } from '../../src/operations/read-data.js';
 import { unwrap } from '../../src/core/result.js';
@@ -149,7 +149,7 @@ describe('a FactBox refill that comes with a call on something else', () => {
   type Rig = ReturnType<typeof rig>;
   const calls: Record<string, (t: Rig) => Promise<unknown>> = {
     'opening a report': async t => {
-      const r = unwrap(await new RunReportOperation(t.session, t.repo, {} as never).execute({ reportId: '101' }));
+      const r = unwrap(await makeRunReport(t.session, t.repo, {} as never).execute({ reportId: '101' }));
       expect(r.dialogsOpened).toMatchObject([{ formId: 'REQ', kind: 'requestPage' }]);
     },
     'opening another page': async t => { unwrap(await t.pages.openPage('21')); },

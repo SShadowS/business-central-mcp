@@ -1,0 +1,13 @@
+{
+  "id": "9c4d2a7b-3e15-4f6a-8b0d-5e7f1a2c3d60",
+  "name": "BC MCP Report Answers",
+  "publisher": "bc-mcp",
+  "version": "1.0.0.0",
+  "brief": "Integration fixtures for bc_run_report: a report without a request page, reports that ask a question before the request page, with it and before the file, and a report with two filtered data items. They write nothing.",
+  "platform": "28.0.0.0",
+  "application": "28.0.0.0",
+  "runtime": "16.0",
+  "target": "Cloud",
+  "idRanges": [{ "from": 50960, "to": 50969 }],
+  "features": ["NoImplicitWith"]
+}

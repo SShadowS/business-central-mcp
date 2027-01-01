@@ -76,6 +76,14 @@ interface PushCollector {
   beforeReply: number;
 }
 
+/** The dialogs of one "Send to" report run, for the cleanup after a failure. */
+interface ReportRun {
+  /** Opened by the run itself, not passed in by the caller. */
+  ownRequestPage: boolean;
+  requestPageFormId?: string;
+  formatDialogFormId?: string;
+}
+
 export class BCSession {
   private queue: Promise<void> = Promise.resolve();
   private readonly _openFormIds = new Set<string>();
@@ -676,6 +684,14 @@ export class BCSession {
     return this.modalStack.snapshot();
   }
 
+  /** The tracked modals opened after `formId`, top first, each with its `MappingHint`. */
+  modalsAbove(formId: string): Array<{ formId: string; mappingHint?: string }> {
+    const stack = this.modalStack.snapshot();
+    const at = stack.indexOf(formId);
+    if (at < 0) return [];
+    return stack.slice(at + 1).reverse().map(id => ({ formId: id, mappingHint: this.modalStack.mappingHintOf(id) }));
+  }
+
   markDead(): void {
     this.dead = true;
   }
@@ -944,19 +960,67 @@ export class BCSession {
    * "Microsoft Word Document" / "Microsoft Excel Document (data only)".
    */
   async runReportWithDownload(
-    reportId: number,
+    reportId: number | undefined,
     format: 'pdf' | 'excel' | 'word' = 'pdf',
     options?: { requestPageFormId?: string; downloadTimeoutMs?: number },
   ): Promise<Result<{ events: BCEvent[] }, BCError>> {
     if (this.dead) return err(new ProtocolError('Session is dead'));
+    const run: ReportRun = { ownRequestPage: !options?.requestPageFormId, requestPageFormId: options?.requestPageFormId };
+    const result = await this.sendReportTo(reportId, format, run, options?.downloadTimeoutMs ?? Math.max(this.timeoutMs, 120000));
+    if (isErr(result)) await this.abandonReportRun(run);
+    return result;
+  }
 
-    const effectiveDownloadTimeout = options?.downloadTimeoutMs ?? Math.max(this.timeoutMs, 120000);
+  /**
+   * What a failed report run left open is closed here, where it was opened; left open, the next
+   * form-opening request violates modality and the reconcile cannot close a format dialog, so the
+   * session was reset (live Cronus28, BC 28.3: report 4402 with `format: "word"`, which it does not
+   * offer, then `bc_open_page`: `MODAL_RECONCILE_ERROR`, then `SESSION_LOST`).
+   *  - The format dialog ("Choose file type"): Cancel (310). Live BC Online 29.2 (report 4402): BC
+   *    closes the request page with it, in the same reply (`State: 0` on both), also one the
+   *    caller passed in, so the caller checks `openFormIds` afterwards.
+   *  - A request page this run opened itself: an error dialog above it, then the page (CloseForm
+   *    cancels a request page). One the caller passed in is the caller's.
+   * What the closes bring goes to `onBackgroundEvents`, like a reconcile's.
+   */
+  private async abandonReportRun(run: ReportRun): Promise<void> {
+    const events: BCEvent[] = [];
+    const send = async (interaction: BCInteraction): Promise<boolean> => {
+      if (this.dead) return false;
+      const r = await this.invoke(interaction, e => e.type === 'InvokeCompleted');
+      if (isOk(r)) events.push(...r.value);
+      return isOk(r);
+    };
+    const fmt = run.formatDialogFormId;
+    if (fmt && this._openFormIds.has(fmt)) {
+      await send({ type: 'InvokeAction', formId: fmt, controlPath: 'server:', systemAction: SystemAction.Cancel });
+      if (this._openFormIds.has(fmt)) await send({ type: 'CloseForm', formId: fmt });
+    }
+    const req = run.requestPageFormId;
+    if (run.ownRequestPage && req && this._openFormIds.has(req)) {
+      let clear = true;
+      for (const modal of this.modalsAbove(req)) {
+        if (modal.mappingHint !== 'ErrorDialog' || !await send({ type: 'CloseForm', formId: modal.formId })) { clear = false; break; }
+      }
+      if (clear) await send({ type: 'CloseForm', formId: req });
+    }
+    if (events.length > 0) this.onBackgroundEvents?.(events);
+  }
+
+  private async sendReportTo(
+    reportId: number | undefined,
+    format: 'pdf' | 'excel' | 'word',
+    run: ReportRun,
+    effectiveDownloadTimeout: number,
+  ): Promise<Result<{ events: BCEvent[] }, BCError>> {
+    const name = reportId === undefined ? 'The report' : `Report ${reportId}`;
 
     // Step 1: Open request page (skip if already open)
-    let reqFormId = options?.requestPageFormId;
+    let reqFormId = run.requestPageFormId;
     const openEvents: BCEvent[] = [];
 
     if (!reqFormId) {
+      if (reportId === undefined) return err(new ProtocolError('No report to run: neither a report id nor an open request page'));
       const openResult = await this.runReport(reportId);
       if (isErr(openResult)) return openResult;
       openEvents.push(...openResult.value);
@@ -967,6 +1031,7 @@ export class BCSession {
         return err(new ProtocolError(`Report ${reportId}: no request page dialog returned`));
       }
       reqFormId = dlg.formId;
+      run.requestPageFormId = reqFormId;
     }
 
     // Step 2: Invoke SendTo (410) to open the format selection dialog
@@ -984,6 +1049,7 @@ export class BCSession {
       return err(new ProtocolError('SendTo (410): no format dialog opened'));
     }
     const fmtFormId = fmtDlg.formId;
+    run.formatDialogFormId = fmtFormId;
 
     // Step 3: Select format via SaveValue on the PrintDialog SelectionControl.
     // PDF is the BC default — if the user wants pdf and we cannot locate the
@@ -993,7 +1059,7 @@ export class BCSession {
     // The format-dialog controlTree is the raw eventData from the DialogOpened
     // event. Walk the built form tree to find the first FieldNode whose options
     // list is non-empty — that is the format SelectionControl (a 'sec' node).
-    const saveValueResult = await this.selectReportFormat(fmtFormId, fmtDlg.controlTree, format, reportId, effectiveDownloadTimeout);
+    const saveValueResult = await this.selectReportFormat(fmtFormId, fmtDlg.controlTree, format, name, effectiveDownloadTimeout);
     if (saveValueResult !== null && isErr(saveValueResult)) return saveValueResult;
 
     // Step 4: Confirm format dialog (OK=300). The FileDownloadReady event
@@ -1012,6 +1078,9 @@ export class BCSession {
     if (!dlReady || dlReady.type !== 'FileDownloadReady') {
       const raised = raisedError(okResult.value);
       if (raised) return err(raised);
+      // BC asks something before it renders (an AL Confirm in OnPreReport, say): the caller reports
+      // the dialog, and the file comes with the answer to it.
+      if (okResult.value.some(e => e.type === 'DialogOpened' && this._openFormIds.has(e.formId))) return ok({ events: allEvents });
       return err(new ProtocolError('Report rendered but no download URL received (FileDownloadReady event missing)'));
     }
     return ok({ events: allEvents });
@@ -1031,7 +1100,7 @@ export class BCSession {
     fmtFormId: string,
     controlTree: unknown,
     format: 'pdf' | 'excel' | 'word',
-    reportId: number,
+    name: string,
     timeoutMs: number,
   ): Promise<Result<BCEvent[], ProtocolError> | null> {
     // Locate the SelectionControl: first FieldNode in the dialog tree whose
@@ -1057,11 +1126,11 @@ export class BCSession {
       // No SelectionControl found in the dialog tree.
       if (format === 'pdf') {
         // PDF is BC's default; safe to proceed without SaveValue.
-        this.logger.debug('protocol', `Report ${reportId}: no format SelectionControl found; proceeding with BC default (pdf)`);
+        this.logger.debug('protocol', `${name}: no format SelectionControl found; proceeding with BC default (pdf)`);
         return null;
       }
       return err(new ProtocolError(
-        `Report ${reportId}: format dialog has no SelectionControl with options; cannot select ${format}`,
+        `${name}: format dialog has no SelectionControl with options; cannot select ${format}`,
       ));
     }
 
@@ -1070,8 +1139,10 @@ export class BCSession {
     const availableTexts = availableOptions.map(o => o.text).join(', ');
 
     if (!label) {
+      // Definite: nothing ran. (PROTOCOL_ERROR would leave an operationId in doubt.)
       return err(new ProtocolError(
-        `Report ${reportId} does not offer ${format}; available: ${availableTexts}`,
+        `${name} does not offer ${format}; available: ${availableTexts}`,
+        undefined, 'INPUT_VALIDATION_ERROR',
       ));
     }
 
@@ -1079,12 +1150,12 @@ export class BCSession {
     // (the raw dialog tree does not reliably expose the current selection
     // without full PropertyChanged hydration, and OK alone renders PDF).
     if (format === 'pdf') {
-      this.logger.debug('protocol', `Report ${reportId}: pdf is BC default; skipping SaveValue`);
+      this.logger.debug('protocol', `${name}: pdf is BC default; skipping SaveValue`);
       return null;
     }
 
     // Send SaveValue with the matched label text.
-    this.logger.info(`Report ${reportId}: setting format to "${label}" (controlPath=${selectionControlPath})`);
+    this.logger.info(`${name}: setting format to "${label}" (controlPath=${selectionControlPath})`);
     const svResult = await this.invoke(
       { type: 'SaveValue', formId: fmtFormId, controlPath: selectionControlPath, newValue: label },
       (e) => e.type === 'InvokeCompleted' || e.type === 'PropertyChanged',

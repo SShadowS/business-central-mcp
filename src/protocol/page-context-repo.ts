@@ -16,6 +16,8 @@ import { buildFormTree } from './form-tree-builder.js';
 import { isLogicalFormNode, isFormHostNode, type FormNode, type FormHostNode } from './form-node.js';
 import { buildPathIndex, replaceNode } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters } from './form-views.js';
+import { walkTree } from './form-tree-walk.js';
+import { isFilterSubForm } from './report-filters.js';
 import { PageContextStore } from './page-context-store.js';
 import { PageEventRouter } from './page-event-router.js';
 import { FormStateReducer } from './form-state-reducer.js';
@@ -358,6 +360,26 @@ export class PageContextRepository {
       pageType: updatedPageType,
       caption: updatedCaption,
     });
+    this.registerFilterSubForms(pcId, tree);
+  }
+
+  /**
+   * A request page's data item filters are hosted forms of their own (report-filters.ts). They are
+   * kept as forms of the page, so BC's changes to their filter lines (named by refFormId) reach
+   * their trees, but they get no section: they hold no fields or rows, and nothing is loaded for
+   * them (the request page arrives with its lines).
+   */
+  private registerFilterSubForms(pcId: string, root: FormNode): void {
+    for (const node of walkTree(root)) {
+      if (!isFormHostNode(node) || !node.hostedFormServerId || !isFilterSubForm(node.hostedFormControlTree)) continue;
+      const page = this.store.get(pcId);
+      const tree = tryBuildFormTree(node.hostedFormControlTree);
+      if (!page || !tree || page.forms.has(node.hostedFormServerId)) continue;
+      const forms = new Map(page.forms);
+      forms.set(node.hostedFormServerId, { ...this.reducer.createInitial(node.hostedFormServerId, page.rootFormId), root: tree });
+      this.store.set(pcId, { ...page, forms, ownedFormIds: [...page.ownedFormIds, node.hostedFormServerId] });
+      this.store.indexFormId(node.hostedFormServerId, pcId);
+    }
   }
 
   /** Mark a section as invalid (no longer surfaced via buildSection / buildAllSections). */

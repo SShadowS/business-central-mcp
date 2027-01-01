@@ -35,6 +35,7 @@ import { RespondDialogOperation } from './operations/respond-dialog.js';
 import { SwitchCompanyOperation } from './operations/switch-company.js';
 import { ListCompaniesOperation } from './operations/list-companies.js';
 import { RunReportOperation } from './operations/run-report.js';
+import { ReportFilterService } from './services/report-filter-service.js';
 import { RunTestsOperation } from './operations/run-tests.js';
 import { WizardNavigateOperation } from './operations/wizard-navigate.js';
 import { DownloadService } from './services/download-service.js';
@@ -146,7 +147,7 @@ async function main() {
       respondDialog: new RespondDialogOperation(s, pageContextRepo, downloadService),
       switchCompany: new SwitchCompanyOperation(s, pageContextRepo, logger),
       listCompanies: new ListCompaniesOperation(pageService, dataService, () => s.companyName, logger),
-      runReport: new RunReportOperation(s, pageContextRepo, downloadService),
+      runReport: new RunReportOperation(s, pageContextRepo, downloadService, new ReportFilterService(s, pageContextRepo, logger)),
       wizardNavigate: new WizardNavigateOperation(actionService, pageContextRepo, downloadService),
       lookup: new LookupOperation(lookupService),
       lookupSelect: new LookupSelectOperation(lookupService, pageContextRepo),

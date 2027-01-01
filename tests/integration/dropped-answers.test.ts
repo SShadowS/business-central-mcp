@@ -17,7 +17,7 @@ import { ReadDataOperation } from '../../src/operations/read-data.js';
 import { WizardNavigateOperation } from '../../src/operations/wizard-navigate.js';
 import { ExecuteActionOperation } from '../../src/operations/execute-action.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
-import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { stubDownloadService } from './helpers/download-service.js';
 import { integrationPool, type PooledLease } from './helpers/session-pool.js';
 
@@ -47,7 +47,7 @@ describe.sequential('BC answers reach the caller (fixture pages 50973-50989, rep
       wizard: new WizardNavigateOperation(actions, repo, downloads),
       action: new ExecuteActionOperation(actions, repo, nav, downloads, 100),
       close: new ClosePageOperation(pages, repo, filters),
-      report: new RunReportOperation(s, repo, downloads),
+      report: makeRunReport(s, repo, downloads),
     };
   };
 

@@ -109,6 +109,11 @@ function buildChildren(rawChildren: unknown, parentPath: string, insideRepeater:
   return result;
 }
 
+/** One control built at a given path: a child BC inserts at runtime (`ChildInserted`). */
+export function buildControl(obj: Record<string, unknown>, controlPath: string): FormNode {
+  return buildNode(obj, controlPath, false);
+}
+
 function buildNode(obj: Record<string, unknown>, controlPath: string, insideRepeater: boolean): FormNode {
   const t = obj.t as string | undefined;
   if (!t) return makeUnknown(controlPath, '', readProperties(obj));
@@ -340,13 +345,17 @@ function buildFormHost(obj: Record<string, unknown>, controlPath: string): FormH
 
 function buildFilter(obj: Record<string, unknown>, controlPath: string): FilterNode {
   const cols = Array.isArray(obj.FilterColumns) ? (obj.FilterColumns as Array<Record<string, unknown>>) : [];
-  const filterColumns = cols.flatMap(c => (typeof c?.Id === 'string' ? [{ id: c.Id, caption: typeof c.Caption === 'string' ? c.Caption : '' }] : []));
+  const read = (raw: unknown) => (Array.isArray(raw) ? raw as Array<Record<string, unknown>> : [])
+    .flatMap(c => (typeof c?.Id === 'string' ? [{ id: c.Id, caption: typeof c.Caption === 'string' ? c.Caption : '' }] : []));
+  const filterColumns = read(cols);
+  const flowFilterColumns = read(obj.FlowFilterColumns);
   return {
     type: 'filc',
     controlPath,
     properties: readProperties(obj),
     children: buildChildren(obj.Children, controlPath, false),
     ...(filterColumns.length > 0 ? { filterColumns } : {}),
+    ...(flowFilterColumns.length > 0 ? { flowFilterColumns } : {}),
   };
 }
 
@@ -405,6 +414,7 @@ function readProperties(obj: Record<string, unknown>): NodeProperties {
   if (typeof obj.ControlIdentifier === 'string') p.controlIdentifier = obj.ControlIdentifier;
   if (typeof obj.Bookmark === 'string') p.bookmark = obj.Bookmark;
   if (typeof obj.HasFiltersApplied === 'boolean') p.hasFiltersApplied = obj.HasFiltersApplied;
+  if (typeof obj.LineType === 'number' && obj.LineType > 0) p.lineType = obj.LineType;
   // Record whether ExpressionProperties.Visible exists (wizard step detection).
   const expr = obj.ExpressionProperties;
   if (expr && typeof expr === 'object' && 'Visible' in (expr as Record<string, unknown>)) {

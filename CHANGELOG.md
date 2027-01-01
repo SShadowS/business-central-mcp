@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bc_run_report` reads and sets the data item filters of a report's request page. `dataItems`
+  lists each data item with its filter lines, FlowFilters included, as BC holds them, and
+  `includeFilterFields` lists every field that can be filtered on. `filters: [{ dataItem?, field,
+  value }]` sets filters in BC's filter syntax on any filterable field, an empty value removes one,
+  and `clearFilters` removes them all, also the ones BC preloads from the last run. With `format`
+  the report then runs with those filters and `dataItems` shows what it ran with, so a filtered and
+  an unfiltered data-only Excel can be compared. `pageContextId` addresses a request page that is
+  already open, in place of `reportId`. BC checks a filter value when the report runs: a value it cannot
+  use fails the run with BC's text, and a request page passed by `pageContextId` stays open. When
+  the call could not do all it was asked, `success` is false and `note` says what is missing:
+  `filtersNotSet` lists the filters that were never set because BC opened a dialog first, and a
+  report without a request page has already run with the call (a result, not an error, so the
+  `operationId` is kept and a retry does not run it again).
+
+### Changed
+
+- A request page opened by an action no longer lists a `factbox:<data item>` section for each data
+  item filter. Those sections held no fields; the filters are in `bc_run_report`'s `dataItems`.
+
+### Fixed
+
+- `bc_run_report` with a `format` the report does not offer left the "Choose file type" dialog open
+  above the request page: the next page open failed with `MODAL_RECONCILE_ERROR` and the session was
+  reset. The dialog is cancelled, and a request page the call opened is closed. A question BC asks
+  before it renders the file is returned in `dialogsOpened` instead of an error.
+- `bc_run_report` with a `format` answered `PROTOCOL_ERROR` for a report without a request page,
+  although the report had run, and for a report that asks a question before its request page, whose
+  question stayed open unanswered. Both are results now, as for a call with filters: a `note` that
+  the report has already run, or the question in `dialogsOpened`. A run with a `format` also returns
+  `dataItems`, the filters the report ran with.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

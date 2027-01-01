@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { RunReportOperation } from '../../src/operations/run-report.js';
+import { makeRunReport } from '../helpers/run-report-operation.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import type { BCSession } from '../../src/session/bc-session.js';
 import type { DownloadService } from '../../src/services/download-service.js';
@@ -22,10 +22,17 @@ import { ProtocolError } from '../../src/core/errors.js';
  * so these tests mock both collaborators.
  */
 
+const REQUEST_PAGE = JSON.parse(readFileSync('tests/fixtures/dialogs/request-page-report6.json', 'utf8'));
+const ON_PAGE = { requestPageFormId: REQUEST_PAGE.formId };
+
 function createMockSession(overrides?: Partial<BCSession>): BCSession {
+  // Every call opens the request page first (report 6, as recorded), then runs on it.
   return {
-    runReport: vi.fn(),
+    runReport: vi.fn().mockResolvedValue(ok([REQUEST_PAGE])),
     runReportWithDownload: vi.fn(),
+    openFormIds: new Set<string>(),
+    modalsAbove: () => [],
+    invoke: vi.fn().mockResolvedValue(ok([])),
     ...overrides,
   } as unknown as BCSession;
 }
@@ -45,7 +52,7 @@ describe('RunReportOperation request page', () => {
     const ev = JSON.parse(readFileSync('tests/fixtures/dialogs/request-page-report6.json', 'utf8'));
     const session = createMockSession({ runReport: vi.fn().mockResolvedValue(ok([ev])) });
     const repo = new PageContextRepository();
-    const r = await new RunReportOperation(session, repo, createMockDownloadService()).execute({ reportId: '6' });
+    const r = await makeRunReport(session, repo, createMockDownloadService()).execute({ reportId: '6' });
     expect(isOk(r)).toBe(true);
     if (!isOk(r)) return;
     expect(r.value).not.toHaveProperty('requestPage');
@@ -68,13 +75,13 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'pdf' });
 
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
-    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'pdf');
+    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'pdf', ON_PAGE);
     expect(capture).toHaveBeenCalledWith([], { timeoutMs: 120_000 });
     expect(result.value.downloads).toHaveLength(1);
     expect(Buffer.from(result.value.downloads[0]!.bytes!, 'base64').toString()).toBe('%PDF-data');
@@ -94,14 +101,14 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'excel' });
 
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
     // Must pass the format to the session so session can drive SaveValue
-    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'excel');
+    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'excel', ON_PAGE);
     expect(result.value.downloads).toHaveLength(1);
     expect(result.value.downloads[0]!.contentType).toContain('spreadsheet');
     expect(result.value.downloads[0]!.fileName).toBe('Report 6.xlsx');
@@ -119,13 +126,13 @@ describe('RunReportOperation format handling', () => {
       externalUris: [],
     });
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '120', format: 'word' });
 
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
-    expect(runReportWithDownload).toHaveBeenCalledWith(120, 'word');
+    expect(runReportWithDownload).toHaveBeenCalledWith(120, 'word', ON_PAGE);
     expect(result.value.downloads).toHaveLength(1);
     expect(result.value.downloads[0]!.contentType).toContain('word');
     expect(result.value.downloads[0]!.fileName).toBe('Report 6.docx');
@@ -138,7 +145,7 @@ describe('RunReportOperation format handling', () => {
     const session = createMockSession({ runReportWithDownload });
     const capture = vi.fn();
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6', format: 'excel' });
 
@@ -154,7 +161,7 @@ describe('RunReportOperation format handling', () => {
     const session = createMockSession({ runReport });
     const capture = vi.fn();
     const downloadService = createMockDownloadService({ capture });
-    const op = new RunReportOperation(session, new PageContextRepository(), downloadService);
+    const op = makeRunReport(session, new PageContextRepository(), downloadService);
 
     const result = await op.execute({ reportId: '6' });
 

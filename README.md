@@ -112,7 +112,7 @@ Worked examples: opening a record from a Business Central link, and reading a pa
 |------|--------------|
 | `bc_list_companies` / `bc_switch_company` | List companies, switch the session |
 | `bc_connection_info` | Which BC this server is configured for (server or environment, tenant, user, active company), without connecting |
-| `bc_run_report` | Run a report, fill its request page, capture the PDF/Excel/Word |
+| `bc_run_report` | Run a report, fill its request page and set its filters, capture the PDF/Excel/Word |
 | `bc_run_tests` | Run AL test codeunits through the Test Runner (page 130455) |
 | `bc_get_operation` | Look up an earlier call by `operationId` and read the record back |
 
