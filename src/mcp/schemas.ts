@@ -547,6 +547,8 @@ export const RunReportOutputSchema = z.object({
     fields: z.array(z.string()).optional(),
     flowFilterFields: z.array(z.string()).optional(),
   })).optional(),
+  filtersNotSet: z.array(z.strictObject({ dataItem: z.string().optional(), field: z.string(), value: z.string() })).optional(),
+  note: z.string().optional(),
   messages: z.array(ShownMessage),
   downloads: z.array(Download),
   externalUris: z.array(ExternalUri),

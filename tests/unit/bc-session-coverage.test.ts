@@ -319,7 +319,8 @@ describe('BCSession.runReportWithDownload (additional branches)', () => {
   it('returns error when SendTo (410) opens no format dialog', async () => {
     const sendRpc = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: dialogHandlers('req-1') }) // OpenForm -> request page
-      .mockResolvedValueOnce({ ok: true, value: invokeCompletedHandlers() }); // SendTo -> NO dialog
+      .mockResolvedValueOnce({ ok: true, value: invokeCompletedHandlers() }) // SendTo -> NO dialog
+      .mockResolvedValue({ ok: true, value: invokeCompletedHandlers() }); // the cleanup's closes
     const ws = createMockWs(sendRpc);
     const session = new BCSession(
       ws as any, new EventDecoder(), createMockEncoder(),

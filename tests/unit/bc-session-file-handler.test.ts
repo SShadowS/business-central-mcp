@@ -198,7 +198,8 @@ describe('BCSession.runReportWithDownload', () => {
     ws.sendRpc
       .mockResolvedValueOnce({ ok: true, value: dialogHandlers('req-1') })
       .mockResolvedValueOnce({ ok: true, value: dialogHandlers('fmt-1') })
-      .mockResolvedValueOnce({ ok: true, value: invokeCompletedHandlers() }); // no UriToShow
+      .mockResolvedValueOnce({ ok: true, value: invokeCompletedHandlers() }) // no UriToShow
+      .mockResolvedValue({ ok: true, value: invokeCompletedHandlers() }); // the cleanup's closes
 
     const session = new BCSession(
       ws as any, createRealDecoder(), createMockEncoder(),

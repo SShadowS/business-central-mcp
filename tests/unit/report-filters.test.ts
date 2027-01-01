@@ -53,7 +53,10 @@ function rig(reply: Reply = i => (i.type === 'SaveValue' ? [echo(i.controlPath, 
   const invoke = vi.fn(async (interaction: BCInteraction) => {
     sent.push(interaction);
     const events = reply(interaction);
-    for (const e of events) if (e.type === 'FormClosed') open.delete(e.formId);
+    for (const e of events) {
+      if (e.type === 'FormClosed') open.delete(e.formId);
+      if (e.type === 'DialogOpened') open.add(e.formId);
+    }
     return ok(events);
   });
   const runReport = vi.fn(async () => { open.add(ROOT); return ok([requestPage()]); });
@@ -265,15 +268,19 @@ describe('setting request page filters', () => {
     expect(filtersOf(again)?.find(f => f.field === 'Date Filter')?.value).toBe('');
   });
 
-  it('does not close another kind of dialog above the request page', async () => {
+  it('says that the earlier filters of the call stay set on a page the caller passed', async () => {
+    const t = rig(i => (i.type === 'SaveValue' && i.newValue === 'x' ? [done] : i.type === 'SaveValue' ? [echo(i.controlPath, String(i.newValue)), done] : [done]));
+    const pageContextId = value(await t.op.execute({ reportId: '6' })).dialogsOpened[0]!.pageContextId;
+    const r = await t.op.execute({ pageContextId, filters: [{ field: 'No.', value: '1*' }, { field: 'Date Filter', value: 'x' }] });
+    expect(isErr(r) && r.error.message).toContain("The filters before it in this call stay set on the request page: 'No.'.");
+    expect(isErr(r) && r.error.message).not.toContain('closed again');
+  });
+
+  it('says that the request page it opened was closed again', async () => {
     const t = rig(closing);
-    t.runReportWithDownload.mockImplementation(async () => {
-      t.open.add('998');
-      t.modals.push({ formId: '998', mappingHint: 'ConfirmDialog' });
-      return refusal('Continue?');
-    });
-    await t.op.execute({ reportId: '6', format: 'excel', clearFilters: true });
-    expect(t.sent.filter(i => i.type === 'CloseForm')).toEqual([]);
+    const r = await t.op.execute({ reportId: '6', filters: [{ field: 'No Such Field', value: '1' }] });
+    expect(isErr(r) && r.error.message).toContain('No filter was changed. The request page this call opened was closed again.');
+    expect(t.repo.listPageContextSummaries()).toEqual([]);
   });
 
   it('refuses a page that is no request page', async () => {
@@ -313,7 +320,7 @@ describe('running a report with filters', () => {
     const t = rig();
     const pageContextId = value(await t.op.execute({ reportId: '6', filters: [{ field: 'No.', value: '1000' }] })).dialogsOpened[0]!.pageContextId;
     const out = value(await t.op.execute({ pageContextId, format: 'excel' }));
-    expect(t.runReportWithDownload).toHaveBeenCalledWith(0, 'excel', { requestPageFormId: ROOT });
+    expect(t.runReportWithDownload).toHaveBeenCalledWith(undefined, 'excel', { requestPageFormId: ROOT });
     expect(filtersOf(out)![0]!.value).toBe('1000');
     expect(t.repo.get(pageContextId)).toBeUndefined();
   });
@@ -347,3 +354,119 @@ describe('filter lines in the control tree', () => {
     expect(t.repo.get(pcId)!.forms.get(ROOT)!.root).toBe(before);
   });
 });
+
+// Review of #130 (maintainer, live Cronus28): what the call did not do must be in its answer.
+describe('what a call could not do is in its result', () => {
+  const confirm = (formId: string): BCEvent => ({
+    type: 'DialogOpened', formId,
+    controlTree: { t: 'lmd', ServerId: formId, MappingHint: 'ConfirmDialog', DialogType: 5, Caption: 'Confirm', IsModal: true, Message: 'Continue?' },
+  } as BCEvent);
+  const twoFilters = [{ field: 'No.', value: '1*' }, { field: 'Date Filter', value: '..123126' }];
+
+  // 1. A definite error would release the operationId, and the retry would run (and post) again.
+  it('a report without a request page has run: a result, not an error', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => ok([done]));
+    const out = value(await t.op.execute({ reportId: '6', filters: twoFilters }));
+    expect(out.success).toBe(false);
+    expect(out.replaySafe).toBe(false);
+    expect(out.filtersNotSet).toEqual(twoFilters);
+    expect(out.note).toContain('has already run with this call. Do not repeat the call');
+    expect(out.note).toContain('ran without the filters');
+    expect(out.requiresDialogResponse).toBe(false);
+  });
+
+  it('a report without a request page says that no file was produced', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => ok([done]));
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', includeFilterFields: true }));
+    expect(out.success).toBe(false);
+    expect(out.downloads).toEqual([]);
+    expect(out.note).toContain('It produced no excel file');
+    expect(out.filtersNotSet).toBeUndefined();
+  });
+
+  // 2. A Confirm before the request page: nothing ran, and the dialog is the answer.
+  it('a dialog in place of the request page is returned, and nothing is said to have run', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => { t.open.add('C1'); return ok([confirm('C1'), done]); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', filters: twoFilters }));
+    expect(out.dialogsOpened.map(d => [d.formId, d.kind, d.message])).toEqual([['C1', 'confirm', 'Continue?']]);
+    expect(out.requiresDialogResponse).toBe(true);
+    expect(out.success).toBe(false);
+    expect(out.filtersNotSet).toEqual(twoFilters);
+    expect(out.note).toContain('BC opened a dialog before the request page');
+    expect(out.note).toContain('No filter was set.');
+    expect(out.note).not.toContain('already run');
+    expect(t.runReportWithDownload).not.toHaveBeenCalled();
+    expect(t.sent).toEqual([]);
+  });
+
+  // 3. A dialog halfway: the filters behind it were never sent.
+  it('a dialog after the first filter names the filters that were not set', async () => {
+    const t = rig(i => (i.type === 'SaveValue' ? [echo(i.controlPath, String(i.newValue)), confirm('C1'), done] : [done]));
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', filters: twoFilters }));
+    expect(t.sent.filter(i => i.type === 'SaveValue')).toHaveLength(1);
+    expect(out.success).toBe(false);
+    expect(out.filtersNotSet).toEqual([twoFilters[1]]);
+    expect(out.note).toContain("Not set: 'Date Filter'");
+    expect(out.note).toContain('The report was not run.');
+    expect(filtersOf(out)?.find(f => f.field === 'No.')?.value).toBe('1*');
+    expect(out.dialogsOpened.map(d => d.formId)).toEqual([ROOT, 'C1']);
+    expect(t.runReportWithDownload).not.toHaveBeenCalled();
+  });
+
+  it('a dialog on the only filter leaves nothing unset when BC took the value', async () => {
+    const t = rig(i => (i.type === 'SaveValue' ? [echo(i.controlPath, String(i.newValue)), confirm('C1'), done] : [done]));
+    const out = value(await t.op.execute({ reportId: '6', filters: [twoFilters[0]!] }));
+    expect(out.success).toBe(true);
+    expect(out.filtersNotSet).toBeUndefined();
+    expect(out.requiresDialogResponse).toBe(true);
+  });
+
+  it('a dialog that comes with the request page: no filter is sent, all are named', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => { t.open.add(ROOT); t.open.add('C1'); return ok([requestPage(), confirm('C1'), done]); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', clearFilters: true, filters: twoFilters }));
+    expect(t.sent).toEqual([]);
+    expect(out.success).toBe(false);
+    expect(out.filtersNotSet).toEqual(twoFilters);
+    expect(out.note).toContain('no filter was set or removed');
+    expect(out.note).toContain('The report was not run.');
+    expect(out.dialogsOpened.map(d => d.formId)).toEqual([ROOT, 'C1']);
+    expect(t.runReportWithDownload).not.toHaveBeenCalled();
+  });
+
+  it('a question BC asks before it renders is returned, with the request page still there', async () => {
+    const t = rig();
+    t.runReportWithDownload.mockImplementation(async () => { t.open.add('C1'); return ok({ events: [confirm('C1'), done] }); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', clearFilters: true }));
+    expect(out.dialogsOpened.map(d => d.formId)).toEqual(['C1']);
+    expect(out.requiresDialogResponse).toBe(true);
+    expect(out.downloads).toEqual([]);
+    expect(out.note).toContain('BC asked a question before it produced the file');
+  });
+
+  it('the one-request path returns such a question too, the request page first', async () => {
+    const t = rig();
+    t.runReportWithDownload.mockImplementation(async () => { t.open.add(ROOT); t.open.add('C1'); return ok({ events: [requestPage(), confirm('C1'), done] }); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel' }));
+    expect(out.dialogsOpened.map(d => [d.formId, d.kind])).toEqual([[ROOT, 'requestPage'], ['C1', 'confirm']]);
+    expect(out.requiresDialogResponse).toBe(true);
+    expect(out.note).toContain('BC asked a question before it produced the file');
+  });
+
+  it('clearFilters on a request page without data item filters just goes on', async () => {
+    const t = rig();
+    const bare = requestPage() as BCEvent & { controlTree: { Children: Array<{ t?: string }> } };
+    bare.controlTree.Children = bare.controlTree.Children.filter(c => c.t !== 'fhc');
+    t.runReport.mockImplementation(async () => { t.open.add(ROOT); return ok([bare, done]); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel', clearFilters: true }));
+    expect(out.success).toBe(true);
+    expect(out.dataItems).toBeUndefined();
+    expect(t.runReportWithDownload).toHaveBeenCalled();
+    const named = await t.op.execute({ reportId: '6', filters: [{ field: 'No.', value: '1' }] });
+    expect(isErr(named) && named.error.message).toContain('has no data item filters');
+  });
+});
+

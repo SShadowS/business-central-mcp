@@ -38,7 +38,18 @@ interface Planned {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const quoted = (names: readonly string[]) => names.map(n => `'${n}'`).join(', ');
-const refused = (message: string) => new InputValidationError([{ path: 'filters', message: `${message} Nothing was sent.` }]);
+const refused = (message: string) => new InputValidationError([{ path: 'filters', message: `${message} No filter was changed.` }]);
+
+/** What `apply` did. Without `error` and with `notSet` empty, every filter is set. */
+export interface AppliedFilters {
+  error?: BCError;
+  /** The filters of the call BC took before it stopped, in the caller's words. */
+  set: ReportFilter[];
+  /** The filters never sent, because BC opened a dialog that waits for an answer first. */
+  notSet: ReportFilter[];
+  /** `clear` was asked for and a dialog stopped it before every filter was removed. */
+  clearUnfinished: boolean;
+}
 
 /**
  * Reads and sets the data item filters of a report request page (see report-filters.ts).
@@ -81,21 +92,25 @@ export class ReportFilterService {
   /**
    * Removes every filter (`clear`), then sets `filters` in order. Every name is resolved before
    * the first request. `answers` collects what BC answered. Stops, without an error, when BC opens
-   * a dialog that waits for an answer: the caller reports it.
+   * a dialog that waits for an answer: `notSet` then names the filters that were never sent, and
+   * the caller reports the dialog.
    */
-  async apply(pageContextId: string, filters: readonly ReportFilter[], clear: boolean, answers: BCEvent[] = []): Promise<Result<void, BCError>> {
+  async apply(pageContextId: string, filters: readonly ReportFilter[], clear: boolean, answers: BCEvent[] = []): Promise<AppliedFilters> {
+    const nothing = (error: BCError): AppliedFilters => ({ error, set: [], notSet: [...filters], clearUnfinished: clear });
     const ctx = this.repo.get(pageContextId);
-    if (!ctx) return err(new PageContextNotFoundError(pageContextId));
+    if (!ctx) return nothing(new PageContextNotFoundError(pageContextId));
     const items = dataItemFilters(ctx);
     if (items.length === 0) {
-      return err(refused('This request page has no data item filters: the report defines no data item that can be filtered here.'));
+      // Nothing to clear is no error.
+      if (filters.length === 0) return { set: [], notSet: [], clearUnfinished: false };
+      return nothing(refused('This request page has no data item filters: the report defines no data item that can be filtered here.'));
     }
     const planned: Planned[] = [];
     for (const filter of filters) {
       const plan = this.plan(items, filter);
-      if (isErr(plan)) return plan;
+      if (isErr(plan)) return nothing(plan.error);
       if (planned.some(p => p.item === plan.value.item && p.field.id === plan.value.field.id)) {
-        return err(refused(`Two filters on '${filter.field}' of '${plan.value.item}': a field has one filter. Combine them in one value with BC's syntax, e.g. '1000..2000&<>1500' or 'A|B'.`));
+        return nothing(refused(`Two filters on '${filter.field}' of '${plan.value.item}': a field has one filter. Combine them in one value with BC's syntax, e.g. '1000..2000&<>1500' or 'A|B'.`));
       }
       planned.push(plan.value);
     }
@@ -105,15 +120,33 @@ export class ReportFilterService {
         for (const line of item.lines) {
           if (line.value === '') continue;
           const cleared = await this.type(pageContextId, item.dataItem, line.path, '', answers);
-          if (isErr(cleared) || cleared.value === 'dialog') return isErr(cleared) ? cleared : ok(undefined);
+          if (isErr(cleared)) return { error: cleared.error, set: [], notSet: [...filters], clearUnfinished: true };
+          if (cleared.value === 'dialog') return { set: [], notSet: [...filters], clearUnfinished: this.anyFilter(pageContextId) };
         }
       }
     }
-    for (const p of planned) {
+    for (const [i, p] of planned.entries()) {
       const done = await this.set(pageContextId, p, answers);
-      if (isErr(done) || done.value === 'dialog') return isErr(done) ? done : ok(undefined);
+      if (isErr(done)) return { error: done.error, set: filters.slice(0, i), notSet: filters.slice(i), clearUnfinished: false };
+      if (done.value === 'dialog') {
+        // The dialog answered this filter's own request: the line says whether BC took the value.
+        const taken = this.holds(pageContextId, p) ? i + 1 : i;
+        return { set: filters.slice(0, taken), notSet: filters.slice(taken), clearUnfinished: false };
+      }
     }
-    return ok(undefined);
+    return { set: [...filters], notSet: [], clearUnfinished: false };
+  }
+
+  private anyFilter(pageContextId: string): boolean {
+    const ctx = this.repo.get(pageContextId);
+    return !!ctx && dataItemFilters(ctx).some(item => item.lines.some(l => l.value !== ''));
+  }
+
+  /** Whether the field's line now holds a filter (or none, for a removal). */
+  private holds(pageContextId: string, p: Planned): boolean {
+    const item = this.current(pageContextId, p.item);
+    const filled = !!item && this.linesOf(item, p.field).some(l => l.value !== '');
+    return filled === (p.value !== '');
   }
 
   private plan(items: readonly DataItemFilter[], filter: ReportFilter): Result<Planned, BCError> {

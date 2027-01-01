@@ -93,6 +93,27 @@ check('an open request page runs by pageContextId, with the preloaded filter', J
 const reset = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true });
 const d = rowsOf(reset);
 check('clearFilters gives the unfiltered rows again', JSON.stringify(d) === JSON.stringify(a), JSON.stringify(d));
+// A refused run on a request page the call opened: error dialog and request page are closed.
+if (flow) {
+  const own = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true, filters: [{ field: flow, value: 'tomorrowish' }] });
+  check('a refused run closes the request page the call opened', own.error?.code === 'BUSINESS_ERROR' && /closed again/.test(own.error.message), own.error ? `${own.error.code}: ${own.error.message.slice(-90)}` : 'ran');
+  const after = await call('bc_open_page', { pageId: '22' });
+  check('the session is intact after it', !after.error && !!after.pageContextId, after.error ? `${after.error.code}: ${after.error.message}` : '');
+  if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
+  const tidy = await call('bc_run_report', { reportId, format: 'excel', clearFilters: true });
+  check('and the saved filters are empty again', JSON.stringify(rowsOf(tidy)) === JSON.stringify(a), tidy.error?.message ?? '');
+}
+// A format the report does not offer (NOFORMAT=<report id>:<format>, e.g. 4402:word): no dialog stays open.
+const [noFormatReport, noFormat] = (process.env.NOFORMAT ?? '4402:word').split(':');
+for (const extra of [{ includeFilterFields: true }, {}]) {
+  const refused = await call('bc_run_report', { reportId: noFormatReport, format: noFormat, ...extra });
+  const label = `report ${noFormatReport} as ${noFormat}${'includeFilterFields' in extra ? ' (request page path)' : ' (one-request path)'}`;
+  if (!refused.error) { console.log(`SKIP ${label}: the report offers the format or ran`, JSON.stringify(refused.downloads?.[0]?.fileName ?? refused.note)); continue; }
+  console.log(`${label}:`, refused.error.code, refused.error.message);
+  const after = await call('bc_open_page', { pageId: '22' });
+  check(`${label} leaves no dialog open`, /does not offer/.test(refused.error.message) && !after.error && !!after.pageContextId, after.error ? `${after.error.code}: ${after.error.message}` : '');
+  if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
+}
 const pages = await call('bc_connection_info', {});
 console.log('still connected:', !pages.error);
 
