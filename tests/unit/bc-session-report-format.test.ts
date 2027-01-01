@@ -224,7 +224,7 @@ describe('BCSession.selectReportFormat (tree-walk + SaveValue, no live BC)', () 
     }];
     const done = [{ handlerType: 'DN.CallbackResponseProperties', parameters: [{ SequenceNumber: 1, CompletedInteractions: [] }] }];
 
-    function rig(passesRequestPage: boolean) {
+    function rig(passesRequestPage: boolean, cancelKeepsRequestPage = false) {
       const ws = createMockWs();
       const { encoder, interactions } = createRecordingEncoder();
       // BC answers each request by what it is, so the order of the cleanup is free.
@@ -232,7 +232,8 @@ describe('BCSession.selectReportFormat (tree-walk + SaveValue, no live BC)', () 
         const i = interactions[interactions.length - 1]!;
         if (i.type === 'OpenForm') return { ok: true, value: requestPageHandlers('req-1') };
         if (i.type === 'InvokeAction' && i.systemAction === 410) return { ok: true, value: formatDialogHandlers('fmt-1', noWord) };
-        if (i.type === 'InvokeAction' && i.systemAction === 310) return { ok: true, value: closes(i.formId) };
+        // Live BC Online 29.2 (report 4402): Cancel on the format dialog closes the request page too.
+        if (i.type === 'InvokeAction' && i.systemAction === 310) return { ok: true, value: [...closes(i.formId), ...(cancelKeepsRequestPage ? [] : closes('req-1'))] };
         if (i.type === 'CloseForm') return { ok: true, value: closes(i.formId) };
         return { ok: true, value: done };
       });
@@ -242,20 +243,29 @@ describe('BCSession.selectReportFormat (tree-walk + SaveValue, no live BC)', () 
       return { session, interactions, background, passesRequestPage };
     }
 
-    it('cancels the format dialog and leaves a request page the caller passed open', async () => {
+    it('cancels the format dialog, and BC closes the request page with it', async () => {
       const t = rig(true);
       const opened = await t.session.runReport(6);
       expect(isOk(opened)).toBe(true);
       const result = await t.session.runReportWithDownload(undefined, 'word', { requestPageFormId: 'req-1' });
       expect(isErr(result) && result.error.message).toContain('The report does not offer word');
+      expect(isErr(result) && result.error.code).toBe('INPUT_VALIDATION_ERROR');
       expect(t.interactions.slice(-1)).toMatchObject([{ type: 'InvokeAction', formId: 'fmt-1', systemAction: 310 }]);
-      expect([...t.session.openFormIds]).toEqual(['req-1']);
-      expect(t.session.modalStackSnapshot()).toEqual(['req-1']);
-      expect(t.background).toEqual(['fmt-1']);
+      expect([...t.session.openFormIds]).toEqual([]);
+      expect(t.session.modalStackSnapshot()).toEqual([]);
+      expect(t.background).toEqual(['fmt-1', 'req-1']);
     });
 
-    it('also closes the request page the run opened itself', async () => {
-      const t = rig(false);
+    it('does not close a request page the caller passed when BC keeps it', async () => {
+      const t = rig(true, true);
+      await t.session.runReport(6);
+      await t.session.runReportWithDownload(undefined, 'word', { requestPageFormId: 'req-1' });
+      expect(t.interactions.slice(-1)).toMatchObject([{ type: 'InvokeAction', formId: 'fmt-1', systemAction: 310 }]);
+      expect([...t.session.openFormIds]).toEqual(['req-1']);
+    });
+
+    it('closes the request page the run opened itself when BC keeps it', async () => {
+      const t = rig(false, true);
       const result = await t.session.runReportWithDownload(6, 'word');
       expect(isErr(result) && result.error.message).toContain('Report 6 does not offer word');
       expect(t.interactions.slice(-2)).toMatchObject([
@@ -267,7 +277,7 @@ describe('BCSession.selectReportFormat (tree-walk + SaveValue, no live BC)', () 
     });
 
     it('falls back to CloseForm when Cancel does not close the format dialog', async () => {
-      const t = rig(true);
+      const t = rig(true, true);
       await t.session.runReport(6);
       const ws = (t.session as any).ws;
       const answer = ws.sendRpc.getMockImplementation();

@@ -276,6 +276,17 @@ describe('setting request page filters', () => {
     expect(isErr(r) && r.error.message).not.toContain('closed again');
   });
 
+  // Live BC Online 29.2 (report 4402 as word): Cancel on the format dialog closes the request page too.
+  it('says that BC closed a request page the caller passed, with a format the report does not offer', async () => {
+    const t = rig();
+    const pageContextId = value(await t.op.execute({ reportId: '6' })).dialogsOpened[0]!.pageContextId;
+    t.runReportWithDownload.mockImplementation(async () => { t.open.delete(ROOT); return refusal('The report does not offer word; available: PDF Document'); });
+    const r = await t.op.execute({ pageContextId, format: 'word', filters: [{ field: 'No.', value: '1*' }] });
+    expect(isErr(r) && r.error.message).toContain('does not offer word');
+    expect(isErr(r) && r.error.message).toContain('BC closed the request page with it, so the filters set on it are gone');
+    expect(t.repo.listPageContextSummaries()).toEqual([]);
+  });
+
   it('says that the request page it opened was closed again', async () => {
     const t = rig(closing);
     const r = await t.op.execute({ reportId: '6', filters: [{ field: 'No Such Field', value: '1' }] });

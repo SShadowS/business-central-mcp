@@ -202,8 +202,12 @@ export class RunReportOperation {
   /** A failed call: what it left open is closed (`abandon`), and the error says so. */
   private async failed(page: RequestPage, error: BCError): Promise<Result<RunReportOutput, BCError>> {
     await this.abandon(page);
-    if (page.own && !this.session.openFormIds.has(page.formId)) {
-      error.message += ' The request page this call opened was closed again.';
+    if (!this.session.openFormIds.has(page.formId)) {
+      // A page the caller passed closes only when BC closes it: with the format dialog of a
+      // format the report does not offer (live BC Online 29.2).
+      error.message += page.own
+        ? ' The request page this call opened was closed again.'
+        : ' BC closed the request page with it, so the filters set on it are gone: open the report again.';
       this.repo.remove(page.pageContextId);
     }
     return err(error);

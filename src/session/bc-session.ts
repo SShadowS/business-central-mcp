@@ -976,7 +976,9 @@ export class BCSession {
    * form-opening request violates modality and the reconcile cannot close a format dialog, so the
    * session was reset (live Cronus28, BC 28.3: report 4402 with `format: "word"`, which it does not
    * offer, then `bc_open_page`: `MODAL_RECONCILE_ERROR`, then `SESSION_LOST`).
-   *  - The format dialog ("Choose file type"): Cancel (310), which returns to the request page.
+   *  - The format dialog ("Choose file type"): Cancel (310). Live BC Online 29.2 (report 4402): BC
+   *    closes the request page with it, in the same reply (`State: 0` on both), also one the
+   *    caller passed in, so the caller checks `openFormIds` afterwards.
    *  - A request page this run opened itself: an error dialog above it, then the page (CloseForm
    *    cancels a request page). One the caller passed in is the caller's.
    * What the closes bring goes to `onBackgroundEvents`, like a reconcile's.
@@ -1137,8 +1139,10 @@ export class BCSession {
     const availableTexts = availableOptions.map(o => o.text).join(', ');
 
     if (!label) {
+      // Definite: nothing ran. (PROTOCOL_ERROR would leave an operationId in doubt.)
       return err(new ProtocolError(
         `${name} does not offer ${format}; available: ${availableTexts}`,
+        undefined, 'INPUT_VALIDATION_ERROR',
       ));
     }
 

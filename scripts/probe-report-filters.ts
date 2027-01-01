@@ -114,6 +114,21 @@ for (const extra of [{ includeFilterFields: true }, {}]) {
   check(`${label} leaves no dialog open`, /does not offer/.test(refused.error.message) && !after.error && !!after.pageContextId, after.error ? `${after.error.code}: ${after.error.message}` : '');
   if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
 }
+// The same on a request page passed by pageContextId: BC closes it with the format dialog, and the error says so.
+{
+  const own = await call('bc_run_report', { reportId: noFormatReport });
+  const pc = own.dialogsOpened?.[0]?.pageContextId;
+  if (pc) {
+    const refused = await call('bc_run_report', { pageContextId: pc, format: noFormat });
+    console.log('passed request page:', refused.error ? `${refused.error.code} ${refused.error.message}` : 'ran');
+    const gone = await call('bc_run_report', { pageContextId: pc });
+    const after = await call('bc_open_page', { pageId: '22' });
+    check('a format it does not offer on a passed request page: definite error, page reported closed, session intact',
+      refused.error?.code === 'INVALID_ARGUMENT' && /BC closed the request page/.test(refused.error.message) && gone.error?.code === 'PAGE_CONTEXT_NOT_FOUND' && !after.error,
+      `${gone.error?.code ?? 'request page still there'} ${after.error?.message ?? ''}`);
+    if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
+  }
+}
 const pages = await call('bc_connection_info', {});
 console.log('still connected:', !pages.error);
 
