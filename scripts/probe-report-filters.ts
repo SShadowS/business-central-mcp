@@ -1,6 +1,7 @@
 // Live check for bc_run_report request page filters, through the real stdio server.
 // Run:
-//   STATE=<COPY of a STATE_DIR with a stored sign-in> BC_BASE_URL=<url> [BC_AUTH=.. BC_CLIENT_ID=..] [REPORT=111] npx tsx scripts/probe-report-filters.ts
+//   STATE=<COPY of a STATE_DIR with a stored sign-in> BC_BASE_URL=<url> [BC_AUTH=.. BC_CLIENT_ID=..] [REPORT=111] [FIXTURES=1] npx tsx scripts/probe-report-filters.ts
+// FIXTURES=1 needs the fixture app tests/integration/fixtures/al/report-answers.
 // Changes no record. It runs the report four times as data-only Excel, which saves the report's
 // "last used" filters for the signed-in user; the last run saves them empty.
 import { mkdtempSync, mkdirSync } from 'node:fs';
@@ -127,6 +128,98 @@ for (const extra of [{ includeFilterFields: true }, {}]) {
       refused.error?.code === 'INVALID_ARGUMENT' && /BC closed the request page/.test(refused.error.message) && gone.error?.code === 'PAGE_CONTEXT_NOT_FOUND' && !after.error,
       `${gone.error?.code ?? 'request page still there'} ${after.error?.message ?? ''}`);
     if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
+  }
+}
+// Fixture app tests/integration/fixtures/al/report-answers (FIXTURES=1): what a call could not do is in its result.
+if (process.env.FIXTURES) {
+  const brief = (r: Json) => r.error ? `${r.error.code}: ${r.error.message}` : JSON.stringify({ success: r.success, note: r.note, filtersNotSet: r.filtersNotSet, dialogs: (r.dialogsOpened as Json[]).map(d => [d.kind, d.message ?? d.title, d.responses]), messages: r.messages, files: (r.downloads as Json[]).map(d => d.fileName ?? d.error) });
+  const intact = async (label: string) => {
+    const after = await call('bc_open_page', { pageId: '22' });
+    check(`${label}: the session is intact`, !after.error && !!after.pageContextId, after.error ? `${after.error.code}: ${after.error.message}` : '');
+    if (after.pageContextId) await call('bc_close_page', { pageContextId: after.pageContextId });
+  };
+  const answer = async (d: Json, response: string) => call('bc_respond_dialog', { pageContextId: d.pageContextId, dialogFormId: d.formId, response });
+  const filters = [{ field: 'No.', value: NARROW }];
+
+  // 1. No request page: the report has run, and the result says so instead of an error.
+  const none = await call('bc_run_report', { reportId: '50960', filters });
+  console.log('50960 with filters:', brief(none));
+  check('no request page: not an error, success false, the filter listed as not set, told not to repeat',
+    !none.error && none.success === false && none.filtersNotSet?.length === 1 && /already run/.test(none.note ?? '') && JSON.stringify(none.messages).includes('50960 ran'));
+  const noneFile = await call('bc_run_report', { reportId: '50960', format: 'excel', includeFilterFields: true });
+  console.log('50960 with format + includeFilterFields:', brief(noneFile));
+  check('no request page, format asked: not reported as a success', !!noneFile.error || noneFile.success === false);
+  const nonePlain = await call('bc_run_report', { reportId: '50960' });
+  console.log('50960 plain:', brief(nonePlain));
+  await intact('no request page');
+
+  // 2. A confirm before the request page: nothing ran, no filter set, the dialog is returned.
+  const first = await call('bc_run_report', { reportId: '50961', filters });
+  console.log('50961 with filters:', brief(first));
+  const firstDialog = first.dialogsOpened?.[0];
+  check('confirm before the request page: returned as a dialog, filter not set, not "already run"',
+    !first.error && first.success === false && firstDialog?.kind === 'confirm' && first.filtersNotSet?.length === 1 && !/already run/.test(first.note ?? '') && /before the request page/.test(first.note ?? ''));
+  if (firstDialog) {
+    const yes = await answer(firstDialog, 'yes');
+    console.log('50961 after yes:', yes.error ? `${yes.error.code}: ${yes.error.message}` : JSON.stringify({ closed: yes.closed, dialogs: (yes.dialogsOpened as Json[]).map(d => [d.kind, d.title, d.pageContextId]) }));
+    const page = (yes.dialogsOpened as Json[] | undefined)?.find(d => d.kind === 'requestPage');
+    check('answering yes opens the request page', !!page);
+    if (page) {
+      const setNow = await call('bc_run_report', { pageContextId: page.pageContextId, filters });
+      check('and the filter can be set on it then', valueOf(setNow, 'No.') === NARROW, brief(setNow));
+      await call('bc_run_report', { pageContextId: page.pageContextId, clearFilters: true });
+      const c2 = await answer(page, 'cancel');
+      check('and it can be cancelled', c2.closed === true, JSON.stringify(c2.error ?? ''));
+    }
+  }
+  await intact('confirm before the request page');
+
+  // 3. A confirm that comes with the request page: no filter is sent behind it.
+  const withPage = await call('bc_run_report', { reportId: '50962', filters });
+  console.log('50962 with filters:', brief(withPage));
+  const kinds = ((withPage.dialogsOpened as Json[] | undefined) ?? []).map(d => d.kind);
+  check('confirm with the request page: success false, filter listed as not set, the confirm returned',
+    !withPage.error && withPage.success === false && withPage.filtersNotSet?.length === 1 && kinds.includes('confirm'), JSON.stringify(kinds));
+  const withFile = await call('bc_run_report', { reportId: '50962', format: 'excel', filters });
+  console.log('50962 with filters + format:', brief(withFile));
+  check('the same with a format: the report did not run', !JSON.stringify(withFile.messages ?? []).includes('50962 ran') && (!!withFile.error || withFile.success === false));
+  await intact('confirm with the request page');
+
+  // Two data items with the same filter field.
+  const two = await call('bc_run_report', { reportId: '50963', includeFilterFields: true });
+  console.log('50963:', two.error ? brief(two) : show(two.dataItems));
+  check('two data items are listed', two.dataItems?.length === 2);
+  if (two.dataItems?.length === 2) {
+    const pc = two.dialogsOpened[0].pageContextId as string;
+    const names = (two.dataItems as Json[]).map(d => d.dataItem as string);
+    const both = await call('bc_run_report', { pageContextId: pc, filters });
+    check('a field of both data items needs dataItem', both.error?.code === 'INVALID_ARGUMENT' && /several data items/.test(both.error.message), brief(both));
+    const second = await call('bc_run_report', { pageContextId: pc, filters: [{ dataItem: names[1], field: 'No.', value: NARROW }] });
+    const value = (i: number) => (second.dataItems?.[i]?.filters as Json[] | undefined)?.find(f => f.field === 'No.')?.value;
+    check('the filter lands on the named data item only', value(1) === NARROW && value(0) === '', second.error ? brief(second) : show(second.dataItems));
+    await call('bc_run_report', { pageContextId: pc, clearFilters: true });
+    await answer(two.dialogsOpened[0], 'cancel');
+    const all = await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true });
+    const some = await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true, filters: [{ dataItem: names[1], field: 'No.', value: NARROW }] });
+    const [ra, rb] = [rowsOf(all), rowsOf(some)];
+    check('filtering the second data item gives fewer rows', Array.isArray(ra) && Array.isArray(rb) && rb[0]! < ra[0]!, `${JSON.stringify(ra)} vs ${JSON.stringify(rb)}`);
+    await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true });
+  }
+  await intact('two data items');
+
+  // A confirm after the format was chosen: returned as a dialog, and the file comes with the answer.
+  for (const extra of [{ clearFilters: true }, {}]) {
+    const label = `confirm before the file (${'clearFilters' in extra ? 'request page path' : 'one-request path'})`;
+    const asked = await call('bc_run_report', { reportId: '50964', format: 'excel', ...extra });
+    console.log(`${label}:`, brief(asked));
+    const q = ((asked.dialogsOpened as Json[] | undefined) ?? []).find(d => d.kind === 'confirm');
+    check(`${label}: the question is returned, no error`, !asked.error && !!q && /before it produced the file/.test(asked.note ?? ''));
+    if (q) {
+      const yes = await answer(q, 'yes');
+      console.log(`${label}, after yes:`, yes.error ? `${yes.error.code}: ${yes.error.message}` : JSON.stringify({ closed: yes.closed, files: (yes.downloads as Json[]).map(d => d.fileName ?? d.error), dialogs: (yes.dialogsOpened as Json[]).map(d => [d.kind, d.title]) }));
+      check(`${label}: yes delivers the file`, (yes.downloads as Json[] | undefined)?.some(d => !!d.fileName && !d.error) === true);
+    }
+    await intact(label);
   }
 }
 const pages = await call('bc_connection_info', {});
