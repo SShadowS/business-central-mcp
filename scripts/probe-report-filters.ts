@@ -149,6 +149,9 @@ if (process.env.FIXTURES) {
   const noneFile = await call('bc_run_report', { reportId: '50960', format: 'excel', includeFilterFields: true });
   console.log('50960 with format + includeFilterFields:', brief(noneFile));
   check('no request page, format asked: not reported as a success', !!noneFile.error || noneFile.success === false);
+  const noneFormat = await call('bc_run_report', { reportId: '50960', format: 'excel' });
+  console.log('50960 with format alone:', brief(noneFormat));
+  check('no request page, format alone: not an error, told not to repeat', !noneFormat.error && noneFormat.success === false && /already run/.test(noneFormat.note ?? ''));
   const nonePlain = await call('bc_run_report', { reportId: '50960' });
   console.log('50960 plain:', brief(nonePlain));
   await intact('no request page');
@@ -170,6 +173,16 @@ if (process.env.FIXTURES) {
       await call('bc_run_report', { pageContextId: page.pageContextId, clearFilters: true });
       const c2 = await answer(page, 'cancel');
       check('and it can be cancelled', c2.closed === true, JSON.stringify(c2.error ?? ''));
+    }
+  }
+  for (const id of ['50961', '50962', ...(process.env.ASKS_FIRST ?? '').split(',').filter(Boolean)]) {
+    const alone = await call('bc_run_report', { reportId: id, format: 'excel' });
+    console.log(`${id} with format alone:`, brief(alone));
+    const q = ((alone.dialogsOpened as Json[] | undefined) ?? [])[0];
+    check(`${id}, format alone: the question is returned, the report not run`, !alone.error && alone.success === false && q?.kind === 'confirm' && /not run/.test(alone.note ?? ''));
+    if (q) {
+      const no = await answer(q, 'no');
+      for (const d of ((no.dialogsOpened as Json[] | undefined) ?? []).filter(d => d.kind === 'requestPage')) await answer(d, 'cancel');
     }
   }
   await intact('confirm before the request page');
@@ -199,10 +212,12 @@ if (process.env.FIXTURES) {
     check('the filter lands on the named data item only', value(1) === NARROW && value(0) === '', second.error ? brief(second) : show(second.dataItems));
     await call('bc_run_report', { pageContextId: pc, clearFilters: true });
     await answer(two.dialogsOpened[0], 'cancel');
-    const all = await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true });
-    const some = await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true, filters: [{ dataItem: names[1], field: 'No.', value: NARROW }] });
-    const [ra, rb] = [rowsOf(all), rowsOf(some)];
-    check('filtering the second data item gives fewer rows', Array.isArray(ra) && Array.isArray(rb) && rb[0]! < ra[0]!, `${JSON.stringify(ra)} vs ${JSON.stringify(rb)}`);
+    // Every run saves under the same file name, so each is counted before the next.
+    const ra = rowsOf(await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true }));
+    const rb = rowsOf(await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true, filters: [{ dataItem: names[1], field: 'No.', value: NARROW }] }));
+    const rc = rowsOf(await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true, filters: [{ dataItem: names[0], field: 'No.', value: NARROW }] }));
+    const total = (r: unknown) => Array.isArray(r) ? r[0] as number : NaN;
+    check('a filter on either data item gives fewer rows', total(rb) < total(ra) && total(rc) < total(ra) && total(rb) !== total(rc), `${JSON.stringify(ra)} vs ${JSON.stringify(rb)} vs ${JSON.stringify(rc)}`);
     await call('bc_run_report', { reportId: '50963', format: 'excel', clearFilters: true });
   }
   await intact('two data items');

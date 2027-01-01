@@ -88,11 +88,6 @@ export class RunReportOperation {
     const filters = input.filters ?? [];
     const changesFilters = filters.length > 0 || input.clearFilters === true;
 
-    // The old one-request path: nothing to set, so the request page needs no page context.
-    if (reportId !== undefined && input.format && !changesFilters && !input.includeFilterFields) {
-      return this.download(reportId, input.format);
-    }
-
     const opened = reportId !== undefined ? await this.open(reportId) : this.existing(input.pageContextId!);
     if (isErr(opened)) return opened;
     const page = opened.value;
@@ -133,7 +128,10 @@ export class RunReportOperation {
     const dataItems = this.reportFilters.describe(page.pageContextId, input.includeFilterFields === true);
 
     if (!input.format || waiting) {
-      if (input.format) unset.note = `${unset.note ?? 'BC opened a dialog that waits for an answer.'} The report was not run.`;
+      if (input.format) {
+        incomplete = true;
+        unset.note = `${unset.note ?? 'BC opened a dialog together with the request page: answer it first (dialogsOpened), then call again with pageContextId.'} The report was not run.`;
+      }
       return ok({ ...this.output(reportId, page, { requiresDialogResponse: true, dataItems }), ...unset, ...(incomplete ? { success: false } : {}) });
     }
 
@@ -293,37 +291,5 @@ export class RunReportOperation {
     this.repo.applyToPage(page.pageContextId, closed.value);
     this.repo.applyToOtherPages(closed.value, page.pageContextId);
     return true;
-  }
-
-  private async download(reportId: number, format: 'pdf' | 'excel' | 'word'): Promise<Result<RunReportOutput, BCError>> {
-    const result = await this.session.runReportWithDownload(reportId, format);
-    if (isErr(result)) return result;
-    this.repo.applyToOtherPages(result.value.events);
-    if (this.askedBeforeFile(result.value.events)) {
-      // BC asked something before it rendered. The dialogs still open get page contexts, the
-      // request page first, so the question can be answered.
-      const open = result.value.events.filter(e => e.type !== 'DialogOpened' || this.session.openFormIds.has(e.formId));
-      const dialogsOpened = await this.registerOwnerless(open);
-      return ok({
-        success: true, reportId, dialogsOpened, requiresDialogResponse: true,
-        note: 'BC asked a question before it produced the file. Answer it with bc_respond_dialog: the file then comes in that result\'s downloads.',
-        messages: allMessages(result.value.events), downloads: [], externalUris: [], replaySafe: false,
-      });
-    }
-
-    const captured = await this.downloadService.capture(result.value.events, { timeoutMs: 120_000 });
-
-    return ok({
-      success: true,
-      reportId,
-      // The request/format dialogs were auto-driven and closed by
-      // runReportWithDownload — don't return their stale formIds.
-      dialogsOpened: [],
-      requiresDialogResponse: false,
-      messages: allMessages(result.value.events),
-      downloads: captured.downloads,
-      externalUris: captured.externalUris,
-      replaySafe: false,
-    });
   }
 }

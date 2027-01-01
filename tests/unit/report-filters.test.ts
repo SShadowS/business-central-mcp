@@ -336,12 +336,14 @@ describe('running a report with filters', () => {
     expect(t.repo.get(pageContextId)).toBeUndefined();
   });
 
-  it('keeps the one-request path when there is nothing to set', async () => {
+  // Live BC Online 29.2 (fixture reports 50960 and 50961): the one-request path this replaced sent
+  // SendTo to whatever the open returned, and answered PROTOCOL_ERROR for a report that had run.
+  it('opens the request page itself also when there is nothing to set', async () => {
     const t = rig();
     const out = value(await t.op.execute({ reportId: '6', format: 'pdf' }));
-    expect(t.runReport).not.toHaveBeenCalled();
-    expect(t.runReportWithDownload).toHaveBeenCalledWith(6, 'pdf');
-    expect(out.dataItems).toBeUndefined();
+    expect(t.runReport).toHaveBeenCalledWith(6);
+    expect(t.runReportWithDownload).toHaveBeenCalledWith(6, 'pdf', { requestPageFormId: ROOT });
+    expect(out.dataItems?.[0]?.dataItem).toBeDefined();
   });
 });
 
@@ -395,6 +397,30 @@ describe('what a call could not do is in its result', () => {
     expect(out.downloads).toEqual([]);
     expect(out.note).toContain('It produced no excel file');
     expect(out.filtersNotSet).toBeUndefined();
+  });
+
+  // Live BC Online 29.2, fixture report 50960: a call with a format alone answered PROTOCOL_ERROR
+  // ("no request page dialog returned") although BC's reply held the report's own message.
+  it('the same for a call with a format alone', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => ok([done]));
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel' }));
+    expect(out.success).toBe(false);
+    expect(out.note).toContain('has already run with this call. Do not repeat the call');
+    expect(out.note).toContain('It produced no excel file');
+    expect(t.runReportWithDownload).not.toHaveBeenCalled();
+  });
+
+  // Live, fixture report 50961 and Microsoft's 5181: SendTo went to the Confirm itself, and the call
+  // answered "no format dialog opened" without a word of the question.
+  it('a format alone sends nothing to a dialog that came in place of the request page', async () => {
+    const t = rig();
+    t.runReport.mockImplementation(async () => { t.open.add('C1'); return ok([confirm('C1'), done]); });
+    const out = value(await t.op.execute({ reportId: '6', format: 'excel' }));
+    expect(out.dialogsOpened.map(d => [d.formId, d.kind])).toEqual([['C1', 'confirm']]);
+    expect(out.success).toBe(false);
+    expect(out.note).toContain('The report was not run by this call.');
+    expect(t.runReportWithDownload).not.toHaveBeenCalled();
   });
 
   // 2. A Confirm before the request page: nothing ran, and the dialog is the answer.

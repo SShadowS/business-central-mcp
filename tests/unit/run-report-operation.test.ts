@@ -22,10 +22,17 @@ import { ProtocolError } from '../../src/core/errors.js';
  * so these tests mock both collaborators.
  */
 
+const REQUEST_PAGE = JSON.parse(readFileSync('tests/fixtures/dialogs/request-page-report6.json', 'utf8'));
+const ON_PAGE = { requestPageFormId: REQUEST_PAGE.formId };
+
 function createMockSession(overrides?: Partial<BCSession>): BCSession {
+  // Every call opens the request page first (report 6, as recorded), then runs on it.
   return {
-    runReport: vi.fn(),
+    runReport: vi.fn().mockResolvedValue(ok([REQUEST_PAGE])),
     runReportWithDownload: vi.fn(),
+    openFormIds: new Set<string>(),
+    modalsAbove: () => [],
+    invoke: vi.fn().mockResolvedValue(ok([])),
     ...overrides,
   } as unknown as BCSession;
 }
@@ -74,7 +81,7 @@ describe('RunReportOperation format handling', () => {
 
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
-    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'pdf');
+    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'pdf', ON_PAGE);
     expect(capture).toHaveBeenCalledWith([], { timeoutMs: 120_000 });
     expect(result.value.downloads).toHaveLength(1);
     expect(Buffer.from(result.value.downloads[0]!.bytes!, 'base64').toString()).toBe('%PDF-data');
@@ -101,7 +108,7 @@ describe('RunReportOperation format handling', () => {
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
     // Must pass the format to the session so session can drive SaveValue
-    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'excel');
+    expect(runReportWithDownload).toHaveBeenCalledWith(6, 'excel', ON_PAGE);
     expect(result.value.downloads).toHaveLength(1);
     expect(result.value.downloads[0]!.contentType).toContain('spreadsheet');
     expect(result.value.downloads[0]!.fileName).toBe('Report 6.xlsx');
@@ -125,7 +132,7 @@ describe('RunReportOperation format handling', () => {
 
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
-    expect(runReportWithDownload).toHaveBeenCalledWith(120, 'word');
+    expect(runReportWithDownload).toHaveBeenCalledWith(120, 'word', ON_PAGE);
     expect(result.value.downloads).toHaveLength(1);
     expect(result.value.downloads[0]!.contentType).toContain('word');
     expect(result.value.downloads[0]!.fileName).toBe('Report 6.docx');

@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above the request page: the next page open failed with `MODAL_RECONCILE_ERROR` and the session was
   reset. The dialog is cancelled, and a request page the call opened is closed. A question BC asks
   before it renders the file is returned in `dialogsOpened` instead of an error.
+- `bc_run_report` with a `format` answered `PROTOCOL_ERROR` for a report without a request page,
+  although the report had run, and for a report that asks a question before its request page, whose
+  question stayed open unanswered. Both are results now, as for a call with filters: a `note` that
+  the report has already run, or the question in `dialogsOpened`. A run with a `format` also returns
+  `dataItems`, the filters the report ran with.
 
 ## [3.7.1] - 2026-12-25
 
