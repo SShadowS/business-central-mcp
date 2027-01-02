@@ -276,9 +276,18 @@ export class OperationLedger {
   }
 
   async settle(operationId: string, update: Pick<OperationEntry, 'status' | 'result' | 'error' | 'replaySafe'>): Promise<void> {
+    await this.replace(operationId, { ...update, result: stripDownloadBytes(update.result) });
+  }
+
+  /** Record what the claimed call acts on, when that changed while it waited for its turn. */
+  async retarget(operationId: string, target: TargetDescriptor): Promise<void> {
+    await this.replace(operationId, { target });
+  }
+
+  private async replace(operationId: string, update: Partial<OperationEntry>): Promise<void> {
     const current = await this.get(operationId);
     if (!current) throw new Error(`Operation ledger has no entry for ${operationId}`);
-    const next: OperationEntry = { ...current, ...update, result: stripDownloadBytes(update.result), updatedAt: new Date().toISOString() };
+    const next: OperationEntry = { ...current, ...update, updatedAt: new Date().toISOString() };
     const path = this.pathFor(operationId);
     const tmp = `${path}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(next));

@@ -4,7 +4,8 @@ import type { Logger } from '../core/logger.js';
 import { SessionLostError, BCError, UrlElicitationRequiredError, errorHint } from '../core/errors.js';
 import { applyElicitationCapabilities, type ClientElicitationPort } from './elicitation-port.js';
 import { SERVER_VERSION } from '../core/version.js';
-import { IdempotencyGate, invalidOperationId, isAmbiguousFailure, type Failure } from './idempotency-gate.js';
+import { IdempotencyGate, invalidOperationId, outcomeUnknown, type Failure } from './idempotency-gate.js';
+import type { CallRecord } from '../session/call-record.js';
 import { bcErrorResult } from './error-envelope.js';
 import type { ErrorBody, ErrorDetails } from '@sshadows/bc-toolbox-envelope';
 import type { SkillDefinition } from './skills.js';
@@ -299,7 +300,7 @@ export class MCPHandler {
 
   /** Replay gate (epic #17): JSON-RPC adapter over the shared IdempotencyGate. */
   private async runIdempotent(tool: ToolDefinition, operationId: string, input: unknown, id: unknown): Promise<JsonRpcResponse> {
-    const gated = await this.gate!.run(tool.name, operationId, input, () => this.runTool(tool, input, id));
+    const gated = await this.gate!.run(tool.name, operationId, input, record => this.runTool(tool, input, id, record));
     switch (gated.kind) {
       case 'ran': return gated.outcome.response;
       case 'replayed': return { jsonrpc: '2.0', id, result: successResult(gated.value) };
@@ -315,15 +316,15 @@ export class MCPHandler {
     }
   }
 
-  private async runTool(tool: ToolDefinition, input: unknown, id: unknown): Promise<ToolRun> {
-    const outcome = await this.executeTool(tool, input, id);
+  private async runTool(tool: ToolDefinition, input: unknown, id: unknown, record: CallRecord = {}): Promise<ToolRun> {
+    const outcome = await this.executeTool(tool, input, id, record);
     const { failure } = outcome;
     const result = outcome.response.result as { content: Array<{ type: string; text: string }>; isError?: boolean } | undefined;
     // An ambiguous failure of a mutating tool is exactly when the caller most
     // needs the verdict: the change may have committed, so a re-run is unsafe.
     // The result is already an error envelope (body in content text only); stamp
     // the verdict into its `error.details` (a sibling of `error` would break the strict body).
-    if (failure && result?.isError && !tool.annotations.readOnlyHint && isAmbiguousFailure(failure.code)) {
+    if (failure && result?.isError && !tool.annotations.readOnlyHint && outcomeUnknown(failure.code, record)) {
       const body = JSON.parse(result.content[0]!.text) as ErrorBody;
       body.error.details = { ...body.error.details, replaySafe: false };
       result.content = [{ type: 'text', text: JSON.stringify(body) }];
@@ -331,9 +332,9 @@ export class MCPHandler {
     return outcome;
   }
 
-  private async executeTool(tool: ToolDefinition, input: unknown, id: unknown): Promise<ToolRun> {
+  private async executeTool(tool: ToolDefinition, input: unknown, id: unknown, record: CallRecord): Promise<ToolRun> {
     try {
-      const result = await tool.execute(input);
+      const result = await tool.execute(input, record);
       // Result is a Result<T, BCError>
       const r = result as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
       if (r.ok) return { response: { jsonrpc: '2.0', id, result: successResult(r.value) }, value: r.value };

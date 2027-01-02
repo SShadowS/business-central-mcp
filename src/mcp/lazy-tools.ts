@@ -5,16 +5,17 @@ import type { ToolDefinition } from './tool-registry.js';
 import { IdempotencyGate } from './idempotency-gate.js';
 import type { OperationLedger } from './operation-ledger.js';
 import { createTargetDescriber } from '../operations/target-descriptor.js';
-import { wireSendCount } from '../connection/bc-websocket.js';
 import type { SessionManager } from '../session/session-manager.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
+import { pageOf } from '../session/call-record.js';
 import type { Logger } from '../core/logger.js';
 
 /**
  * Tool definitions whose execute delegates to the real operations, built on first call.
- * Session-independent tools (e.g. bc_query over OData) must not require a /csh session
- * (SaaS OAuth can obtain an API token even when the web-client cookie session cannot be
- * established), so they run their own execute directly.
+ * Session-bound tools run one at a time (`SessionManager.runCall`). Session-independent ones
+ * (e.g. bc_query over OData) must not require a /csh session (SaaS OAuth can obtain an API
+ * token even when the web-client cookie session cannot be established) nor wait for a call
+ * that uses it, so they run their own execute directly.
  */
 export function createLazyTools(
   staticTools: ToolDefinition[],
@@ -22,17 +23,18 @@ export function createLazyTools(
 ): ToolDefinition[] {
   return staticTools.map(toolDef => ({
     ...toolDef,
-    execute: async (input: unknown) => {
-      if (toolDef.sessionIndependent) {
-        return toolDef.execute(input);
-      }
-      const tools = await deps.ensureTools();
-      const resolved = tools.find(t => t.name === toolDef.name);
-      if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
-      if (!toolDef.companyNotRestored) deps.sessionManager.requireCompany();
-      const result = await deps.sessionManager.recoverAfterFatal(await resolved.execute(input));
-      if (toolDef.companyNotRestored === 'chooses' && (result as { ok?: boolean }).ok) deps.sessionManager.companyChosen();
-      return result;
+    execute: (input, record) => {
+      if (toolDef.sessionIndependent) return toolDef.execute(input);
+      const call = {
+        pageContextId: pageOf(input),
+        companyNotRestored: toolDef.companyNotRestored,
+        record,
+      };
+      return deps.sessionManager.runCall(call, async () => {
+        const resolved = (await deps.ensureTools()).find(t => t.name === toolDef.name);
+        if (!resolved) throw new Error(`Tool not found after session init: ${toolDef.name}`);
+        return () => resolved.execute(input);
+      });
     },
   }));
 }
@@ -43,5 +45,5 @@ export function createGate(
   repo: PageContextRepository,
   sessionManager: SessionManager,
 ): IdempotencyGate {
-  return new IdempotencyGate(ledger, logger, createTargetDescriber(repo, () => sessionManager.company), wireSendCount);
+  return new IdempotencyGate(ledger, logger, createTargetDescriber(repo, () => sessionManager.company));
 }

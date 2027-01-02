@@ -178,22 +178,16 @@ async function main() {
     return { operations, tools: buildToolRegistry(operations) };
   }
 
-  let realTools: ReturnType<typeof buildToolRegistry> | null = null;
-  let apiRoutes: ReturnType<typeof createApiRoutes> | null = null;
+  let built: ReturnType<typeof buildServices> | null = null;
 
-  async function ensureSessionTools(): Promise<ReturnType<typeof buildToolRegistry>> {
+  /** Call from inside `sessionManager.runCall` only. */
+  async function ensureSessionServices(): Promise<ReturnType<typeof buildServices>> {
     const s = await sessionManager.getSession();
-    if (realTools === null || sessionManager.needsServiceRebuild) {
-      const built = buildServices(s);
-      realTools = built.tools;
-      apiRoutes = createApiRoutes(built.operations, logger, gate, r => sessionManager.recoverAfterFatal(r), () => sessionManager.requireCompany());
+    if (built === null || sessionManager.needsServiceRebuild) {
+      built = buildServices(s);
       sessionManager.markServicesRebuilt();
     }
-    return realTools;
-  }
-
-  async function ensureReady(): Promise<void> {
-    await ensureSessionTools();
+    return built;
   }
 
   // MCP tools/list and session-independent tools (e.g. bc_query over OData)
@@ -201,12 +195,16 @@ async function main() {
   // execute already reaches BC without a session, so run it directly.
   const staticBuild = buildServices({} as BCSession);
   const staticTools = staticBuild.tools;
-  // Route KEYS are static (only the handlers need a session): knowing them
-  // up front lets the server 404 unknown paths WITHOUT creating a BC
-  // session — otherwise any stray request (a LAN scanner's GET /favicon.ico)
-  // could pop the interactive SaaS sign-in window on the host.
-  const knownRouteKeys = new Set(createApiRoutes(staticBuild.operations, logger).keys());
-  const lazyTools = createLazyTools(staticTools, { ensureTools: ensureSessionTools, sessionManager });
+  // The routes are static too; only their operations need a session, which they get when it is
+  // the call's turn. So an unknown path or a refused body never creates a BC session: otherwise
+  // any stray request (a LAN scanner's GET /favicon.ico) could pop the interactive SaaS sign-in
+  // window on the host.
+  const apiRoutes = createApiRoutes(staticBuild.operations, logger, gate, (call, op) =>
+    sessionManager.runCall(call, async () => {
+      const { operations } = await ensureSessionServices();
+      return () => op(operations);
+    }));
+  const lazyTools = createLazyTools(staticTools, { ensureTools: async () => (await ensureSessionServices()).tools, sessionManager });
   const mcpHandler = new MCPHandler(lazyTools, logger, PROMPTS, {
     elicitationPort,
     gate,
@@ -287,21 +285,9 @@ async function main() {
         return;
       }
 
-      // REST API routes — resolve the route BEFORE creating a session, so
-      // unknown paths 404 without side effects. Same normalization as
-      // /health and /mcp: one rule for every endpoint.
-      const routeKey = `${method} ${requestPathname(url)}`;
-      if (!knownRouteKeys.has(routeKey)) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Not found' }));
-        return;
-      }
-      await ensureReady();
-      const handler = apiRoutes?.get(routeKey);
+      // REST API routes. Same path normalization as /health and /mcp: one rule for every endpoint.
+      const handler = apiRoutes.get(`${method} ${requestPathname(url)}`);
       if (!handler) {
-        // knownRouteKeys and the live map are built by the same
-        // createApiRoutes; a mismatch would be a bug, but it must surface
-        // as a 404, not an opaque TypeError-500.
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Not found' }));
         return;

@@ -5,7 +5,8 @@ import { executeReadData } from '../operations/read-data.tool.js';
 import type { Logger } from '../core/logger.js';
 import { BCError } from '../core/errors.js';
 import { bcErrorToHttp } from './middleware.js';
-import { invalidOperationId, isAmbiguousFailure, type IdempotencyGate } from '../mcp/idempotency-gate.js';
+import { pageOf, type CallRecord, type SessionCall } from '../session/call-record.js';
+import { invalidOperationId, isAmbiguousFailure, outcomeUnknown, type IdempotencyGate } from '../mcp/idempotency-gate.js';
 import {
   OpenPageSchema,
   ReadDataSchema,
@@ -17,7 +18,10 @@ import {
 } from '../mcp/schemas.js';
 
 type RouteHandler = (req: IncomingMessage, res: ServerResponse, body: unknown) => Promise<void>;
-type Op = { execute(input: never): Promise<unknown> };
+type Op = (ops: Operations, input: never) => Promise<unknown>;
+
+/** Runs an operation in the session's line of calls (`SessionManager.runCall`), on the session's own operations. */
+export type RunOnSession = (call: SessionCall, op: (ops: Operations) => Promise<unknown>) => Promise<unknown>;
 
 /**
  * REST routes. Mutating routes run through the same replay gate as their MCP
@@ -29,10 +33,7 @@ export function createApiRoutes(
   ops: Operations,
   logger: Logger,
   gate?: IdempotencyGate,
-  /** Runs on every operation result (`SessionManager.recoverAfterFatal`); may throw SessionLostError. */
-  afterOp: (result: unknown) => Promise<unknown> = async r => r,
-  /** Runs before every operation, not before a replay (`SessionManager.requireCompany`); a throw refuses the call. */
-  beforeOp: () => void = () => {},
+  runOnSession: RunOnSession = (_call, op) => op(ops),
 ): Map<string, RouteHandler> {
   const routes = new Map<string, RouteHandler>();
 
@@ -44,9 +45,12 @@ export function createApiRoutes(
       if (badKey) return send(res, 400, { error: `Idempotency-Key ${badKey}`, code: 'VALIDATION_ERROR' });
       const parsed = schema.safeParse(body);
       if (!parsed.success) return send(res, 400, { error: parsed.error.message, code: 'VALIDATION_ERROR' });
-      const exec = () => runOp(op, parsed.data, afterOp, beforeOp);
+      const exec = (record: CallRecord) => runOp(() => runOnSession(
+        { pageContextId: pageOf(parsed.data), record },
+        sessionOps => op(sessionOps, parsed.data as never),
+      ), record);
 
-      if (key === undefined) return sendRun(res, await exec(), mutating);
+      if (key === undefined) return sendRun(res, await exec({}), mutating);
       const gated = await gate!.run(tool!, key as string, parsed.data, exec);
       switch (gated.kind) {
         case 'ran': return sendRun(res, gated.outcome, true);
@@ -59,28 +63,27 @@ export function createApiRoutes(
     });
   };
 
-  route('pages/open', OpenPageSchema, ops.openPage);
-  route('pages/read', ReadDataSchema, { execute: input => executeReadData(ops, input) });
-  route('pages/write', WriteDataSchema, ops.writeData, 'bc_write_data');
-  route('pages/action', ExecuteActionSchema, ops.executeAction, 'bc_execute_action');
-  route('pages/close', ClosePageSchema, ops.closePage, 'bc_close_page');
-  route('search', SearchPagesSchema, ops.searchPages);
-  route('navigate', NavigateSchema, ops.navigate);
+  route('pages/open', OpenPageSchema, (o, input) => o.openPage.execute(input));
+  route('pages/read', ReadDataSchema, (o, input) => executeReadData(o, input));
+  route('pages/write', WriteDataSchema, (o, input) => o.writeData.execute(input), 'bc_write_data');
+  route('pages/action', ExecuteActionSchema, (o, input) => o.executeAction.execute(input), 'bc_execute_action');
+  route('pages/close', ClosePageSchema, (o, input) => o.closePage.execute(input), 'bc_close_page');
+  route('search', SearchPagesSchema, (o, input) => o.searchPages.execute(input));
+  route('navigate', NavigateSchema, (o, input) => o.navigate.execute(input));
 
   return routes;
 }
 
-interface Run { value?: unknown; failure?: { code?: string; message: string }; error?: unknown }
+interface Run { record: CallRecord; value?: unknown; failure?: { code?: string; message: string }; error?: unknown }
 
 /** Run an operation, folding a throw into a failure so the gate can classify it. */
-async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promise<unknown>, beforeOp: () => void): Promise<Run> {
+async function runOp(op: () => Promise<unknown>, record: CallRecord): Promise<Run> {
   try {
-    beforeOp();
-    const r = await afterOp(await op.execute(input as never)) as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
-    if (r.ok) return { value: r.value };
-    return { failure: { code: r.error?.code, message: r.error?.message ?? 'Unknown error' }, error: r.error };
+    const r = await op() as { ok: boolean; value?: unknown; error?: { code?: string; message?: string } };
+    if (r.ok) return { record, value: r.value };
+    return { record, failure: { code: r.error?.code, message: r.error?.message ?? 'Unknown error' }, error: r.error };
   } catch (e) {
-    return { failure: { code: e instanceof BCError ? e.code : undefined, message: e instanceof Error ? e.message : String(e) }, error: e };
+    return { record, failure: { code: e instanceof BCError ? e.code : undefined, message: e instanceof Error ? e.message : String(e) }, error: e };
   }
 }
 
@@ -88,14 +91,14 @@ async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promi
  * Success -> 200 with the value. Failure -> 401 (sign-in), 504 (timeout),
  * 503 (other ambiguous: session lost, transport, protocol, aborted), 500
  * (untyped), else 400 (BC gave a definite answer). Ambiguous failures of a
- * mutating route carry replaySafe:false: the change may have committed.
+ * mutating route that sent something carry replaySafe:false: the change may have committed.
  */
 function sendRun(res: ServerResponse, run: Run, mutating: boolean): void {
   if (!run.failure) return send(res, 200, run.value);
   const { code, message } = run.failure;
   const body = run.error instanceof BCError ? bcErrorToHttp(run.error).body : { error: message, ...(code ? { code } : {}) };
   const ambiguous = isAmbiguousFailure(code);
-  if (mutating && ambiguous) body['replaySafe'] = false;
+  if (mutating && outcomeUnknown(code, run.record)) body['replaySafe'] = false;
   const status = run.error instanceof BCError && run.error.authRequired ? 401
     : code === 'TIMEOUT_ERROR' ? 504
     : code === undefined ? 500
