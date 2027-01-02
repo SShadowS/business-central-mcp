@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new company, after which BC returned empty lookups for the rest of the session.
 - A call that waited while the session was lost answers `SESSION_LOST` and says that nothing was
   sent for it. Its `operationId` stays free for the retry.
+- A `bc_api_invoke` that fails with an unknown outcome (a timeout, say) keeps its `operationId` in
+  doubt. The id was released, so a retry with it could create the record twice.
 - REST checks the request body before it opens a BC session.
 
 ## [3.7.1] - 2026-12-25
