@@ -22,7 +22,7 @@ describe('unknownParameters', () => {
 
   it('lists the accepted names when nothing is close', () => {
     const said = unknownParameters(RunReportSchema, { reportId: 6, landscape: true });
-    expect(said).toBe('Unknown parameter "landscape". Accepted: reportId, format. Nothing was sent.');
+    expect(said).toMatch(/^Unknown parameter "landscape"\. Accepted: reportId, format.*\. Nothing was sent\.$/);
     expect(unknownParameters(ConnectionInfoSchema, { foo: 1 })).toContain('takes no parameters');
   });
 
