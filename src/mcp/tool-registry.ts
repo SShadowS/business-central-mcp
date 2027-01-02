@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CallRecord } from '../session/call-record.js';
 import type { OpenPageOperation } from '../operations/open-page.js';
 import type { ReadDataOperation } from '../operations/read-data.js';
 import type { ReadForRowsOperation } from '../operations/read-for-rows.js';
@@ -62,7 +63,8 @@ export interface ToolDefinition {
    */
   outputSchema?: Record<string, unknown>;
   zodSchema: z.ZodType;
-  execute: (input: unknown) => Promise<unknown>;
+  /** `record` is filled in by the lazy wrapper (`createLazyTools`) for whoever reports the outcome. */
+  execute: (input: unknown, record?: CallRecord) => Promise<unknown>;
   /**
    * True when the tool works without a `/csh` web-client session (its
    * `execute` reaches BC through a session-independent path, e.g. OData).

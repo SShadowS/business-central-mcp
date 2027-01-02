@@ -1,10 +1,14 @@
 import type { Logger } from '../core/logger.js';
+import type { CallRecord } from '../session/call-record.js';
 import { digestInput, type OperationLedger } from './operation-ledger.js';
 import type { DescribeTarget, TargetDescriptor } from '../operations/target-descriptor.js';
 
 /** Failures after which the mutation may or may not have reached BC. */
 const AMBIGUOUS_FAILURE_CODES = new Set(['TIMEOUT_ERROR', 'SESSION_LOST', 'CONNECTION_ERROR', 'PROTOCOL_ERROR', 'ABORTED_ERROR']);
 export const isAmbiguousFailure = (code: string | undefined): boolean => code === undefined || AMBIGUOUS_FAILURE_CODES.has(code);
+
+/** An ambiguous failure of a call that sent something, or may have: the change may be in BC. */
+export const outcomeUnknown = (code: string | undefined, record: CallRecord): boolean => isAmbiguousFailure(code) && record.sent !== false;
 
 export interface Failure { code?: string; message: string }
 
@@ -30,20 +34,22 @@ export class IdempotencyGate {
     private readonly ledger: OperationLedger,
     private readonly logger: Logger,
     private readonly describeTarget?: DescribeTarget,
-    /** Count of frames sent to BC (`wireSendCount`); without it every ambiguous failure is assumed sent. */
-    private readonly sendCount?: () => number,
   ) {}
 
-  async run<R extends RunOutcome>(tool: string, operationId: string, input: unknown, exec: () => Promise<R>): Promise<GateOutcome<R>> {
+  async run<R extends RunOutcome>(tool: string, operationId: string, input: unknown, exec: (record: CallRecord) => Promise<R>): Promise<GateOutcome<R>> {
     const inputDigest = digestInput(input);
+    const describe = (): TargetDescriptor | undefined => {
+      // Best-effort; never blocks the call.
+      try {
+        return this.describeTarget?.(input);
+      } catch (e) {
+        this.logger.warn(`Could not describe ${tool} target for operationId ${operationId}: ${e instanceof Error ? e.message : String(e)}`);
+        return undefined;
+      }
+    };
     // Snapshot the target before the call runs: session loss mid-call wipes the
-    // page contexts it would otherwise be read from. Best-effort; never blocks the call.
-    let target: TargetDescriptor | undefined;
-    try {
-      target = this.describeTarget?.(input);
-    } catch (e) {
-      this.logger.warn(`Could not describe ${tool} target for operationId ${operationId}: ${e instanceof Error ? e.message : String(e)}`);
-    }
+    // page contexts it would otherwise be read from.
+    const target = describe();
     const claim = await this.ledger.claim(operationId, tool, inputDigest, target);
     if (!claim.claimed) {
       const ex = claim.existing;
@@ -63,14 +69,23 @@ export class IdempotencyGate {
       };
     }
 
-    const sentBefore = this.sendCount?.();
-    // Nothing reached BC (e.g. "Action not found"), so nothing can have committed.
-    const neverSent = (): boolean => sentBefore !== undefined && this.sendCount!() === sentBefore;
+    const record: CallRecord = {
+      // Calls before this one may have moved the page since (its current row, a sort under
+      // `rowIndex`): record what the call really acts on.
+      beforeRun: async () => {
+        const now = describe();
+        if (!now || sameTarget(now, target)) return;
+        await this.ledger.retarget(operationId, now).catch((e: unknown) => {
+          this.logger.warn(`Could not update ${tool} target for operationId ${operationId}: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      },
+    };
     let outcome: R;
     try {
-      outcome = await exec();
+      outcome = await exec(record);
     } catch (e) {
-      if (neverSent()) await this.ledger.release(operationId);
+      // Nothing reached BC (e.g. "Action not found"), so nothing can have committed.
+      if (record.sent === false) await this.ledger.release(operationId);
       else await this.ledger.settle(operationId, { status: 'unknown', replaySafe: false, error: { message: e instanceof Error ? e.message : String(e) } });
       throw e;
     }
@@ -78,7 +93,7 @@ export class IdempotencyGate {
     if (!failure) {
       const replaySafe = (outcome.value as { replaySafe?: unknown } | null | undefined)?.replaySafe === true;
       await this.ledger.settle(operationId, { status: 'completed', replaySafe, result: outcome.value });
-    } else if (isAmbiguousFailure(failure.code) && !neverSent()) {
+    } else if (outcomeUnknown(failure.code, record)) {
       await this.ledger.settle(operationId, { status: 'unknown', replaySafe: false, error: { code: failure.code, message: failure.message } });
     } else {
       // BC gave a definite answer (validation, business rule, sign-in...): nothing
@@ -87,6 +102,12 @@ export class IdempotencyGate {
     }
     return { kind: 'ran', outcome };
   }
+}
+
+function sameTarget({ capturedAt: _a, ...a }: TargetDescriptor, b: TargetDescriptor | undefined): boolean {
+  if (!b) return false;
+  const { capturedAt: _b, ...rest } = b;
+  return digestInput(a) === digestInput(rest);
 }
 
 /** Shared operationId/Idempotency-Key shape check; returns an error message or undefined. */

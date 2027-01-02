@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Two tool calls at once on one page no longer get into each other. Selecting a row and acting on
+  it are separate requests, and the second call's selection could go out in between: a value was
+  saved to the wrong record and reported as `confirmed`, Delete asked for one row and removed
+  another, a drill-down opened the wrong card. Calls that use the BC session, over MCP and REST,
+  now run one after the other; `bc_query`, `bc_data_*`, `bc_api_*` and `bc_connection_info` do not
+  wait.
+- A page opened while another call switches the company no longer sends requests for its forms to
+  the new company, after which BC returned empty lookups for the rest of the session.
+- A call that waited while the session was lost answers `SESSION_LOST` and says that nothing was
+  sent for it. Its `operationId` stays free for the retry.
+- REST checks the request body before it opens a BC session.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

@@ -5,6 +5,8 @@ import type { BCSession } from './bc-session.js';
 import type { SessionFactory } from './session-factory.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { Logger } from '../core/logger.js';
+import { wireSendCount } from '../connection/bc-websocket.js';
+import type { SessionCall } from './call-record.js';
 
 export interface ReconnectOptions {
   maxRetries: number;
@@ -20,13 +22,13 @@ interface RestoredCompany {
   readonly active: string;
 }
 
-function recreatedError({ expected, active }: RestoredCompany, impactedIds: string[]): SessionLostError {
+function recreatedError({ expected, active }: RestoredCompany, impactedIds: string[], what = 'Session was lost and has been recreated.'): SessionLostError {
   const moved = expected !== undefined && active !== expected;
   const where = moved
     ? ` The new session is in company "${active}", NOT in "${expected}" as before, because switching back failed. Call bc_switch_company first; other calls are refused until then.`
     : active ? ` The session is in company "${active}", as before.` : '';
   return new SessionLostError(
-    `Session was lost and has been recreated.${where} Previous page contexts are no longer valid. Please re-open any pages you need.`,
+    `${what}${where} Previous page contexts are no longer valid. Please re-open any pages you need.`,
     impactedIds,
     { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}) },
   );
@@ -55,6 +57,14 @@ export class SessionManager {
   /** The company of the session that died, until a new session is back in it or the caller chose one. */
   private lostCompany: string | undefined;
   private readonly reconnectOptions: ReconnectOptions;
+  /** The last call in line for the session (`runCall`). */
+  private lastCall: Promise<void> = Promise.resolve();
+  /** How many sessions died, and the pages the last one took along. */
+  private losses = 0;
+  private lostPages: string[] = [];
+  /** How many times opening a session failed for good, and the last error. */
+  private failures = 0;
+  private lastFailure: unknown;
 
   /** Exposed for testing -- override to avoid real delays. */
   protected delay(ms: number): Promise<void> {
@@ -105,6 +115,60 @@ export class SessionManager {
   }
 
   /**
+   * Run one tool call as a unit no other call on this session gets into, in the order the calls
+   * came. A call is many requests (select a row, then act on it; open a page, then load its parts),
+   * and BCSession's queue keeps only single requests apart. With two calls on one page at once the
+   * second one's row selection went out between the first one's selection and its write, so a value
+   * was stored in the wrong record and reported as confirmed, and a Delete removed the wrong one
+   * (live, BC Online 29.2). Every entry point (MCP and REST) runs its session-bound calls through here.
+   *
+   * `prepare` gets the session and returns the tool to run; both belong inside, like the company
+   * check before and the recovery after. Do not call it from inside a running call: it would wait
+   * for itself.
+   */
+  runCall<T>(call: SessionCall, prepare: () => Promise<() => Promise<T>>): Promise<T> {
+    const { pageContextId, record = {} } = call;
+    const asked = {
+      losses: this.losses,
+      failures: this.failures,
+      hadPage: pageContextId !== undefined && this.pageContextRepo.get(pageContextId) !== undefined,
+    };
+    record.sent = false;
+    const run = this.lastCall.then(async () => {
+      this.refuseOvertaken(asked, pageContextId);
+      const tool = await prepare();
+      if (!call.companyNotRestored) this.requireCompany();
+      await record.beforeRun?.();
+      // No other call sends anything meanwhile, so the process-wide count is this call's.
+      const before = wireSendCount();
+      let result: T;
+      try {
+        result = await tool();
+      } finally {
+        record.sent = wireSendCount() !== before;
+      }
+      result = await this.recoverAfterFatal(result);
+      if (call.companyNotRestored === 'chooses' && (result as { ok?: boolean }).ok) this.companyChosen();
+      return result;
+    });
+    this.lastCall = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** Answer a call whose session went away while it waited for the calls before it. Nothing was sent for it. */
+  private refuseOvertaken(asked: { losses: number; failures: number; hadPage: boolean }, pageContextId: string | undefined): void {
+    // No session could be opened: every waiting call gets that answer, instead of trying again one
+    // after the other, each with the full backoff.
+    if (this.session === null && this.failures !== asked.failures) throw this.lastFailure;
+    if (this.losses === asked.losses || !asked.hadPage || this.pageContextRepo.get(pageContextId!) !== undefined) return;
+    throw recreatedError(
+      { expected: this.lostCompany, active: this.session?.companyName ?? '' },
+      this.lostPages,
+      'Session was lost while this call waited for an earlier one, and has been recreated. Nothing was sent for this call.',
+    );
+  }
+
+  /**
    * Returns an alive session, creating one if needed.
    * If the existing session is dead, performs recovery:
    * - Closes the dead session
@@ -123,7 +187,13 @@ export class SessionManager {
     // requests each build a BCSession; the loser is overwritten and leaks its
     // WebSocket plus a scarce NTLM auth slot.
     if (this.inFlight === null) {
-      this.inFlight = this.acquire().finally(() => { this.inFlight = null; });
+      this.inFlight = this.acquire().catch((e: unknown) => {
+        if (this.session === null) {
+          this.failures++;
+          this.lastFailure = e;
+        }
+        throw e;
+      }).finally(() => { this.inFlight = null; });
     }
     return this.inFlight;
   }
@@ -171,6 +241,8 @@ export class SessionManager {
       // Clear all page contexts -- they reference the dead session's form IDs
       this.pageContextRepo.clearAll();
       this.servicesInvalidated = true;
+      this.losses++;
+      this.lostPages = impactedIds;
 
       // Attempt reconnect with exponential backoff
       const created = await this.createWithBackoff();

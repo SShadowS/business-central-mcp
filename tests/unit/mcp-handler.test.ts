@@ -209,7 +209,7 @@ describe('MCPHandler.handleRequest — tools/call: zod validation failure', () =
     expect(res.error).toBeUndefined();
     const result = res.result as { isError?: boolean };
     expect(result.isError).toBeUndefined();
-    expect(execute).toHaveBeenCalledWith({});
+    expect(execute).toHaveBeenCalledWith({}, expect.anything());
   });
 });
 
@@ -239,7 +239,7 @@ describe('MCPHandler.handleRequest — tools/call: success', () => {
     const handler = new MCPHandler([tool], makeLogger());
 
     await handler.handleRequest(makeRequest('tools/call', { name: 'bc_typed', arguments: { pageId: 27 } }));
-    expect(execute).toHaveBeenCalledWith({ pageId: 27 });
+    expect(execute).toHaveBeenCalledWith({ pageId: 27 }, expect.anything());
   });
 });
 

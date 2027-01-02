@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApiRoutes } from '../../src/api/routes.js';
+import { createApiRoutes, type RunOnSession } from '../../src/api/routes.js';
 import { OperationLedger } from '../../src/mcp/operation-ledger.js';
 import { IdempotencyGate } from '../../src/mcp/idempotency-gate.js';
 import { BusinessValidationError, CompanyNotRestoredError, SessionLostError, TimeoutError } from '../../src/core/errors.js';
@@ -405,41 +405,41 @@ describe('input validation and forwarding', () => {
   });
 });
 
-describe('afterOp hook (SessionManager.recoverAfterFatal)', () => {
-  it('runs on every operation result; a SessionLostError it throws becomes 503 SESSION_LOST', async () => {
-    const ops = makeMockOps();
-    const afterOp = vi.fn(async () => { throw new SessionLostError('Session was lost and has been recreated.', ['ctx:1']); });
-    const routes = createApiRoutes(ops, makeLogger(), undefined, afterOp);
+describe('runOnSession (SessionManager.runCall)', () => {
+  it('runs every operation through it, on the operations it hands out', async () => {
+    const staticOps = makeMockOps();
+    const sessionOps = makeMockOps();
+    const runOnSession = vi.fn<RunOnSession>((_call, op) => op(sessionOps));
     const res = makeRes();
+    await createApiRoutes(staticOps, makeLogger(), undefined, runOnSession)
+      .get('POST /api/v1/pages/write')!(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1', fields: { Name: 'Foo' } });
+    expect(runOnSession.mock.calls[0]![0]).toMatchObject({ pageContextId: 'ctx1' });
+    expect(sessionOps.writeData.execute).toHaveBeenCalledOnce();
+    expect(staticOps.writeData.execute).not.toHaveBeenCalled();
+    expect(statusCode(res)).toBe(200);
+  });
 
+  it('is not reached by a body the schema refuses', async () => {
+    const runOnSession = vi.fn<RunOnSession>(async () => ({ ok: true, value: {} }));
+    const res = makeRes();
+    await createApiRoutes(makeMockOps(), makeLogger(), undefined, runOnSession)
+      .get('POST /api/v1/pages/write')!(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1' });
+    expect(statusCode(res)).toBe(400);
+    expect(runOnSession).not.toHaveBeenCalled();
+  });
+
+  it('answers a SessionLostError it throws with 503 SESSION_LOST', async () => {
+    const routes = createApiRoutes(makeMockOps(), makeLogger(), undefined, async () => { throw new SessionLostError('Session was lost and has been recreated.', ['ctx:1']); });
+    const res = makeRes();
     await routes.get('POST /api/v1/pages/open')!(fakeReq, res as unknown as ServerResponse, { pageId: '22' });
-
-    expect(afterOp).toHaveBeenCalledOnce();
     expect(statusCode(res)).toBe(503);
     expect(bodyJson(res)).toMatchObject({ code: 'SESSION_LOST' });
   });
 
-  it('passes the result through unchanged when it does not throw', async () => {
-    const ops = makeMockOps();
-    const routes = createApiRoutes(ops, makeLogger(), undefined, async r => r);
+  it('answers a refused company as a definite 400 that names both companies', async () => {
+    const routes = createApiRoutes(makeMockOps(), makeLogger(), undefined, async () => { throw new CompanyNotRestoredError('B', 'A'); });
     const res = makeRes();
-
-    await routes.get('POST /api/v1/pages/open')!(fakeReq, res as unknown as ServerResponse, { pageId: '22' });
-
-    expect(statusCode(res)).toBe(200);
-    expect(bodyJson(res)).toEqual({ data: 'test' });
-  });
-});
-
-describe('beforeOp hook (SessionManager.requireCompany)', () => {
-  it('refuses the call without running it, as a definite 400 that names both companies', async () => {
-    const ops = makeMockOps();
-    const routes = createApiRoutes(ops, makeLogger(), undefined, undefined, () => { throw new CompanyNotRestoredError('B', 'A'); });
-    const res = makeRes();
-
     await routes.get('POST /api/v1/pages/write')!(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1', fields: { Name: 'Foo' } });
-
-    expect(ops.writeData.execute).not.toHaveBeenCalled();
     expect(statusCode(res)).toBe(400);
     expect(bodyJson(res)).toMatchObject({ code: 'COMPANY_NOT_RESTORED', company: 'B', previousCompany: 'A', hint: expect.stringMatching(/^REST has no route.*bc_switch_company.*restart/) });
     expect(bodyJson(res)).not.toHaveProperty('replaySafe');

@@ -41,7 +41,7 @@ describe('operationId replay gate', () => {
     // A fresh handler + ledger over the same dir = a restarted process.
     const second = await call(new MCPHandler([mutatingTool(execute)], logger(), [], withGate(new OperationLedger(dir))), { value: 'x', operationId: 'op-1' });
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(execute).toHaveBeenCalledWith({ value: 'x' }); // operationId stripped before the tool sees input
+    expect(execute.mock.calls[0]![0]).toEqual({ value: 'x' }); // operationId stripped before the tool sees input
     expect(second).toEqual(first);
   });
 
@@ -159,15 +159,33 @@ describe('operationId replay gate', () => {
 
   it('releases the id when an ambiguous failure happened before any frame reached BC (#41)', async () => {
     const ledger = new OperationLedger(dir);
-    let sent = 0;
-    const gate = { gate: new IdempotencyGate(ledger, logger(), undefined, () => sent) };
-    const lookupFails = vi.fn().mockResolvedValue({ ok: false, error: new ProtocolError('Action not found: Make Order') });
-    await call(new MCPHandler([mutatingTool(lookupFails)], logger(), [], gate), { value: 'x', operationId: 'pre-1' });
+    const failing = (sent: boolean | undefined) => vi.fn<ToolDefinition['execute']>(async (_input, record) => {
+      if (record && sent !== undefined) record.sent = sent; // as SessionManager.runCall does
+      return { ok: false, error: new ProtocolError('Action not found: Make Order') };
+    });
+    await call(new MCPHandler([mutatingTool(failing(false))], logger(), [], withGate(ledger)), { value: 'x', operationId: 'pre-1' });
     expect(await ledger.get('pre-1')).toBeUndefined();
 
-    const sentThenFails = vi.fn().mockImplementation(async () => { sent++; return { ok: false, error: new ProtocolError('bad frame') }; });
-    await call(new MCPHandler([mutatingTool(sentThenFails)], logger(), [], gate), { value: 'x', operationId: 'pre-2' });
+    await call(new MCPHandler([mutatingTool(failing(true))], logger(), [], withGate(ledger)), { value: 'x', operationId: 'pre-2' });
     expect((await ledger.get('pre-2'))?.status).toBe('unknown');
+
+    // A tool nobody watched (bc_api_invoke goes over HTTP): it may have sent its change.
+    await call(new MCPHandler([mutatingTool(failing(undefined))], logger(), [], withGate(ledger)), { value: 'x', operationId: 'pre-3' });
+    expect((await ledger.get('pre-3'))?.status).toBe('unknown');
+  });
+
+  it('records the target as it is when the call runs, not when it got in line', async () => {
+    const ledger = new OperationLedger(dir);
+    let row = 'row-1';
+    const describeTarget = () => ({ capturedAt: 'now', args: {}, rows: [{ bookmark: row, cells: {} }] });
+    const gate = { gate: new IdempotencyGate(ledger, logger(), describeTarget) };
+    const execute = vi.fn<ToolDefinition['execute']>(async (_input, record) => {
+      row = 'row-2'; // an earlier call moved the page meanwhile
+      await record!.beforeRun!();
+      return { ok: false, error: new TimeoutError('watchdog') };
+    });
+    await call(new MCPHandler([mutatingTool(execute)], logger(), [], gate), { value: 'x', operationId: 'rt-1' });
+    expect(await ledger.get('rt-1')).toMatchObject({ status: 'unknown', target: { rows: [{ bookmark: 'row-2' }] } });
   });
 
   it('digestInput ignores key order', () => {
