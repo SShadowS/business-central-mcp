@@ -5,6 +5,7 @@ import { SessionLostError, BCError, UrlElicitationRequiredError, errorHint } fro
 import { applyElicitationCapabilities, type ClientElicitationPort } from './elicitation-port.js';
 import { SERVER_VERSION } from '../core/version.js';
 import { IdempotencyGate, invalidOperationId, isAmbiguousFailure, type Failure } from './idempotency-gate.js';
+import { unknownParameters } from './unknown-parameters.js';
 import { bcErrorResult } from './error-envelope.js';
 import type { ErrorBody, ErrorDetails } from '@sshadows/bc-toolbox-envelope';
 import type { SkillDefinition } from './skills.js';
@@ -286,6 +287,12 @@ export class MCPHandler {
     if (gated) delete args['operationId'];
     const badId = operationId === undefined ? undefined : invalidOperationId(operationId);
     if (badId) return bcErrorResult(request.id, tool.name, { code: 'INPUT_VALIDATION_ERROR', message: `operationId ${badId}` });
+
+    // A read is never replayed, so an operationId on a read-only tool means nothing: it is ignored
+    // rather than refused, unless it is the tool's own parameter (bc_get_operation).
+    const { operationId: _ignored, ...others } = args;
+    const unknown = unknownParameters(tool.zodSchema, args['operationId'] !== undefined && tool.annotations.readOnlyHint ? others : args);
+    if (unknown) return bcErrorResult(request.id, tool.name, { code: 'INPUT_VALIDATION_ERROR', message: unknown });
 
     // Validate input via Zod
     const parseResult = tool.zodSchema.safeParse(args);

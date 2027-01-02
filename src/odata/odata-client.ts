@@ -5,7 +5,7 @@
 // Auth: HTTP Basic (on-prem NavUserPassword) or Bearer (Entra / SaaS).
 // Entry point: ODataClient.query(entity, opts).
 
-import { BCError, ProtocolError } from '../core/errors.js';
+import { BCError, InputValidationError, ProtocolError } from '../core/errors.js';
 
 export class ODataError extends ProtocolError {
   public readonly statusCode: number;
@@ -213,7 +213,8 @@ export class ODataClient {
       ? `${this.baseApiUrl}/companies?${parts.join('&')}`
       : `${this.baseApiUrl}/companies(${companyId})/${entity}?${parts.join('&')}`;
 
-    const data = await this._fetch<{ value: unknown[]; '@odata.count'?: number; '@odata.nextLink'?: string }>(url);
+    const data = await this._fetch<{ value: unknown[]; '@odata.count'?: number; '@odata.nextLink'?: string }>(url)
+      .catch((e: unknown) => { throw refusedQuery(e, entity) ?? e; });
 
     const nextLink = data['@odata.nextLink'];
     return {
@@ -233,10 +234,7 @@ export class ODataClient {
     );
     if (!match) {
       const names = (data.value ?? []).map(c => c.name).join(', ');
-      throw new ODataError(
-        `Company "${name}" not found. Available: ${names}`,
-        404,
-      );
+      throw new InputValidationError([{ path: 'company', message: `Company "${name}" not found. Available: ${names}` }]);
     }
     return match.id;
   }
@@ -316,6 +314,20 @@ export class ODataClient {
       { url: pathOnly, bcErrorCode: bcCode, bcMessage },
     );
   }
+}
+
+/**
+ * BC's refusal of the query itself as an input error: an entity it does not have (404), or a filter,
+ * field list or order it cannot read (400). Undefined for anything else. Only with a `BadRequest` or
+ * `Request` error code of BC's: a 404 without one comes from something in front of the API, and an AL
+ * error or an unknown company is a 400 or 404 too (`Application_...`, `Internal_...`).
+ */
+function refusedQuery(e: unknown, entity: string): InputValidationError | undefined {
+  if (!(e instanceof ODataError) || !/^(Bad)?Request/i.test(e.bcErrorCode ?? '')) return undefined;
+  const says = typeof e.context?.['bcMessage'] === 'string' ? ` BC says: ${e.context['bcMessage']}` : '';
+  if (e.statusCode === 404) return new InputValidationError([{ path: 'entity', message: `BC has no API entity "${entity}".${says}` }]);
+  if (e.statusCode === 400) return new InputValidationError([{ path: 'query', message: `BC could not read the query for "${entity}" (filter, select, orderby or expand).${says}` }]);
+  return undefined;
 }
 
 /**

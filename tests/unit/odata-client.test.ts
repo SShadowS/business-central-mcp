@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ODataClient, ODataError, deriveODataUrl } from '../../src/odata/odata-client.js';
-import { DeviceLoginRequiredError } from '../../src/core/errors.js';
+import { DeviceLoginRequiredError, InputValidationError } from '../../src/core/errors.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -466,7 +466,7 @@ describe('ODataClient — error handling', () => {
     );
   });
 
-  it('maps non-401 BC error body to ODataError with message', async () => {
+  it('maps a BC refusal of the query to an input error with BC\'s message', async () => {
     const fetchMock = mockFetch([
       companiesResponse([{ id: 'co-id', name: 'Co' }]),
       {
@@ -478,7 +478,7 @@ describe('ODataClient — error handling', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(new ODataClient(makeConfig()).query('customers')).rejects.toSatisfy(
-      (e: unknown) => e instanceof ODataError && e.message.includes('Invalid filter') && e.statusCode === 400,
+      (e: unknown) => e instanceof InputValidationError && e.message.includes('Invalid filter'),
     );
   });
 

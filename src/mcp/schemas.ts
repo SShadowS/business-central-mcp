@@ -8,7 +8,12 @@ const StringOrNumber = z.union([z.string(), z.number()]).transform(v => String(v
 const StringOrNumberInput = z.union([z.string(), z.number()]);
 // Object IDs must be purely numeric — non-numeric values produce opaque BC
 // failures, and characters like `&` could inject extra OpenForm query params.
-const NumericId = StringOrNumber.refine(v => /^\d+$/.test(v), 'must be a numeric id');
+// Outside BC's own range ("Parameter id must be a valid number between 1 and 2147483647") it is
+// refused here, where the answer can say what is wrong.
+const MAX_OBJECT_ID = 2147483647;
+const NumericId = StringOrNumber
+  .refine(v => /^\d+$/.test(v), { message: 'must be a numeric id', abort: true })
+  .refine(v => Number(v) >= 1 && Number(v) <= MAX_OBJECT_ID, `must be between 1 and ${MAX_OBJECT_ID}. Nothing was sent.`);
 
 /**
  * Which name space a call's field and column names use (#77), on the six page tools that take or
