@@ -395,13 +395,17 @@ describe('input validation and forwarding', () => {
     expect(ops.navigate.execute).not.toHaveBeenCalled();
   });
 
-  it('forwards the validated (schema-shaped) input, stripping unknown keys', async () => {
+  it('forwards the validated (schema-shaped) input, and refuses unknown keys', async () => {
     const ops = makeMockOps();
     const routes = createApiRoutes(ops, makeLogger());
     const handler = routes.get('POST /api/v1/navigate')!;
     const res = makeRes();
-    await handler(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1', bookmark: 'bk1', extra: 42 });
+    await handler(fakeReq, res as unknown as ServerResponse, { pageContextId: 'ctx1', bookmark: 'bk1' });
     expect(ops.navigate.execute).toHaveBeenCalledWith({ pageContextId: 'ctx1', bookmark: 'bk1' });
+    const refused = makeRes();
+    await handler(fakeReq, refused as unknown as ServerResponse, { pageContextId: 'ctx1', bookmark: 'bk1', extra: 42 });
+    expect(statusCode(refused)).toBe(400);
+    expect(ops.navigate.execute).toHaveBeenCalledOnce();
   });
 });
 

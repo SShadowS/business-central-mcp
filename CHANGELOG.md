@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A parameter a tool does not know is refused with `INVALID_ARGUMENT`, naming it, the closest
+  accepted name and all accepted ones, also inside `filters`, `sort` and `range`. It was dropped
+  silently: Delete with `bookMark` ran on the current row, a read with `filter` returned every row.
+  REST bodies are checked the same way (400). The published schemas always said so
+  (`additionalProperties: false`). `operationId` on a read-only tool is ignored.
+
+### Fixed
+
+- `bc_open_page` and `bc_run_report` refuse an id outside 1 to 2147483647 before anything is sent,
+  instead of passing on BC's exception as `PROTOCOL_ERROR`.
+- `bc_query` answers an unknown entity, a filter or field BC cannot read, and an unknown `company`
+  with `INVALID_ARGUMENT` and BC's text, instead of `INTERNAL_ERROR`.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

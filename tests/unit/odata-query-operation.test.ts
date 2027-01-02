@@ -267,3 +267,38 @@ describe('QuerySchema entity validation', () => {
     expect(QuerySchema.safeParse({ entity: '' }).success).toBe(false);
   });
 });
+
+describe('bc_query answers a query BC refuses as an input error', () => {
+  const ask = async (status: number, body: unknown, input: { entity: string; company?: string } = { entity: 'nopes' }) => {
+    global.fetch = mockFetch(companiesOk, { ok: false, status, body }) as unknown as typeof fetch;
+    const r = await new QueryOperation(makeConfig()).execute(input);
+    return r.ok ? undefined : r.error;
+  };
+
+  // Codes and texts from BC Online 29.2.
+  it('for an entity BC does not have', async () => {
+    const e = await ask(404, { error: { code: 'BadRequest_NotFound', message: 'No HTTP resource was found that matches the request URI.' } });
+    expect(e).toMatchObject({ code: 'INPUT_VALIDATION_ERROR' });
+    expect(e!.message).toMatch(/no API entity "nopes".*BC says: No HTTP resource was found/);
+  });
+
+  it('for a filter BC cannot read', async () => {
+    const e = await ask(400, { error: { code: 'BadRequest', message: "Expression expected at position 9 in 'number eq'." } });
+    expect(e).toMatchObject({ code: 'INPUT_VALIDATION_ERROR' });
+    expect(e!.message).toContain('BC says: Expression expected at position 9');
+  });
+
+  it('for a company that is not there', async () => {
+    const e = await ask(500, {}, { entity: 'customers', company: 'Nope Ltd' });
+    expect(e).toMatchObject({ code: 'INPUT_VALIDATION_ERROR' });
+    expect(e!.message).toContain('Company "Nope Ltd" not found. Available: CRONUS');
+  });
+
+  it.each([
+    ['a server error', 500, { error: { code: 'Internal_ServerError', message: 'boom' } }],
+    ['an AL error', 400, { error: { code: 'Application_DialogException', message: 'boom' } }],
+    ['a 404 that is not BC\'s', 404, undefined],
+  ])('but not for %s', async (_what, status, body) => {
+    expect(await ask(status, body)).toMatchObject({ code: 'ODATA_ERROR', statusCode: status });
+  });
+});

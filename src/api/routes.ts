@@ -6,6 +6,7 @@ import type { Logger } from '../core/logger.js';
 import { BCError } from '../core/errors.js';
 import { bcErrorToHttp } from './middleware.js';
 import { invalidOperationId, isAmbiguousFailure, type IdempotencyGate } from '../mcp/idempotency-gate.js';
+import { unknownParameters } from '../mcp/unknown-parameters.js';
 import {
   OpenPageSchema,
   ReadDataSchema,
@@ -42,6 +43,8 @@ export function createApiRoutes(
       const key = mutating && gate ? req.headers?.['idempotency-key'] : undefined;
       const badKey = key === undefined ? undefined : invalidOperationId(key);
       if (badKey) return send(res, 400, { error: `Idempotency-Key ${badKey}`, code: 'VALIDATION_ERROR' });
+      const unknown = unknownParameters(schema, body);
+      if (unknown) return send(res, 400, { error: unknown, code: 'VALIDATION_ERROR' });
       const parsed = schema.safeParse(body);
       if (!parsed.success) return send(res, 400, { error: parsed.error.message, code: 'VALIDATION_ERROR' });
       const exec = () => runOp(op, parsed.data, afterOp, beforeOp);
